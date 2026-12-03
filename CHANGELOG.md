@@ -85,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `packaging/display-priv`: root helper limited to one connector name and `on|off`, or
   `backlight 0|4`; installed with an enumerated sudoers grant.
 - **Documentation:** Comprehensive iPadOS gesture conflict analysis (research/IPADOS-GESTURES.md) detailing 22 system gestures, 9 non-disableable edge-based controls, and recommended Linux-side gesture bindings
-- **Documentation:** iPad setup guide (docs/IPAD-SETUP.md) with Moonlight configuration, Settings optimization to disable interfering gestures, and troubleshooting steps
+- **Documentation:** iPad setup guide (docs/TABLET-SETUP.md) with Moonlight configuration, Settings optimization to disable interfering gestures, and troubleshooting steps
 - **Documentation:** Touch test checklist (docs/TOUCH-TEST-CHECKLIST.md) for 5-minute hands-on validation of touch input, edge gestures, and display modes
 
 ## [0.1.0] - 2026-11-30

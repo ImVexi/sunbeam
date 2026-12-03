@@ -1,4 +1,4 @@
-# iPad Setup Guide for Sunbeam Streaming
+# Tablet setup Guide for Sunbeam Streaming
 
 **Last Updated:** November 30, 2026  
 **Target Device:** any iPad running Moonlight on iPadOS 16 or later. Written and tested against an iPad Air 11-inch (2360x1640).  

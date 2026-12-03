@@ -10,7 +10,7 @@
 
 - [ ] Moonlight app open and streaming (full screen, no Split View)
 - [ ] Linux desktop visible on iPad (file manager or text editor running)
-- [ ] Multitasking & Gestures disabled in iPad Settings (see docs/IPAD-SETUP.md)
+- [ ] Multitasking & Gestures disabled in iPad Settings (see docs/TABLET-SETUP.md)
 - [ ] Siri disabled (top button for Siri = OFF)
 - [ ] Touch Input enabled in Moonlight Settings
 - [ ] Timer or watch ready (note test time, compare to baseline if retesting)
@@ -84,7 +84,7 @@
 
 ## Two-Finger Gesture Tests (After Disabling 4/5-Finger Gestures)
 
-**Precondition:** "Four & Five Finger App Switching" disabled in iPad Settings (should already be done per IPAD-SETUP.md).
+**Precondition:** "Four & Five Finger App Switching" disabled in iPad Settings (should already be done per TABLET-SETUP.md).
 
 ### Two-Finger Scroll
 
@@ -110,7 +110,7 @@
 
 ## Three-Finger Gesture Tests (After Disabling Productivity Gestures)
 
-**Precondition:** "Productivity Gestures" disabled in iPad Settings (should already be done per IPAD-SETUP.md).
+**Precondition:** "Productivity Gestures" disabled in iPad Settings (should already be done per TABLET-SETUP.md).
 
 ### Three-Finger Swipe (Undo/Redo Alternative)
 
@@ -226,7 +226,7 @@
 | 2 | Reconnect Moonlight | Stream resumes | ___________________ | [ ] PASS / [ ] FAIL |
 | 3 | Tap a button on Linux UI | Tap lands on expected location (no offset) | ___________________ | [ ] PASS / [ ] FAIL |
 
-**Expected:** Reconnect maintains alignment. ✓ PASS if no offset after reconnect. **Note:** If offset appears, check display resolution (see IPAD-SETUP.md troubleshooting).
+**Expected:** Reconnect maintains alignment. ✓ PASS if no offset after reconnect. **Note:** If offset appears, check display resolution (see TABLET-SETUP.md troubleshooting).
 
 ### Rapid-Fire Taps
 
@@ -328,17 +328,17 @@ journalctl --user-unit=sunshine.service -n 50
 
 **If majority of tests FAIL:**
 ✗ Investigate:
-1. Is touch input enabled in Moonlight Settings? (docs/IPAD-SETUP.md)
+1. Is touch input enabled in Moonlight Settings? (docs/TABLET-SETUP.md)
 2. Is `/dev/uinput` accessible on Linux host? (see main README troubleshooting)
 3. Is the display resolution correct? (should be 2360×1640 for iPad Air)
-4. Are iOS system gestures interfering? (Try Guided Access; see docs/IPAD-SETUP.md)
+4. Are iOS system gestures interfering? (Try Guided Access; see docs/TABLET-SETUP.md)
 
 ---
 
 ## References
 
 - **Sunbeam Main README:** See root directory for Linux host configuration
-- **iPad Setup Guide:** docs/IPAD-SETUP.md
+- **iPad Setup Guide:** docs/TABLET-SETUP.md
 - **iPadOS Gesture Conflicts:** research/IPADOS-GESTURES.md
 - **Moonlight-iOS GitHub:** https://github.com/MoonLight-Stream/Moonlight-iOS
 - **Linux Touch Input Troubleshooting:** main README.md > Troubleshooting > Touch Input Not Working
