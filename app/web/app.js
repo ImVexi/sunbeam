@@ -2017,14 +2017,24 @@ const app = {
   async postCommand(name, payload) {
     this.pendingCommand = { name, payload };
     try {
-      const res = await fetch('/api/command', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${this.token}`
-        },
-        body: JSON.stringify({ name, payload })
-      });
+      // A command that touches the radio can take half a minute. Past 75 s something is
+      // wrong, and a spinner with no end is worse than an error.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 75000);
+      let res;
+      try {
+        res = await fetch('/api/command', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${this.token}`
+          },
+          body: JSON.stringify({ name, payload }),
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timer);
+      }
 
       const data = await res.json();
       if (data.ok) {
@@ -2042,7 +2052,11 @@ const app = {
     } catch (err) {
       this.showToast('Connection error', 'error');
       console.error('Command error:', err);
-      return { ok: false, error: String(err) };
+      const message = err?.name === 'AbortError'
+        ? 'No answer after 75 s — the app may still be working. Check the hotspot card, then try again.'
+        : String(err);
+      if (err?.name === 'AbortError') this.showToast(message, 'error');
+      return { ok: false, error: message };
     }
   },
 

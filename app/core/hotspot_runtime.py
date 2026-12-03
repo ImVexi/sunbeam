@@ -386,6 +386,37 @@ class HotspotRuntime:
         self._remember_auto(picked)
         return int(picked["channel"]), int(picked["width"])
 
+    def _refuse_dfs_block(self, band: str, channel: int, width: int) -> None:
+        """Refuse a width that cannot be reached without DFS, in plain words.
+
+        The driver does not say no to these. It accepts the profile, then never beacons,
+        which is how an apply ends up sitting at "applying" until something gives up.
+
+        80 MHz is checked against the block the channel actually belongs to: 44 is inside
+        36-48 and needs no radar check. 160 MHz is refused outright on 5 GHz, because the
+        only 160 MHz block at the bottom of the band is 36-64, and half of that is DFS.
+        """
+        if band_code(band) != "a" or not channel or width < 40:
+            return
+        from app.core import channelscan
+        if width == 160:
+            raise HotspotError(
+                f"160 MHz is not usable on this card. The only 160 MHz block at the "
+                f"bottom of the band is 36-64, and 52-64 are DFS radar channels; the "
+                f"upper blocks reach channel 128, which is DFS as well. The driver accepts "
+                f"the setting and then never starts the AP. Use 80 MHz, or a channel from "
+                f"149 upwards at 40 or 80 MHz."
+            )
+        block = channelscan.block_for(channel, width)
+        dfs = [c for c in block if c in channelscan.DFS_5GHZ]
+        if not dfs:
+            return
+        raise HotspotError(
+            f"{width} MHz at channel {channel} spans channels {min(block)}-{max(block)}, "
+            f"and {min(dfs)}-{max(dfs)} are DFS radar channels. This card will not run an "
+            f"access point there. Pick a channel from 149 upwards."
+        )
+
     def enable(self, settings: dict) -> HotspotStatus:
         """Create or update the hotspot connection and bring it up.
 
@@ -409,6 +440,7 @@ class HotspotRuntime:
         # widest sane width for the band, and the status shows what it settled on.
         if not channel or not width:
             channel, width = self._choose_auto(band, channel, width)
+        self._refuse_dfs_block(band, channel, width)
         security = settings.get("security") or "wpa2wpa3"
         hidden = bool(settings.get("hidden"))
 
@@ -437,7 +469,20 @@ class HotspotRuntime:
         if self._connection_exists():
             self._call(["nmcli", "connection", "delete", self.connection_name])
         self._call(argv)
-        self._call(["nmcli", "connection", "up", self.connection_name], timeout=60)
+        # An access point on a DFS channel waits for a clear-channel check before it
+        # beacons, and NetworkManager sits on the command until that finishes. Hold it to
+        # 35 s and say so, rather than letting the request hang until something upstream
+        # gives up.
+        try:
+            self._call(["nmcli", "connection", "up", self.connection_name], timeout=35)
+        except HotspotError as exc:
+            if "timed out" in str(exc).lower():
+                raise HotspotError(
+                    f"the radio did not bring the access point up within 35 seconds "
+                    f"(channel {channel}, {width} MHz). This card will not start an AP on a "  
+                    f"DFS channel; pick a channel below 52, or 149 and above."
+                ) from exc
+            raise
         status = self.status()
         status.password = password
         return status

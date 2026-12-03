@@ -283,8 +283,10 @@ class RemoteServer:
                 {"ok": False, "error": f"unknown command '{name}'", "data": None}, status=400
             )
 
-        # Execute
-        result = self.service.execute(name, payload, actor=client["name"])
+        # Execute off the event loop. A command that touches the radio can block for
+        # tens of seconds while hostapd waits on a regulatory check; running it inline
+        # froze every other request, so the page could not even ask what happened.
+        result = await asyncio.to_thread(self.service.execute, name, payload, actor=client["name"])
         return aiohttp.web.json_response(result)
 
     async def _handle_commands(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
@@ -833,11 +835,24 @@ class RemoteServer:
 
     def _on_service_event(self, event: dict) -> None:
         """Forward service events to all websocket subscribers.
-        
-        This is called synchronously by the service, so we schedule the async work.
+
+        The service can call this from the event loop or from a worker thread — commands
+        run off the loop so a slow radio operation cannot stall the page. create_task only
+        works on the loop thread, so detect the case and hand the coroutine over.
         """
-        # Schedule the async broadcast
-        asyncio.create_task(self._broadcast_event(event))
+        coro = self._broadcast_event(event)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:
+            loop.create_task(coro)
+            return
+        target = getattr(self, "_loop", None)
+        if target is None or target.is_closed():
+            coro.close()
+            return
+        asyncio.run_coroutine_threadsafe(coro, target)
 
     async def _broadcast_event(self, event: dict) -> None:
         """Async helper to broadcast event to websockets."""
@@ -870,6 +885,10 @@ class RemoteServer:
         """Start the server."""
         if self._runner is not None:
             return  # Already running
+
+        # Keep a handle on the loop: service events can arrive from a worker thread, and
+        # only the loop can schedule work onto itself.
+        self._loop = asyncio.get_running_loop()
 
         # Create app
         # The body limit is high enough for a speed test upload; the middleware below
