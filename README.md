@@ -9,6 +9,14 @@ Connect an iPad to a Linux laptop and use Moonlight to stream the desktop. The a
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the pieces fit together
 - [docs/WIFI-CAPABILITIES.md](docs/WIFI-CAPABILITIES.md) — what the Wi-Fi card can and cannot do
 
+## Relationship to Sunshine
+
+This is not a fork of Sunshine and contains none of its source. Sunshine is the program that
+captures the screen and encodes it. This app runs beside it and does the parts Sunshine leaves
+to the host system: creating and removing a virtual display on KDE Wayland, choosing the
+network path, bringing up the access point, and restoring the desktop when the client leaves.
+It reaches Sunshine through its executable and its prep/undo commands.
+
 ## Requirements
 
 - Linux distribution with KDE Plasma 6 on Wayland (required for display switching)
