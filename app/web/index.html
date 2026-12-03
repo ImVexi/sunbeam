@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>iPad Bridge</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" type="module"></script>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" id="theme-color-meta" content="#4da6ff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Bridge">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+</head>
+<body>
+  <div id="root">
+    <!-- Auth wall for 401 responses -->
+    <div id="auth-wall" class="auth-wall hidden">
+      <div class="auth-card">
+        <h1>Pair This Device</h1>
+        <p class="text-dim">Enter the pairing code shown on your desktop application and name this device.</p>
+        <form id="auth-form" class="form-group">
+          <div class="form-row">
+            <label for="auth-code">Pairing Code</label>
+            <input id="auth-code" type="text" inputmode="numeric" placeholder="six digits" maxlength="6" required>
+          </div>
+          <div class="form-row">
+            <label for="auth-name">Device Name</label>
+            <input id="auth-name" type="text" placeholder="My iPad" required>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Pair</button>
+        </form>
+        <p class="text-faint" style="font-size: 0.8rem; margin-top: 0.75rem;">
+          If this page ever stops loading, the laptop's address changed. Reconnect with
+          the address shown in the laptop's own panel — it follows the machine across
+          Wi-Fi, ethernet and hotspot.
+        </p>
+        <p id="auth-error" class="auth-error hidden"></p>
+      </div>
+    </div>
+
+    <!-- Main app UI -->
+    <div id="app" class="app-layout hidden">
+      <!-- Header for small screens -->
+      <header class="app-header">
+        <button id="nav-toggle" class="nav-toggle" aria-label="Toggle navigation" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+        <h1 class="app-title" id="page-title">Overview</h1>
+        <div class="header-status">
+          <div id="connection-pill" class="connection-pill live" aria-label="Connection status">Live</div>
+        </div>
+      </header>
+
+      <!-- Sidebar navigation -->
+      <aside id="sidebar" class="sidebar" role="navigation" aria-label="Main navigation">
+        <div class="sidebar-scroll">
+          <nav class="nav-section">
+            <p class="nav-label">Operate</p>
+            <ul class="nav-list">
+              <li><a href="#" data-page="overview" class="nav-link active">Overview</a></li>
+              <li><a href="#" data-page="display" class="nav-link">Display</a></li>
+              <li><a href="#" data-page="streaming" class="nav-link">Streaming</a></li>
+              <li><a href="#" data-page="pairing" class="nav-link">Pairing</a></li>
+            </ul>
+          </nav>
+          <nav class="nav-section">
+            <p class="nav-label">Devices</p>
+            <ul class="nav-list">
+              <li><a href="#" data-page="input" class="nav-link">Input</a></li>
+              <li><a href="#" data-page="network" class="nav-link">Network</a></li>
+              <li><a href="#" data-page="ipad" class="nav-link">iPad</a></li>
+              <li><a href="#" data-page="telemetry" class="nav-link">Telemetry</a></li>
+            </ul>
+          </nav>
+          <nav class="nav-section">
+            <p class="nav-label">Settings</p>
+            <ul class="nav-list">
+              <li><a href="#" data-page="settings" class="nav-link">Settings</a></li>
+            </ul>
+          </nav>
+        </div>
+      </aside>
+
+      <!-- Main content area -->
+      <div id="touch-banner" class="touch-banner" hidden>
+        <div class="touch-banner-text">
+          <strong>Touch profile is active</strong>
+          <span id="touch-banner-note">Your desktop settings are paused until you leave iPad-only mode.</span>
+        </div>
+        <button id="btn-touch-keyboard" class="btn btn-secondary btn-compact">Keyboard</button>
+        <button id="btn-touch-restore" class="btn btn-primary btn-compact">Restore Desktop</button>
+      </div>
+      <div id="pair-request-banner" class="touch-banner pair-banner" hidden>
+        <div class="touch-banner-text">
+          <strong id="pair-request-title">A client is asking to pair</strong>
+          <span id="pair-request-note">Type the PIN shown on the iPad.</span>
+        </div>
+        <div class="pair-banner-actions">
+          <input type="text" id="pair-request-pin" class="text-input pin-input"
+                 inputmode="numeric" maxlength="9" placeholder="PIN" aria-label="Pairing PIN">
+          <button id="btn-pair-request-approve" class="btn btn-primary btn-compact">Approve</button>
+          <button id="btn-pair-request-clear" class="btn btn-secondary btn-compact">New session</button>
+        </div>
+      </div>
+      <main id="main" class="main" role="main">
+        <div id="pages" class="pages">
+          <!-- Overview Page -->
+          <section id="page-overview" class="page" data-page="overview">
+            <div class="page-content">
+              <h2>Overview</h2>
+              <div class="card">
+                <h3>Status</h3>
+                <div class="status-grid">
+                  <div class="status-item">
+                    <span class="label">Application</span>
+                    <span id="status-app-name" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Version</span>
+                    <span id="status-app-version" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Host</span>
+                    <span id="status-app-host" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Sunshine</span>
+                    <span id="status-sunshine" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Stream Status</span>
+                    <span id="status-stream-live" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Display Mode</span>
+                    <span id="status-display-mode" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Resolution</span>
+                    <span id="status-resolution" class="value">—</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Quick Actions</h3>
+                <button id="btn-stream-toggle" class="btn btn-primary btn-block" data-command="stream.start">Start Stream</button>
+              </div>
+
+              <div class="card" id="warnings-card" style="display: none;">
+                <h3>Warnings</h3>
+                <ul id="warnings-list" class="list-unstyled"></ul>
+              </div>
+
+            </div>
+          </section>
+
+          <!-- Display Page -->
+          <section id="page-display" class="page" data-page="display">
+            <div class="page-content">
+              <h2>Display</h2>
+              <div class="card">
+                <h3>Display Mode</h3>
+                <div class="form-group">
+                  <div class="segmented-group" id="display-mode-segmented" role="group" aria-label="Display mode">
+                    <button class="segmented-btn" data-value="extended">Both</button>
+                    <button class="segmented-btn" data-value="only">iPad only</button>
+                  </div>
+                  <p class="note-line" id="display-mode-note">—</p>
+                  <p class="text-faint" id="display-mode-limit"></p>
+                  <p class="text-faint">Stopping the stream puts the laptop screen back on its own.</p>
+                </div>
+              </div>
+
+              <div class="card" id="session-card">
+                <h3>Session</h3>
+                <div class="detail-grid">
+                  <div class="detail"><span>Virtual screen</span><b id="session-output">—</b></div>
+                </div>
+                <div class="form-group">
+                  <button id="session-end" class="btn btn-primary btn-compact" type="button">End session</button>
+                  <p class="note-line" id="session-end-note">Removes the virtual screen and puts the laptop panel back, streaming or not.</p>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Virtual Screen</h3>
+                <div class="detail-grid">
+                  <div class="detail"><span>Size in force</span><b id="display-size">—</b></div>
+                  <div class="detail"><span>Chosen by</span><b id="display-size-source">—</b></div>
+                  <div class="detail"><span>Mode</span><b id="display-mode-value">—</b></div>
+                </div>
+                <div class="form-group">
+                  <label for="display-resolution-select">Change size</label>
+                  <select id="display-resolution-select" class="select-input"></select>
+                  <p class="note-line" id="display-resolution-note">—</p>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Panel Output</h3>
+                <div class="form-group">
+                  <label for="display-target-select" id="display-target-label">Panel to switch off in Only mode</label>
+                  <select id="display-target-select" class="select-input"></select>
+                  <p class="note-line" id="display-target-note">—</p>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Current Profile</h3>
+                <div class="status-grid">
+                  <div class="status-item">
+                    <span class="label">Profile</span>
+                    <span id="display-profile-current" class="value">—</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Streaming Page -->
+          <section id="page-streaming" class="page" data-page="streaming">
+            <div class="page-content">
+              <h2>Streaming</h2>
+
+              <div class="card" id="restart-banner" style="display: none;">
+                <div class="banner banner-warn">
+                  <p>Restart required for changes to take effect.</p>
+                  <button id="btn-restart-sunshine" class="btn btn-warn" data-command="sunshine.restart">Restart Now</button>
+                </div>
+              </div>
+
+              <form id="sunshine-form" class="form-group">
+                <div id="sunshine-fields"></div>
+              </form>
+            </div>
+          </section>
+
+          <!-- Pairing Page -->
+          <section id="page-pairing" class="page" data-page="pairing">
+            <div class="page-content">
+              <h2>Pairing</h2>
+
+              <div class="card">
+                <h3>Current PIN</h3>
+                <div class="pin-display">
+                  <div class="pin-box">
+                    <span id="pin-code" class="pin-code">—</span>
+                  </div>
+                  <button id="btn-copy-pin" class="btn btn-secondary" aria-label="Copy PIN">Copy</button>
+                  <p class="text-dim" id="pin-expires">Expires in —</p>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Pair Another Device</h3>
+                <p class="text-dim">Open <b id="pair-address">—</b> on that device and enter the PIN above. Every device that pairs appears in the list below and can be revoked at any time.</p>
+              </div>
+
+              <div class="card">
+                <h3>Known Clients</h3>
+                <div id="clients-list" class="clients-list"></div>
+                <button id="btn-prune-clients" class="btn btn-secondary btn-small" style="margin-top: 0.75rem;">Forget stale devices</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Input Page -->
+          <section id="page-input" class="page" data-page="input">
+            <div class="page-content">
+              <h2>Input</h2>
+
+              <div class="card">
+                <h3>Gesture Bindings</h3>
+                <div id="gestures-list"></div>
+              </div>
+
+              <div class="card">
+                <h3>Profile Toggles</h3>
+                <div id="profile-toggles"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Network Page -->
+          <section id="page-network" class="page" data-page="network">
+            <div class="page-content">
+              <h2>Network</h2>
+
+              <div class="card" id="network-card">
+                <div class="card-head">
+                  <h3>Connection</h3>
+                  <span class="badge" id="network-path-badge">—</span>
+                </div>
+                <div class="detail-grid" id="network-summary">
+                  <div class="detail"><span>Path to client</span><b id="net-path">—</b></div>
+                  <div class="detail"><span>Internet source</span><b id="net-internet">—</b></div>
+                  <div class="detail"><span>Band</span><b id="net-band">—</b></div>
+                  <div class="detail"><span>Channel</span><b id="net-channel">—</b></div>
+                  <div class="detail"><span>Width</span><b id="net-width">—</b></div>
+                  <div class="detail"><span>Address</span><b id="net-address">—</b></div>
+                </div>
+                <div class="detail-grid" id="network-links"></div>
+                <div class="form-group">
+                  <label for="network-prefer">Prefer</label>
+                  <select id="network-prefer" class="select-input"></select>
+                  <p class="note-line" id="network-prefer-note"></p>
+                </div>
+                <p class="note-line" id="network-path-reason"></p>
+              </div>
+
+              <div class="card" id="hotspot-card">
+                <div class="card-head">
+                  <h3>Hotspot</h3>
+                  <button id="btn-hotspot-toggle" class="btn btn-primary btn-compact">Start</button>
+                </div>
+
+                <div class="segmented-group" id="hotspot-mode-segmented" role="group" aria-label="Hotspot mode">
+                  <button class="segmented-btn" data-mode="off">Off</button>
+                  <button class="segmented-btn" data-mode="shared">Shared</button>
+                  <button class="segmented-btn" data-mode="dedicated">Dedicated</button>
+                </div>
+                <p class="note-line" id="hotspot-mode-note"></p>
+
+                <div class="detail-grid" id="hotspot-status-grid">
+                  <div class="detail"><span>State</span><b id="hotspot-state">—</b></div>
+                  <div class="detail"><span>Network name</span><b id="hotspot-ssid">—</b></div>
+                  <div class="detail"><span>Band</span><b id="hotspot-band">—</b></div>
+                  <div class="detail"><span>Channel</span><b id="hotspot-channel">—</b></div>
+                  <div class="detail"><span>Width</span><b id="hotspot-width">—</b></div>
+                  <div class="detail"><span>Health</span><b id="hotspot-health">—</b></div>
+                </div>
+                <p class="note-line" id="hotspot-capabilities"></p>
+                <ul class="note-list" id="hotspot-problems"></ul>
+
+                <details class="settings-details" id="hotspot-advanced">
+                  <summary>Advanced</summary>
+                  <div class="form-grid">
+                  <div class="form-group">
+                    <label for="hotspot-name">Network name</label>
+                    <input id="hotspot-name" class="text-input" type="text" autocomplete="off">
+                  </div>
+                  <div class="form-group">
+                    <label for="hotspot-password">Password</label>
+                    <input id="hotspot-password" class="text-input" type="text" autocomplete="off">
+                  </div>
+                  <div class="form-group">
+                    <label for="hotspot-security-select">Security</label>
+                    <select id="hotspot-security-select" class="select-input"></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="hotspot-band-select">Band</label>
+                    <select id="hotspot-band-select" class="select-input"></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="hotspot-channel-select">Channel</label>
+                    <select id="hotspot-channel-select" class="select-input"></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="hotspot-width-select">Channel width</label>
+                    <select id="hotspot-width-select" class="select-input"></select>
+                  </div>
+                  </div>
+
+                                    <div class="form-row-inline">
+                    <label class="checkbox-row"><input type="checkbox" id="hotspot-hidden"> Hidden network</label>
+                    <label class="checkbox-row"><input type="checkbox" id="hotspot-autostart"> Start on boot</label>
+                  </div>
+                  <div class="form-row-inline" id="hotspot-apply-row">
+                    <button id="hotspot-apply" class="btn btn-primary btn-compact" type="button" disabled>Apply</button>
+                    <span class="note-line" id="hotspot-apply-note">Nothing to apply.</span>
+                  </div>
+                </details>
+              </div>
+
+              <!-- Uplink Manager -->
+              <div class="card" id="uplink-card">
+                <div class="card-head">
+                  <h3>Uplink</h3>
+                  <span class="badge" id="uplink-status-badge">—</span>
+                </div>
+                
+                <!-- Status block -->
+                <div class="uplink-status-block" id="uplink-status">
+                  <div class="detail-grid">
+                    <div class="detail"><span>Active</span><b id="uplink-active">—</b></div>
+                    <div class="detail"><span>Reason</span><b id="uplink-reason">—</b></div>
+                    <div class="detail"><span>Latency</span><b id="uplink-latency">—</b></div>
+                  </div>
+                  <ul class="note-list" id="uplink-interfaces-list"></ul>
+                </div>
+
+                <!-- Priority list (drag to reorder) -->
+                <details class="settings-details" id="uplink-priority-details">
+                  <summary>Priority (drag to reorder)</summary>
+                  <p class="text-dim">Recommended: Automatic. The Host chooses the best available connection.</p>
+                  <div class="form-group">
+                    <div class="segmented-group" id="uplink-mode-buttons" role="group" aria-label="Uplink mode">
+                      <button class="segmented-btn" data-mode="automatic">Automatic</button>
+                      <button class="segmented-btn" data-mode="manual">Manual</button>
+                    </div>
+                  </div>
+                  <div id="uplink-priority-list" class="draggable-list"></div>
+                </details>
+
+                <!-- Per-connection toggles -->
+                <details class="settings-details" id="uplink-connections-details">
+                  <summary>Connections</summary>
+                  <p class="text-dim">Control what each connection can do.</p>
+                  <div id="uplink-connections-list"></div>
+                </details>
+
+                <!-- Force uplink -->
+                <details class="settings-details" id="uplink-force-details">
+                  <summary>Force connection (advanced)</summary>
+                  <p class="text-dim">Pin the Host to one connection. It will fall back if unreachable, unless you disable fallback.</p>
+                  <div class="form-group">
+                    <label for="uplink-force-select">Force this connection</label>
+                    <select id="uplink-force-select" class="select-input"></select>
+                  </div>
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="uplink-force-fallback">
+                    Allow fallback if unavailable
+                  </label>
+                  <p class="note-line" id="uplink-force-note"></p>
+                </details>
+
+                <!-- Passthrough -->
+                <div class="form-group">
+                  <label class="toggle">
+                    <span class="toggle-label">Passthrough</span>
+                    <button type="button" class="toggle-switch" id="uplink-passthrough-toggle"
+                            role="switch" aria-label="Enable Passthrough"></button>
+                  </label>
+                  <p class="text-dim">Let Clients reach the internet through this Host via USB, hotspot, or the local network.</p>
+                </div>
+              </div>
+
+              <div class="card speed-card" id="speed-test-card">
+                <div class="card-head">
+                  <h3>Speed Test</h3>
+                  <button id="btn-speed-test" class="btn btn-primary btn-compact">Run</button>
+                </div>
+
+                <div class="speed-hero">
+                  <div class="speed-metric">
+                    <span class="speed-metric-label">Download</span>
+                    <div class="speed-metric-line">
+                      <span class="speed-metric-value" id="speed-value-down">—</span>
+                      <span class="speed-metric-unit" id="speed-unit-down">Mbps</span>
+                    </div>
+                  </div>
+                  <div class="speed-metric">
+                    <span class="speed-metric-label">Upload</span>
+                    <div class="speed-metric-line">
+                      <span class="speed-metric-value" id="speed-value-up">—</span>
+                      <span class="speed-metric-unit" id="speed-unit-up">Mbps</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="speed-progress">
+                  <div class="speed-progress-track">
+                    <div class="speed-progress-fill" id="speed-progress-fill"></div>
+                  </div>
+                  <div class="speed-progress-meta">
+                    <span id="speed-phase">Idle</span>
+                    <span id="speed-remaining"></span>
+                  </div>
+                </div>
+
+                <div class="speed-graph-wrap">
+                  <canvas id="speed-graph" class="speed-graph" height="88"></canvas>
+                  <div class="speed-graph-empty" id="speed-graph-empty">No measurement yet</div>
+                  <div class="speed-graph-legend">
+                    <span class="speed-legend-item"><i class="speed-swatch speed-swatch-down"></i>Download</span>
+                    <span class="speed-legend-item"><i class="speed-swatch speed-swatch-up"></i>Upload</span>
+                  </div>
+                </div>
+
+                <div class="speed-tiles" id="speed-tiles">
+                  <div class="speed-tile">
+                    <span class="speed-tile-label">Latency</span>
+                    <span class="speed-tile-value" id="speed-tile-latency">—</span>
+                  </div>
+                  <div class="speed-tile">
+                    <span class="speed-tile-label">Under load</span>
+                    <span class="speed-tile-value" id="speed-tile-loaded">—</span>
+                  </div>
+                  <div class="speed-tile">
+                    <span class="speed-tile-label">Jitter</span>
+                    <span class="speed-tile-value" id="speed-tile-jitter">—</span>
+                  </div>
+                  <div class="speed-tile">
+                    <span class="speed-tile-label">Loss</span>
+                    <span class="speed-tile-value" id="speed-tile-loss">—</span>
+                  </div>
+                </div>
+
+                <p class="speed-advice" id="speed-advice" hidden></p>
+
+                <p class="speed-note" id="speed-note"></p>
+
+                <details class="speed-details">
+                  <summary>Details</summary>
+                  <div class="speed-detail-grid" id="speed-detail-grid">
+                    <div class="speed-detail"><span>Peak</span><b id="speed-detail-peak">—</b></div>
+                    <div class="speed-detail"><span>Minimum</span><b id="speed-detail-min">—</b></div>
+                    <div class="speed-detail"><span>Stability</span><b id="speed-detail-stability">—</b></div>
+                    <div class="speed-detail"><span>Transferred</span><b id="speed-detail-bytes">—</b></div>
+                    <div class="speed-detail speed-detail--wide"><span>Link</span><b id="speed-detail-link">—</b></div>
+                    <div class="speed-detail"><span>Interface</span><b id="speed-detail-iface">—</b></div>
+                    <div class="speed-detail"><span>Link speed</span><b id="speed-detail-linkspeed">—</b></div>
+                    <div class="speed-detail"><span>Wi-Fi</span><b id="speed-detail-wifi">—</b></div>
+                    <div class="speed-detail"><span>Tested</span><b id="speed-detail-when">—</b></div>
+                  </div>
+                </details>
+
+                <details class="speed-history">
+                  <summary>History</summary>
+                  <div class="speed-trend-wrap">
+                    <canvas id="speed-trend" class="speed-trend" height="72"></canvas>
+                    <div class="speed-graph-empty" id="speed-trend-empty">No tests yet</div>
+                  </div>
+                  <ol class="speed-history-list" id="speed-history-list"></ol>
+                </details>
+              </div>
+
+              <div class="card">
+                <h3>Sunshine Network Settings</h3>
+                <form id="network-sunshine-form" class="form-group"></form>
+              </div>
+
+            </div>
+          </section>
+
+          <!-- Telemetry Page -->
+          <section id="page-ipad" class="page" data-page="ipad">
+            <div class="page-head">
+              <div>
+                <h2>iPad</h2>
+                <p class="note-line">Read straight off the device over the cable: battery, storage, profiles, crash logs and lock state.</p>
+              </div>
+              <button id="btn-ipad-refresh" class="btn btn-secondary btn-compact">Refresh</button>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>Device</h3><span class="badge" id="ipad-badge">checking</span></div>
+              <div class="detail-grid">
+                <div class="detail"><span>Name</span><b id="ipad-name">—</b></div>
+                <div class="detail"><span>Model</span><b id="ipad-model">—</b></div>
+                <div class="detail"><span>iOS</span><b id="ipad-ios">—</b></div>
+                <div class="detail"><span>Serial</span><b id="ipad-serial">—</b></div>
+                <div class="detail"><span>Lock state</span><b id="ipad-lock">—</b></div>
+                <div class="detail"><span>Wi-Fi MAC</span><b id="ipad-mac">—</b></div>
+              </div>
+              <p class="note-line" id="ipad-note"></p>
+            </div>
+
+            <div class="card-grid">
+              <div class="card">
+                <div class="card-head"><h3>Battery</h3></div>
+                <div class="meter"><div class="meter-fill" id="ipad-battery-fill"></div></div>
+                <p class="note-line" id="ipad-battery-text">—</p>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>Storage</h3></div>
+                <div class="meter"><div class="meter-fill" id="ipad-storage-fill"></div></div>
+                <p class="note-line" id="ipad-storage-text">—</p>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>Provisioning profiles</h3></div>
+              <p class="note-line">Sideloaded apps stop launching when their profile lapses. Days left is the clock that matters.</p>
+              <div id="ipad-profiles" class="clients-list"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3>Device log</h3>
+                <button id="btn-ipad-log" class="btn btn-secondary btn-small">Load tail</button>
+              </div>
+              <p class="note-line">Two seconds of the device's own log — enough to see what a subsystem is complaining about.</p>
+              <pre id="ipad-log" class="log-view"></pre>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>Recent crash logs</h3></div>
+              <p class="note-line">Copied off the device, not moved.</p>
+              <div id="ipad-crashes" class="clients-list"></div>
+            </div>
+          </section>
+
+          <section id="page-telemetry" class="page" data-page="telemetry">
+            <div class="page-content">
+              <h2>Telemetry</h2>
+
+              <div class="card">
+                <h3>Target</h3>
+                <div class="segmented-group" id="telemetry-target-segmented" role="group" aria-label="Telemetry target">
+                  <button class="segmented-btn" data-value="laptop">Laptop</button>
+                  <button class="segmented-btn" data-value="ipad">iPad</button>
+                  <button class="segmented-btn" data-value="both">Both</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Connections</h3>
+                <div id="connections-matrix" class="connections-matrix"></div>
+              </div>
+
+              <div class="card">
+                <table class="telemetry-table" id="telemetry-table">
+                  <thead>
+                    <tr>
+                      <th>Metric</th>
+                      <th>Value</th>
+                    </tr>
+                  </thead>
+                  <tbody id="telemetry-tbody"></tbody>
+                </table>
+              </div>
+
+              <div class="card">
+                <button id="btn-export-telemetry" class="btn btn-secondary btn-block" data-command="telemetry.export">Export CSV</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Settings Page -->
+          <section id="page-settings" class="page" data-page="settings">
+            <div class="page-content">
+              <h2>Settings</h2>
+
+              <!-- General -->
+              <div class="card">
+                <h3>General</h3>
+                <div class="form-group">
+                  <div class="status-item">
+                    <span class="label">Application</span>
+                    <span id="settings-app-version" class="value">—</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- App updates -->
+              <div class="card">
+                <h3>App updates</h3>
+                <p class="text-dim" style="margin: 0 0 1rem 0;">
+                  Home-screen apps keep their own copy of these files. Reload to pick up a
+                  new build without deleting the shortcut.
+                </p>
+                <div class="status-item">
+                  <span class="label">Build served</span>
+                  <span id="settings-build" class="value">—</span>
+                </div>
+                <button id="btn-reload-app" class="btn btn-primary btn-block" style="margin-top: 1rem;">
+                  Reload app
+                </button>
+                <p id="reload-status" class="text-dim" style="margin: .75rem 0 0 0;"></p>
+              </div>
+
+              <!-- Appearance -->
+              <div class="card">
+                <h3>Appearance</h3>
+                <div id="theme-selector"></div>
+              </div>
+
+              <!-- Streaming client pairing -->
+              <div class="card" id="pairing-settings-card">
+                <h3>Streaming client pairing</h3>
+                <label class="toggle">
+                  <span class="toggle-label">Approve clients automatically on USB and hotspot</span>
+                  <button type="button" class="toggle-switch" id="toggle-auto-pair"
+                          role="switch" aria-label="Approve clients automatically on USB and hotspot"></button>
+                </label>
+                <p class="note-line">
+                  A client on the cable or on this machine's hotspot is approved without typing its
+                  PIN. Anything arriving over the home network still needs the PIN entered by hand.
+                  Once approved, the client stays paired on any connection.
+                </p>
+                <div class="form-group">
+                  <label for="sunshine-user">Sunshine web user</label>
+                  <input type="text" id="sunshine-user" class="text-input" autocomplete="username" placeholder="admin">
+                </div>
+                <div class="form-group">
+                  <label for="sunshine-pass">Sunshine web password</label>
+                  <input type="password" id="sunshine-pass" class="text-input" autocomplete="current-password" placeholder="stored locally, mode 600">
+                </div>
+                <button id="btn-save-sunshine-creds" class="btn btn-secondary btn-block">Save and test</button>
+                <p class="note-line" id="pairing-status">—</p>
+                <div class="form-group">
+                  <label for="manual-pin">Approve a PIN by hand</label>
+                  <div class="inline-field">
+                    <input type="text" id="manual-pin" class="text-input" inputmode="numeric" maxlength="9" placeholder="1234">
+                    <button id="btn-submit-pin" class="btn btn-secondary btn-compact">Approve</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Touch profile -->
+              <div class="card" id="touch-settings-card">
+                <h3>Touch profile</h3>
+                <label class="toggle">
+                  <span class="toggle-label">Touch profile in iPad-only mode</span>
+                  <button type="button" class="toggle-switch" id="toggle-touch-profile"
+                          role="switch" aria-label="Touch profile in iPad-only mode"></button>
+                </label>
+                <p class="note-line" id="touch-settings-note">
+                  Off by default. When on, a touch-first KDE configuration is applied only while
+                  the iPad is the sole display, and your desktop configuration is restored the
+                  moment that stops being true.
+                </p>
+                <div class="status-item">
+                  <span class="label">Active profile</span>
+                  <span id="touch-active-profile" class="value">—</span>
+                </div>
+                <div class="status-item">
+                  <span class="label">Streamed input</span>
+                  <span id="touch-input-devices" class="value">—</span>
+                </div>
+                <div class="status-item">
+                  <span class="label">Your desktop backup</span>
+                  <span id="touch-backup-path" class="value">—</span>
+                </div>
+              </div>
+
+              <!-- Profiles -->
+              <div class="card">
+                <h3>Profiles</h3>
+                <div id="profile-selector"></div>
+              </div>
+
+              <!-- Service -->
+              <div class="card">
+                <h3>Service</h3>
+                <div class="status-item">
+                  <span class="label">Config Path</span>
+                  <span id="settings-config-path" class="value">—</span>
+                </div>
+                <button id="btn-restart-service" class="btn btn-warn btn-block" data-command="sunshine.restart" style="margin-top: 1rem;">Restart Sunshine</button>
+                <div class="card" style="margin-top: 1rem;">
+                  <h4>Remote Clients</h4>
+                  <div id="remote-clients"></div>
+                </div>
+              </div>
+
+              <!-- Advanced -->
+              <div class="card">
+                <h3>Advanced</h3>
+                <div class="form-group">
+                  <div class="status-item">
+                    <span class="label">Audit Log</span>
+                  </div>
+                  <table class="audit-table" id="audit-table">
+                    <thead>
+                      <tr>
+                        <th>Time</th>
+                        <th>Action</th>
+                        <th>Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody id="audit-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Disconnect -->
+              <div class="card">
+                <button id="btn-disconnect" class="btn btn-danger btn-block">Disconnect This Device</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <!-- Bottom tab bar for small screens -->
+      <nav id="tab-bar" class="tab-bar" role="tablist" aria-label="Quick navigation">
+        <a href="#" data-page="overview" role="tab" class="tab-btn active" aria-label="Overview">Overview</a>
+        <a href="#" data-page="display" role="tab" class="tab-btn" aria-label="Display">Display</a>
+        <a href="#" data-page="streaming" role="tab" class="tab-btn" aria-label="Streaming">Streaming</a>
+        <a href="#" data-page="settings" role="tab" class="tab-btn" aria-label="Settings">Settings</a>
+      </nav>
+    </div>
+
+    <!-- Modal Overlay -->
+    <div id="modal-overlay" class="modal-overlay hidden" role="presentation"></div>
+    <div id="modal" class="modal hidden" role="alertdialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-content">
+        <h3 id="modal-title">Confirm Action</h3>
+        <p id="modal-message"></p>
+        <div class="modal-actions">
+          <button id="modal-cancel" class="btn btn-secondary">Cancel</button>
+          <button id="modal-confirm" class="btn btn-danger">Confirm</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast notifications -->
+    <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
+  </div>
+  <script>
+  // A blank page tells nobody anything. If the app cannot start, say so and offer a reload.
+  (function () {
+    function visible() {
+      var app = document.getElementById('app');
+      var auth = document.getElementById('auth-wall');
+      return (app && !app.classList.contains('hidden')) ||
+             (auth && !auth.classList.contains('hidden'));
+    }
+    function bootFailed(detail) {
+      if (visible() || document.getElementById('boot-error')) return;
+      var box = document.createElement('div');
+      box.id = 'boot-error';
+      box.style.cssText = 'position:fixed;inset:0;display:flex;flex-direction:column;gap:1.25rem;' +
+        'align-items:center;justify-content:center;padding:2rem;text-align:center;' +
+        'font:16px/1.5 system-ui,-apple-system,sans-serif;background:#14161a;color:#e8e8ea;z-index:2000';
+      box.innerHTML = '<div><strong>The app could not start.</strong><br>' +
+        (detail || '') + '<br><span style="opacity:.7">Address: ' + location.host + '</span></div>';
+      var btn = document.createElement('button');
+      btn.textContent = 'Reload';
+      btn.style.cssText = 'padding:.75rem 1.6rem;border-radius:999px;border:0;background:#4da6ff;' +
+        'color:#fff;font-size:1rem';
+      btn.onclick = function () {
+        location.replace(location.pathname + '?v=' + Date.now());
+      };
+      box.appendChild(btn);
+      document.body.appendChild(box);
+    }
+    window.addEventListener('error', function (e) {
+      bootFailed(e.message || 'A script failed to load.');
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      bootFailed((e.reason && e.reason.message) || 'A request failed.');
+    });
+    setTimeout(function () {
+      if (!visible()) bootFailed('No response from the laptop.');
+    }, 10000);
+  })();
+  </script>
+</body>
+</html>

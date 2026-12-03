@@ -1,0 +1,88 @@
+#!/bin/bash
+# Keep the iPad bridge reachable over any cable, hub, port or function.
+#
+# The iPad's interface name is derived from its route through the machine
+# (enp0s20f0u3c5i2, usb0, enp0s13f0u1c5i2, ...) and changes whenever the cable is
+# re-plugged, a hub is inserted, or a port is swapped. Any ufw rule scoped to an
+# interface name therefore dies silently on the next physical change: mDNS, DNS,
+# the panel and Sunshine all stop at once.
+#
+# What is stable is the address: NetworkManager's shared profile always hands the
+# tethered client 10.42.1.0/24, the hotspot is always 10.42.0.0/24, and link-local
+# IPv6 is always fe80::/10 on a directly attached link.
+#
+# Two rules for this script's own behaviour:
+#   1. Never make ufw apply more than the minimum. `ufw` reloads the whole ruleset
+#      on every invocation, and NetworkManager waits for dispatcher hooks, so a
+#      hook that fires twenty ufw calls can hold a link's activation hostage.
+#   2. Be cheap in the common case: one `ufw status` read, then only add what is
+#      actually missing.
+set -u
+
+USB_NET="10.42.1.0/24"
+HOTSPOT_NET="10.42.0.0/24"
+LINK_LOCAL="fe80::/10"
+
+# Names that encode a physical route. wlan0 is left alone: it is stable hardware.
+VOLATILE='on (enp0s|usb[0-9])'
+
+exec 9>/run/ipad-bridge-firewall.lock
+flock -n 9 || exit 0
+
+ufw status >/dev/null 2>&1 || exit 0
+current=$(ufw status 2>/dev/null)
+
+purge_volatile() {
+    local numbers
+    numbers=$(printf '%s\n' "$current" | grep -E "$VOLATILE" \
+              | sed -n 's/^\[ *\([0-9]\+\)\].*/\1/p' | sort -rn)
+    [ -z "$numbers" ] && return 0
+    ufw status numbered >/dev/null 2>&1 || return 0
+    for number in $numbers; do
+        ufw --force delete "$number" >/dev/null 2>&1
+    done
+    current=$(ufw status 2>/dev/null)
+}
+
+present() {  # port/proto  spec  source
+    printf '%s\n' "$current" | grep -qE "^$1[[:space:]]+ALLOW[[:space:]]+$3[[:space:]]*$"
+}
+add_tcp() { present "$2/tcp" tcp "$1" || ufw allow from "$1" to any port "$2" proto tcp >/dev/null 2>&1; }
+add_udp() { present "$2/udp" udp "$1" || ufw allow from "$1" to any port "$2" proto udp >/dev/null 2>&1; }
+
+purge_volatile
+
+for net in "$USB_NET" "$HOTSPOT_NET"; do
+    add_tcp "$net" 8787
+    add_udp "$net" 5353
+    # LLMNR: iPads and Windows machines multicast to 5355 and log a block per packet.
+    add_udp "$net" 5355
+    add_udp "$net" 53
+    add_tcp "$net" 53
+    add_tcp "$net" "47984:48010"
+    add_udp "$net" "47998:48010"
+    printf '%s\n' "$current" | grep -q "ALLOW FWD.*$net" || ufw route allow from "$net" >/dev/null 2>&1
+done
+
+# iOS reaches for the link-local IPv6 address first whenever one exists.
+add_tcp "$LINK_LOCAL" 8787
+add_udp "$LINK_LOCAL" 5353
+add_udp "$LINK_LOCAL" 5355
+add_tcp "$LINK_LOCAL" "47984:48010"
+add_udp "$LINK_LOCAL" "47998:48010"
+
+# DHCP requests are broadcasts from 0.0.0.0 and cannot be matched by subnet.
+printf '%s\n' "$current" | grep -qE "^67/udp[[:space:]]+ALLOW" || ufw allow 67/udp >/dev/null 2>&1
+
+# Whoever administers this machine should survive a ruleset rewrite. The address is
+# not baked in: set SSH_ALLOW in /etc/ipad-bridge/firewall.conf (one address or CIDR
+# per line, keyed "SSH_ALLOW=10.0.0.117"), or leave it unset and manage SSH yourself.
+if [ -r /etc/ipad-bridge/firewall.conf ]; then
+    . /etc/ipad-bridge/firewall.conf
+fi
+for admin in ${SSH_ALLOW:-}; do
+    printf '%s\n' "$current" | grep -q "22/tcp.*$admin" \
+        || ufw allow from "$admin" to any port 22 proto tcp comment 'admin access' >/dev/null 2>&1
+done
+
+exit 0

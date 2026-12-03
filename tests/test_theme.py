@@ -1,0 +1,131 @@
+"""Tests for the theme system: loading, merging, validation, import, selection."""
+
+import json
+import os
+
+import pytest
+
+from app.core.theme import (
+    DARK,
+    REQUIRED_COLORS,
+    ThemeError,
+    ThemeManager,
+)
+
+
+@pytest.fixture
+def manager(tmp_path):
+    return ThemeManager(theme_dir=str(tmp_path / "themes"), state_path=str(tmp_path / "theme.conf"))
+
+
+def write_theme(tmp_path, name, data):
+    path = tmp_path / name
+    path.write_text(json.dumps(data))
+    return str(path)
+
+
+def test_default_selection_follows_system(manager):
+    assert manager.selection == "system"
+    theme = manager.resolve()
+    assert theme.id in ("graphite", "paper")
+
+
+def test_builtin_dark_has_every_required_colour(manager):
+    theme = manager.resolve()
+    for key in REQUIRED_COLORS:
+        assert key in theme.colors
+        assert theme.colors[key].startswith("#")
+
+
+def test_available_lists_builtins_and_system(manager):
+    ids = [item["id"] for item in manager.available()]
+    assert "system" in ids
+    assert "graphite" in ids
+    assert "paper" in ids
+
+
+def test_select_unknown_theme_is_refused(manager):
+    assert manager.select("does-not-exist") is False
+    assert manager.selection == "system"
+
+
+def test_select_persists_to_disk(tmp_path, manager):
+    assert manager.select("paper") is True
+    reloaded = ThemeManager(theme_dir=str(tmp_path / "themes"),
+                            state_path=str(tmp_path / "theme.conf"))
+    assert reloaded.selection == "paper"
+    assert reloaded.resolve().id == "paper"
+
+
+def test_partial_theme_inherits_the_rest(tmp_path, manager):
+    path = write_theme(tmp_path, "nord.json",
+                       {"name": "Nord", "base": "dark", "colors": {"accent": "#88c0d0"}})
+    theme = manager.load_file(path)
+    assert theme.colors["accent"] == "#88c0d0"
+    assert theme.colors["bg"] == DARK["bg"]
+
+
+def test_import_copies_theme_and_makes_it_selectable(tmp_path, manager):
+    path = write_theme(tmp_path, "ocean.json",
+                       {"name": "Ocean", "base": "dark", "colors": {"bg": "#001122"}})
+    result = manager.import_file(path)
+    assert result["id"] == "ocean"
+    assert any(item["id"] == "ocean" for item in manager.available())
+    assert manager.select("ocean") is True
+    assert manager.resolve().colors["bg"] == "#001122"
+
+
+def test_import_rejects_bad_colour(tmp_path, manager):
+    path = write_theme(tmp_path, "broken.json",
+                       {"name": "Broken", "base": "dark", "colors": {"bg": "not-a-colour"}})
+    with pytest.raises(ThemeError):
+        manager.import_file(path)
+
+
+def test_import_rejects_unknown_base(tmp_path, manager):
+    path = write_theme(tmp_path, "weird.json", {"name": "Weird", "base": "neon"})
+    with pytest.raises(ThemeError):
+        manager.import_file(path)
+
+
+def test_import_rejects_radius_out_of_range(tmp_path, manager):
+    path = write_theme(tmp_path, "huge.json", {"name": "Huge", "base": "dark", "radius": 90})
+    with pytest.raises(ThemeError):
+        manager.import_file(path)
+
+
+def test_delete_removes_custom_theme_and_resets_selection(tmp_path, manager):
+    path = write_theme(tmp_path, "temp.json", {"name": "Temp", "base": "dark"})
+    manager.import_file(path)
+    manager.select("temp")
+    assert manager.delete("temp") is True
+    assert manager.selection == "system"
+    assert not any(item["id"] == "temp" for item in manager.available())
+
+
+def test_delete_refuses_builtin(manager):
+    assert manager.delete("graphite") is False
+
+
+def test_corrupt_theme_file_is_skipped(tmp_path):
+    themes = tmp_path / "themes"
+    themes.mkdir()
+    (themes / "bad.json").write_text("{not json")
+    manager = ThemeManager(theme_dir=str(themes), state_path=str(tmp_path / "theme.conf"))
+    assert not any(item["id"] == "bad" for item in manager.available())
+
+
+def test_system_selection_resolves_by_scheme(tmp_path):
+    dark = ThemeManager(theme_dir=str(tmp_path / "t"), state_path=str(tmp_path / "c"),
+                        preferred_scheme="dark")
+    light = ThemeManager(theme_dir=str(tmp_path / "t2"), state_path=str(tmp_path / "c2"),
+                         preferred_scheme="light")
+    assert dark.resolve().dark is True
+    assert light.resolve().dark is False
+
+
+def test_theme_map_exposes_colours_for_qml(manager):
+    data = manager.resolve().to_map()
+    for key in REQUIRED_COLORS:
+        assert key in data
+    assert data["id"] == manager.resolve().id

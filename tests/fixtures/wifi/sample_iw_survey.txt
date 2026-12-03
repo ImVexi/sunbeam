@@ -1,0 +1,73 @@
+# SYNTHETIC SAMPLE - not captured from hardware
+# Format: iw dev <iface> survey dump (per-channel busy time and noise)
+
+Survey data from wlan0
+	frequency:			2412 MHz [1]
+	noise:				-85 dBm
+	channel active time:		2000 ms
+	channel busy time:		480 ms
+	channel receive time:		320 ms
+	channel transmit time:		60 ms
+Survey data from wlan0
+	frequency:			2417 MHz [2]
+	noise:				-83 dBm
+	channel active time:		2000 ms
+	channel busy time:		240 ms
+	channel receive time:		160 ms
+	channel transmit time:		30 ms
+Survey data from wlan0
+	frequency:			2422 MHz [3]
+	noise:				-84 dBm
+	channel active time:		2000 ms
+	channel busy time:		720 ms
+	channel receive time:		480 ms
+	channel transmit time:		90 ms
+Survey data from wlan0
+	frequency:			2437 MHz [6]
+	noise:				-80 dBm
+	channel active time:		2000 ms
+	channel busy time:		1200 ms
+	channel receive time:		800 ms
+	channel transmit time:		150 ms
+Survey data from wlan0
+	frequency:			2462 MHz [11]
+	noise:				-85 dBm
+	channel active time:		2000 ms
+	channel busy time:		360 ms
+	channel receive time:		240 ms
+	channel transmit time:		45 ms
+Survey data from wlan0
+	frequency:			5180 MHz [36]
+	noise:				-85 dBm
+	channel active time:		2000 ms
+	channel busy time:		100 ms
+	channel receive time:		70 ms
+	channel transmit time:		20 ms
+Survey data from wlan0
+	frequency:			5260 MHz [52]
+	noise:				-85 dBm
+	channel active time:		2000 ms
+	channel busy time:		50 ms
+	channel receive time:		30 ms
+	channel transmit time:		10 ms
+Survey data from wlan0
+	frequency:			5540 MHz [108]
+	noise:				-85 dBm
+	channel active time:		2000 ms
+	channel busy time:		80 ms
+	channel receive time:		50 ms
+	channel transmit time:		15 ms
+Survey data from wlan0
+	frequency:			5570 MHz [149]
+	noise:				-78 dBm
+	channel active time:		2000 ms
+	channel busy time:		200 ms
+	channel receive time:		120 ms
+	channel transmit time:		40 ms
+Survey data from wlan0
+	frequency:			5600 MHz [120]
+	noise:				-85 dBm
+	channel active time:		2000 ms
+	channel busy time:		60 ms
+	channel receive time:		40 ms
+	channel transmit time:		12 ms

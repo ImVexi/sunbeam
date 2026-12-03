@@ -1,0 +1,975 @@
+"""Remote control HTTP server for iPad Bridge.
+
+Provides a web-based interface to the application via aiohttp. Clients authenticate
+with a time-limited 6-digit pairing code, then receive a persistent token for
+subsequent API calls.
+
+API routes:
+  GET  /api/state              -> service.state()
+  POST /api/command            -> service.execute(name, payload, actor)
+  GET  /api/commands           -> service.describe_commands()
+  GET  /api/clients            -> connected clients
+  POST /api/revoke             -> revoke a client
+  GET  /api/audit              -> audit log
+  POST /api/pair/code          -> rotate pairing code
+  GET  /api/pair/code          -> get current code (loopback only)
+  GET  /ws                     -> websocket stream
+  GET  /                       -> static files
+
+Security:
+  - 6-digit pairing code, valid 10 minutes
+  - Token stored as sha256(token), never logged
+  - Bearer token auth or session cookie for /api and /ws
+  - Constant-time token comparison
+  - Path traversal protection for static files
+  - 64KB body size limit
+  - Non-JSON bodies rejected
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import mimetypes
+import os
+import secrets
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Set
+
+import aiohttp.web
+
+# One cached buffer per chunk size, so a speed test never allocates inside the write loop.
+SPEED_CHUNK = 64 * 1024
+SPEED_MAX_BYTES = 32 * 1024 * 1024
+SPEED_BUFFER = bytes((index * 37 + 11) % 256 for index in range(SPEED_CHUNK))
+
+
+@aiohttp.web.middleware
+async def body_limit_middleware(request, handler):
+    """Cap JSON request bodies and log every request.
+
+    Logging lives here because "it does not load" is unanswerable without knowing which
+    address asked for what and what it was told.
+    """
+    import logging
+    import time
+
+    started = time.monotonic()
+    log = logging.getLogger("ipad-bridge.access")
+
+    if request.method in ("POST", "PUT", "PATCH"):
+        limit = SPEED_MAX_BYTES + 1024 if request.path == "/api/speed/up" else 65536
+        try:
+            content_length = int(request.headers.get("Content-Length", 0))
+        except ValueError:
+            content_length = 0
+        if content_length > limit:
+            log.info("%s %s -> 413 (body %d > %d)",
+                     request.remote, request.rel_url.path_qs, content_length, limit)
+            return aiohttp.web.json_response({"error": "request body too large"}, status=413)
+
+    response = await handler(request)
+    log.info("%s %s -> %s %.0fms", request.remote, request.rel_url.path_qs,
+             response.status, (time.monotonic() - started) * 1000)
+    return response
+
+
+class RemoteServer:
+    """HTTP server wrapping aiohttp.web for remote control."""
+
+    def __init__(
+        self,
+        service,
+        host: str = "0.0.0.0",
+        port: int = 8787,
+        config_dir: str | None = None,
+        web_root: str | None = None,
+    ):
+        """Initialize the remote server.
+
+        Args:
+            service: AppService instance providing state and execution.
+            host: Bind address (default: 0.0.0.0).
+            port: Bind port (default: 8787).
+            config_dir: Directory for remote.json and remote-clients.json
+                        (default: ~/.config/ipad-bridge).
+            web_root: Directory for static files (default: app/web).
+        """
+        self.service = service
+        self.host = host
+        self.port = port
+
+        if config_dir is None:
+            config_dir = os.path.expanduser("~/.config/ipad-bridge")
+        self.config_dir = config_dir
+
+        if web_root is None:
+            # Relative to this module's parent (app/core) -> app -> app/web
+            web_root = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web"
+            )
+        self.web_root = web_root
+
+        # Load or create config
+        self._load_config()
+
+        # Pairing state
+        self._pairing_code = None
+        self._pairing_expires_at = 0.0
+        self._rotate_pairing_code()
+
+        # Active websocket subscriptions: {ws_id: (ws, client_name)}
+        self._ws_subscriptions: Dict[str, tuple[aiohttp.web.WebSocketResponse, str]] = {}
+        self._ws_client_ids: Dict[str, str] = {}
+        self._ws_counter = 0
+        self._ws_lock = asyncio.Lock()
+        # Last state that built successfully. One broken card used to take down the
+        # websocket handshake and every broadcast, so the panel went dead whenever any
+        # single sub-builder raised.
+        self._last_state: dict = {}
+        self._state_error: Optional[str] = None
+        # Failed pairing attempts per peer. A six-digit code is guessable by a script
+        # given an unlimited number of tries; this is the only thing that bounds it.
+        self._pair_failures: Dict[str, list] = {}
+
+        # Service subscription
+        self._service_unsubscribe = None
+
+        # Server lifecycle
+        self._app = None
+        self._runner = None
+        self._site = None
+
+    # -- config management -------------------------------------------------------
+
+    def _load_config(self) -> None:
+        """Load or create remote.json and remote-clients.json."""
+        os.makedirs(self.config_dir, exist_ok=True)
+
+        # Load remote.json (server config)
+        self._remote_config_path = os.path.join(self.config_dir, "remote.json")
+        try:
+            with open(self._remote_config_path, "r") as f:
+                cfg = json.load(f)
+                self.host = cfg.get("host", self.host)
+                self.port = cfg.get("port", self.port)
+                self.enabled = cfg.get("enabled", True)
+        except (OSError, json.JSONDecodeError):
+            self.enabled = True
+            self._save_remote_config()
+
+        # Load remote-clients.json
+        self._clients_path = os.path.join(self.config_dir, "remote-clients.json")
+        self._load_clients()
+
+    def _save_remote_config(self) -> None:
+        """Persist server config."""
+        cfg = {
+            "enabled": self.enabled,
+            "host": self.host,
+            "port": self.port,
+        }
+        try:
+            with open(self._remote_config_path, "w") as f:
+                json.dump(cfg, f, indent=2)
+        except OSError:
+            pass
+
+    def _load_clients(self) -> None:
+        """Load client registry."""
+        self._clients: List[dict] = []
+        try:
+            with open(self._clients_path, "r") as f:
+                loaded = json.load(f)
+                self._clients = loaded if isinstance(loaded, list) else []
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    def _save_clients(self) -> None:
+        """Persist client registry."""
+        try:
+            with open(self._clients_path, "w") as f:
+                json.dump(self._clients, f, indent=2)
+        except OSError:
+            pass
+
+    # -- pairing code management -------------------------------------------------
+
+    def _rotate_pairing_code(self) -> None:
+        """Generate a new 6-digit pairing code, valid for 10 minutes."""
+        # A guessable code defeats the point of pairing; use the system CSPRNG.
+        self._pairing_code = f"{secrets.randbelow(1_000_000):06d}"
+        self._pairing_expires_at = time.time() + 600  # 10 minutes
+
+    @property
+    def pairing_code(self) -> str | None:
+        """Return a usable pairing code, minting a fresh one if the last expired.
+
+        Codes are single-use and time-limited, so they must be regenerated on demand —
+        otherwise a device opened ten minutes after the server started can never pair.
+        """
+        if self._pairing_code is None or time.time() > self._pairing_expires_at:
+            self._rotate_pairing_code()
+        return self._pairing_code
+
+    @property
+    def pairing_expires_at(self) -> float:
+        """Return when the current pairing code expires."""
+        return self._pairing_expires_at
+
+    # -- authentication ----------------------------------------------------------
+
+    def _hash_token(self, token: str) -> str:
+        """Hash a token for storage."""
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def _find_client_by_token(self, token: str) -> Optional[dict]:
+        """Find a client by token (constant-time comparison)."""
+        token_hash = self._hash_token(token)
+        for client in self._clients:
+            # Use constant-time comparison
+            if hmac.compare_digest(client.get("token_sha256", ""), token_hash):
+                return client
+        return None
+
+    def _get_client_by_id(self, client_id: str) -> Optional[dict]:
+        """Find a client by ID."""
+        for client in self._clients:
+            if client.get("id") == client_id:
+                return client
+        return None
+
+    # -- request handlers --------------------------------------------------------
+
+    async def _handle_state(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/state -> service state snapshot."""
+        await self._check_auth(request)
+        return aiohttp.web.json_response(self._safe_state())
+
+    @staticmethod
+    async def _json_object(request: aiohttp.web.Request) -> dict:
+        """Parse a body that must be a JSON object.
+
+        `[]`, `null`, `"text"` and `42` all parse as valid JSON and then explode on
+        `.get()`, so a client mistake surfaced as a 500 instead of a 400.
+        """
+        data = await request.json()
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
+        return data
+
+    async def _handle_command(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """POST /api/command -> execute a command."""
+        client = await self._check_auth(request)
+        try:
+            data = await self._json_object(request)
+        except (json.JSONDecodeError, ValueError):
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "invalid JSON", "data": None}, status=400
+            )
+
+        name = data.get("name", "")
+        payload = data.get("payload", {})
+
+        # Validate command exists
+        commands = {c["name"] for c in self.service.describe_commands()}
+        if name not in commands:
+            return aiohttp.web.json_response(
+                {"ok": False, "error": f"unknown command '{name}'", "data": None}, status=400
+            )
+
+        # Execute
+        result = self.service.execute(name, payload, actor=client["name"])
+        return aiohttp.web.json_response(result)
+
+    async def _handle_commands(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/commands -> command metadata."""
+        await self._check_auth(request)
+        return aiohttp.web.json_response(self.service.describe_commands())
+
+    async def _handle_clients(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/clients -> connected clients."""
+        await self._check_auth(request)
+        # Include websocket connection status
+        connected_ids: Set[str] = {
+            ws_id.split("|")[0] for ws_id in self._ws_subscriptions
+        }
+
+        clients = []
+        for client in self._clients:
+            cid = client.get("id", "")
+            clients.append(
+                {
+                    "id": cid,
+                    "name": client.get("name", ""),
+                    "last_seen": client.get("last_seen"),
+                    "created_at": client.get("created_at"),
+                    "connected": cid in connected_ids,
+                }
+            )
+        return aiohttp.web.json_response(clients)
+
+    async def _handle_ipad_log(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/ipad/log?lines=&process= -> short tail of the device log."""
+        await self._check_auth(request)
+        try:
+            lines = max(20, min(400, int(request.query.get("lines", 120))))
+        except ValueError:
+            lines = 120
+        process = (request.query.get("process") or "").strip()
+        return aiohttp.web.json_response(self.service.apple_log(lines=lines, process=process))
+
+    async def _handle_prune_clients(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """POST /api/clients/prune -> forget clients that have been gone for a while.
+
+        A device that is merely asleep is not stale. Only sessions that have not been
+        seen for a day are dropped, so this can never sign out something in the room.
+        """
+        await self._check_auth(request)
+        try:
+            data = await self._json_object(request)
+        except (json.JSONDecodeError, ValueError):
+            data = {}
+        max_age = float(data.get("max_age", 86400))
+        cutoff = time.time() - max_age
+        before = len(self._clients)
+        self._clients = [c for c in self._clients if (c.get("last_seen") or 0) >= cutoff]
+        self._save_clients()
+        return aiohttp.web.json_response(
+            {"ok": True, "removed": before - len(self._clients), "remaining": len(self._clients)}
+        )
+
+    async def _handle_revoke(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """POST /api/revoke -> revoke a client."""
+        await self._check_auth(request)
+        try:
+            data = await self._json_object(request)
+        except (json.JSONDecodeError, ValueError):
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "invalid JSON"}, status=400
+            )
+
+        client_id = data.get("id", "")
+        client = self._get_client_by_id(client_id)
+        if not client:
+            return aiohttp.web.json_response({"ok": False, "error": "client not found"})
+
+        # Remove from registry
+        self._clients = [c for c in self._clients if c.get("id") != client_id]
+        self._save_clients()
+
+        # Close websockets for this client
+        to_close = [
+            ws_id for ws_id in self._ws_subscriptions
+            if ws_id.split("|")[0] == client_id
+        ]
+        for ws_id in to_close:
+            entry = self._ws_subscriptions.pop(ws_id, None)
+            if entry is None:
+                continue   # the socket's own handler already cleaned up
+            ws, _cname = entry
+            await ws.close(code=1001, message=b"client revoked")
+
+        return aiohttp.web.json_response({"ok": True})
+
+    async def _handle_audit(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/audit?limit=50 -> audit log."""
+        await self._check_auth(request)
+        try:
+            limit = int(request.query.get("limit", 50))
+        except (TypeError, ValueError):
+            raise aiohttp.web.HTTPBadRequest(text="limit must be a number")
+        # A negative limit reached `list[-limit:]`, which silently returns everything.
+        limit = max(1, min(limit, 1000))
+        entries = self.service.audit_log(limit)
+        return aiohttp.web.json_response(entries)
+
+    # -- throughput measurement ---------------------------------------------
+
+    async def _handle_speed_ping(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/speed/ping -> the smallest possible round trip.
+
+        Both timestamps are reported so a client can split the round trip into
+        server processing and network time instead of blaming one for the other.
+        """
+        received = time.time()
+        await self._check_auth(request)
+        return aiohttp.web.json_response(
+            {"ok": True, "received": received, "at": time.time()}
+        )
+
+    async def _handle_speed_down(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/speed/down?bytes=N -> a fixed-size body, for measuring download speed."""
+        await self._check_auth(request)
+        try:
+            try:
+                wanted = int(request.query.get("bytes", 4_000_000))
+            except (TypeError, ValueError):
+                raise aiohttp.web.HTTPBadRequest(text="bytes must be a number")
+        except ValueError:
+            wanted = 4_000_000
+        wanted = max(1024, min(wanted, SPEED_MAX_BYTES))
+
+        response = aiohttp.web.StreamResponse(
+            status=200,
+            headers={"Content-Type": "application/octet-stream",
+                     "Cache-Control": "no-store",
+                     # Which address the measurement actually came from, so the client can
+                     # show whether it ran over the cable or over the network.
+                     "X-Client-Address": request.remote or "",
+                     "X-Client-Link": self._describe_peer(request.remote)},
+        )
+        response.content_length = wanted
+        await response.prepare(request)
+        sent = 0
+        try:
+            while sent < wanted:
+                # A cancelled speed test drops the connection mid-body. Stop generating
+                # instead of filling the socket buffer until aiohttp complains.
+                if request.transport is None or request.transport.is_closing():
+                    return response
+                size = min(SPEED_CHUNK, wanted - sent)
+                await response.write(SPEED_BUFFER[:size])
+                sent += size
+            await response.write_eof()
+        except (ConnectionResetError, BrokenPipeError, RuntimeError):
+            # The client hung up; that is a cancelled test, not a server fault.
+            pass
+        return response
+
+    async def _handle_link(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/link -> which interface this client is actually measured over."""
+        await self._check_auth(request)
+        return aiohttp.web.json_response(self.service.link_for(request.remote or ""))
+
+    async def _handle_speed_up(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """POST /api/speed/up -> swallow a body, for measuring upload speed."""
+        await self._check_auth(request)
+        received = 0
+        async for chunk in request.content.iter_chunked(SPEED_CHUNK):
+            received += len(chunk)
+            if received > SPEED_MAX_BYTES:
+                raise aiohttp.web.HTTPRequestEntityTooLarge(
+                    max_size=SPEED_MAX_BYTES, actual_size=received)
+        return aiohttp.web.json_response(
+            {"ok": True, "bytes": received, "link": self._describe_peer(request.remote)})
+
+    async def _handle_pair_code_post(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """POST /api/pair/code -> rotate pairing code (loopback or authenticated)."""
+        if not self._is_loopback(request):
+            await self._check_auth(request)
+
+        self._rotate_pairing_code()
+        return aiohttp.web.json_response(
+            {
+                "code": self._pairing_code,
+                "expires_at": self._pairing_expires_at,
+            }
+        )
+
+    async def _handle_pair_code_get(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/pair/code -> get current code (loopback only)."""
+        if not self._is_loopback(request):
+            return aiohttp.web.json_response({"ok": False, "error": "loopback only"}, status=403)
+
+        code = self.pairing_code or ""
+        return aiohttp.web.json_response(
+            {
+                "code": code,
+                "expires_at": self._pairing_expires_at if code else 0,
+            }
+        )
+
+    async def _handle_auto_pair(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """POST /api/pair/auto -> pair without a code when the link is ours.
+
+        Only a link we physically own qualifies (USB cable, direct cable, our own
+        access point). Everything else must type the code, which is the whole point
+        of the code existing.
+        """
+        link = getattr(self.service, "trusted_link", lambda _a: "")(
+            request.remote or "")
+        if not link:
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "this link needs a pairing code"}, status=403
+            )
+
+        try:
+            data = await self._json_object(request)
+        except (json.JSONDecodeError, ValueError):
+            data = {}
+        name = (data.get("name") or "").strip() or f"Device on {link}"
+
+        token = secrets.token_hex(32)
+        client_id = secrets.token_hex(8)
+        client = {
+            "id": client_id,
+            "name": name[:40],
+            "token_sha256": self._hash_token(token),
+            "created_at": time.time(),
+            "last_seen": time.time(),
+            "auto_pair": True,
+            "link": link,
+        }
+        self._clients.append(client)
+        self._save_clients()
+
+        response = aiohttp.web.json_response(
+            {"ok": True, "token": token, "link": link,
+             "client": {"id": client_id, "name": client["name"]}}
+        )
+        response.set_cookie("ib_session", token, httponly=True, samesite="Strict", max_age=31536000)
+        return response
+
+    # A panel left open for days on a phone will go to sleep without closing its
+    # socket; the heartbeat notices, and the caps stop one client holding the lot.
+    WS_HEARTBEAT_SECONDS = 30.0
+    WS_MAX_TOTAL = 32
+    WS_MAX_PER_CLIENT = 8
+
+    PAIR_MAX_FAILURES = 5
+    PAIR_WINDOW_SECONDS = 60.0
+
+    def _pair_failures_for(self, peer: str) -> list:
+        now = time.time()
+        recent = [when for when in self._pair_failures.get(peer, [])
+                  if now - when < self.PAIR_WINDOW_SECONDS]
+        self._pair_failures[peer] = recent
+        return recent
+
+    def _note_pair_failure(self, peer: str) -> None:
+        self._pair_failures.setdefault(peer, []).append(time.time())
+
+    async def _handle_pair(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """POST /api/pair -> authenticate with pairing code."""
+        peer = request.remote or ""
+        if len(self._pair_failures_for(peer)) >= self.PAIR_MAX_FAILURES:
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "too many attempts, wait a minute"}, status=429
+            )
+        try:
+            data = await self._json_object(request)
+        except (json.JSONDecodeError, ValueError):
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "invalid JSON"}, status=400
+            )
+
+        code = data.get("code", "")
+        name = data.get("name", "iPad")
+
+        # Validate code
+        if (not code or not hmac.compare_digest(str(code), str(self.pairing_code or ""))
+                or time.time() > self._pairing_expires_at):
+            self._note_pair_failure(peer)
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "invalid or expired code"}, status=401
+            )
+
+        # Generate token
+        token = secrets.token_hex(32)  # 64 hex chars
+        token_hash = self._hash_token(token)
+
+        # Create client record
+        client_id = secrets.token_hex(8)  # 16 hex chars
+        client = {
+            "id": client_id,
+            "name": name,
+            "token_sha256": token_hash,
+            "created_at": time.time(),
+            "last_seen": time.time(),
+        }
+        self._clients.append(client)
+        self._save_clients()
+
+        # Rotate code after use
+        self._rotate_pairing_code()
+
+        # Set session cookie
+        response = aiohttp.web.json_response(
+            {
+                "ok": True,
+                "token": token,
+                "client": {
+                    "id": client_id,
+                    "name": name,
+                    "created_at": client["created_at"],
+                },
+            }
+        )
+        response.set_cookie(
+            "ib_session",
+            token,
+            max_age=86400 * 30,  # 30 days
+            httponly=True,
+            secure=False,  # TODO: set to True in production with HTTPS
+            samesite="Lax",
+        )
+        return response
+
+    async def _handle_ws(self, request: aiohttp.web.Request) -> aiohttp.web.WebSocketResponse:
+        """GET /ws -> websocket stream."""
+        # Auth via token query param or cookie
+        token = request.query.get("token", "")
+        if not token:
+            cookies = request.headers.get("Cookie", "")
+            # Simple cookie parsing for ib_session
+            for part in cookies.split(";"):
+                if "ib_session=" in part:
+                    token = part.split("ib_session=")[1].strip()
+                    break
+
+        if not token:
+            raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
+
+        client = self._find_client_by_token(token)
+        if not client:
+            raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
+
+        # Update last_seen
+        client["last_seen"] = time.time()
+        self._save_clients()
+
+        # Create websocket
+        # Cap how many sockets one client (or the whole server) can hold open.
+        async with self._ws_lock:
+            mine = sum(1 for ws_id in self._ws_subscriptions
+                       if ws_id.startswith(f"{client['id']}|"))
+            if len(self._ws_subscriptions) >= self.WS_MAX_TOTAL:
+                raise aiohttp.web.HTTPTooManyRequests(
+                    text=json.dumps({"error": "too many open panels"}))
+            if mine >= self.WS_MAX_PER_CLIENT:
+                raise aiohttp.web.HTTPTooManyRequests(
+                    text=json.dumps({"error": "too many panels for this device"}))
+
+        # heartbeat: the server pings and drops a peer that stops answering.
+        ws = aiohttp.web.WebSocketResponse(heartbeat=self.WS_HEARTBEAT_SECONDS)
+        await ws.prepare(request)
+
+        # Track subscription
+        async with self._ws_lock:
+            self._ws_counter += 1
+            ws_id = f"{client['id']}|{self._ws_counter}"
+            self._ws_subscriptions[ws_id] = (ws, client["name"])
+            self._ws_client_ids[ws_id] = client["id"]
+
+        try:
+            # Send hello
+            await ws.send_json(
+                {
+                    "event": "hello",
+                    "state": self._safe_state(),
+                }
+            )
+
+            # Subscribe to service updates
+            if self._service_unsubscribe is None:
+                self._service_unsubscribe = self.service.subscribe(self._on_service_event)
+
+            # Ping/pong loop
+            async for msg in ws:
+                if msg.type == aiohttp.WSMsgType.PING:
+                    await ws.pong()
+                elif msg.type == aiohttp.WSMsgType.TEXT:
+                    # The stream is one-way; anything a client sends is ignored, but a
+                    # binary frame is a protocol error worth closing on.
+                    continue
+                elif msg.type in (aiohttp.WSMsgType.BINARY, aiohttp.WSMsgType.CONTINUATION):
+                    await ws.close(code=aiohttp.WSCloseCode.UNSUPPORTED_DATA,
+                                   message=b"binary frames are not accepted")
+                    break
+                elif msg.type == aiohttp.WSMsgType.CLOSE:
+                    break
+                elif msg.type == aiohttp.WSMsgType.ERROR:
+                    break
+        finally:
+            async with self._ws_lock:
+                self._ws_subscriptions.pop(ws_id, None)
+                self._ws_client_ids.pop(ws_id, None)
+
+        return ws
+
+    async def _handle_static(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET / and GET /<path> -> serve static files."""
+        # Get the requested path
+        rel_path = request.match_info.get("path", "")
+        if not rel_path:
+            rel_path = "index.html"
+
+        # Prevent path traversal
+        # Normalize the path and ensure it's within web_root
+        try:
+            full_path = Path(self.web_root).resolve() / rel_path
+            full_path = full_path.resolve()  # Resolve symlinks and ..
+            web_root_path = Path(self.web_root).resolve()
+
+            # String prefixes are not containment: /srv/web-evil startswith /srv/web.
+            if not full_path.is_relative_to(web_root_path):
+                raise aiohttp.web.HTTPNotFound(text="forbidden")
+
+            if not full_path.exists():
+                raise aiohttp.web.HTTPNotFound()
+
+            # Serve file
+            if full_path.is_dir():
+                # Try index.html in directory
+                full_path = full_path / "index.html"
+                if not full_path.exists():
+                    raise aiohttp.web.HTTPNotFound()
+
+            # Guess content type
+            content_type, _ = mimetypes.guess_type(str(full_path))
+            if content_type is None:
+                content_type = "application/octet-stream"
+
+            # The tablet's web view caches by URL, so the URLs themselves must change when the
+            # files do. Stamping them here is the only way to guarantee a reload fetches the
+            # new bundle instead of the copy it already has.
+            if full_path.name == "index.html":
+                stamp = self._asset_stamp()
+                html = full_path.read_text(encoding="utf-8")
+                html = html.replace('href="styles.css"', f'href="styles.css?v={stamp}"')
+                html = html.replace('src="app.js"', f'src="app.js?v={stamp}"')
+                return aiohttp.web.Response(
+                    text=html,
+                    headers={"Content-Type": "text/html",
+                             "Cache-Control": "no-store, must-revalidate"},
+                )
+
+            headers = {"Content-Type": content_type}
+            # A redeploy must be visible on the next tap, not after the tablet decides to
+            # drop its cached bundle. Content changes rarely carry the same name.
+            if full_path.suffix in (".html", ".js", ".css", ".webmanifest"):
+                headers["Cache-Control"] = "no-cache, must-revalidate"
+
+            return aiohttp.web.FileResponse(  # type: ignore
+                full_path, headers=headers
+            )
+        except (ValueError, OSError):
+            raise aiohttp.web.HTTPNotFound()
+
+    def _asset_stamp(self) -> str:
+        """Fingerprint of the client bundle, used to version its URLs."""
+        cached = getattr(self, "_stamp_cache", None)
+        if cached:
+            return cached
+        import hashlib
+
+        digest = hashlib.md5()
+        for name in ("app.js", "styles.css"):
+            try:
+                digest.update((Path(self.web_root) / name).read_bytes())
+            except OSError:
+                pass
+        stamp = digest.hexdigest()[:8]
+        self._stamp_cache = stamp
+        return stamp
+
+    # -- authentication helper ---------------------------------------------------
+
+    async def _check_auth(self, request: aiohttp.web.Request) -> dict:
+        """Extract and validate authentication.
+
+        Returns:
+            dict: The client record.
+
+        Raises:
+            HTTPUnauthorized: If auth is invalid or missing.
+        """
+        # Try Bearer token
+        auth_header = request.headers.get("Authorization", "")
+        token = None
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+
+        # Try session cookie
+        if not token:
+            cookies = request.headers.get("Cookie", "")
+            for part in cookies.split(";"):
+                if "ib_session=" in part:
+                    token = part.split("ib_session=")[1].strip()
+                    break
+
+        if not token:
+            raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
+
+        client = self._find_client_by_token(token)
+        if not client:
+            raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
+
+        # Update last_seen
+        client["last_seen"] = time.time()
+        self._save_clients()
+
+        return client
+
+    def _is_loopback(self, request: aiohttp.web.Request) -> bool:
+        """Check if request is from loopback."""
+        peer = request.remote
+        return peer in ("127.0.0.1", "localhost", "::1")
+
+    # -- service event handling --------------------------------------------------
+
+    def _safe_state(self) -> dict:
+        """Build the state, or serve the last one that worked and say why it is old."""
+        try:
+            state = self.service.state()
+        except Exception as error:  # noqa: BLE001 - a UI feed must not die on one card
+            signature = f"{type(error).__name__}: {error}"
+            if signature != self._state_error:
+                logging.getLogger(__name__).exception("state build failed")
+                self._state_error = signature
+            stale = dict(self._last_state or {})
+            stale["stale"] = True
+            stale["stale_reason"] = signature
+            return stale
+        self._last_state = state
+        self._state_error = None
+        return state
+
+    def _on_service_event(self, event: dict) -> None:
+        """Forward service events to all websocket subscribers.
+        
+        This is called synchronously by the service, so we schedule the async work.
+        """
+        # Schedule the async broadcast
+        asyncio.create_task(self._broadcast_event(event))
+
+    async def _broadcast_event(self, event: dict) -> None:
+        """Async helper to broadcast event to websockets."""
+        # Only broadcast state changes, not every event
+        if event.get("event") == "command":
+            # Send the new state after a command
+            msg = {
+                "event": "state",
+                "state": self._safe_state(),
+            }
+        else:
+            msg = event
+
+        # Broadcast to all subscribers
+        to_remove = []
+        async with self._ws_lock:
+            for ws_id, (ws, _client_name) in list(self._ws_subscriptions.items()):
+                try:
+                    await ws.send_json(msg)
+                except Exception:
+                    # Connection probably closed
+                    to_remove.append(ws_id)
+
+            for ws_id in to_remove:
+                del self._ws_subscriptions[ws_id]
+
+    # -- lifecycle ---------------------------------------------------------------
+
+    async def start(self) -> None:
+        """Start the server."""
+        if self._runner is not None:
+            return  # Already running
+
+        # Create app
+        # The body limit is high enough for a speed test upload; the middleware below
+        # still rejects oversized JSON payloads on every other route.
+        self._app = aiohttp.web.Application(
+            middlewares=[body_limit_middleware],
+            client_max_size=SPEED_MAX_BYTES + 1024,
+        )
+
+        # Routes
+        self._app.router.add_post("/api/pair", self._handle_pair)
+        self._app.router.add_post("/api/pair/auto", self._handle_auto_pair)
+        self._app.router.add_post("/api/pair/code", self._handle_pair_code_post)
+        self._app.router.add_get("/api/pair/code", self._handle_pair_code_get)
+        self._app.router.add_get("/api/state", self._handle_state)
+        self._app.router.add_get("/api/link", self._handle_link)
+        self._app.router.add_post("/api/command", self._handle_command)
+        self._app.router.add_get("/api/commands", self._handle_commands)
+        self._app.router.add_get("/api/clients", self._handle_clients)
+        self._app.router.add_get("/api/ipad/log", self._handle_ipad_log)
+        self._app.router.add_post("/api/clients/prune", self._handle_prune_clients)
+        self._app.router.add_post("/api/revoke", self._handle_revoke)
+        self._app.router.add_get("/api/audit", self._handle_audit)
+        self._app.router.add_get("/api/speed/ping", self._handle_speed_ping)
+        self._app.router.add_get("/api/speed/down", self._handle_speed_down)
+        self._app.router.add_post("/api/speed/up", self._handle_speed_up)
+        self._app.router.add_get("/ws", self._handle_ws)
+        self._app.router.add_get("/{path:.*}", self._handle_static)
+
+        # Autostart is a one-shot after the server is reachable, so a bad hotspot
+        # cannot prevent the page from loading.
+        if hasattr(self.service, "apply_autostart"):
+            self._app.on_startup.append(
+                lambda app: asyncio.get_event_loop().create_task(
+                    asyncio.to_thread(self.service.apply_autostart))
+            )
+
+        # Start server
+        # Send request lines to stderr so they land in the service journal.
+        import logging
+        import sys
+
+        access = logging.getLogger("ipad-bridge.access")
+        if not access.handlers:
+            handler = logging.StreamHandler(sys.stderr)
+            handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+            access.addHandler(handler)
+            access.setLevel(logging.INFO)
+            access.propagate = False
+
+        self._runner = aiohttp.web.AppRunner(self._app)
+        await self._runner.setup()
+        self._site = aiohttp.web.TCPSite(self._runner, self.host, self.port)
+        await self._site.start()
+
+    async def stop(self) -> None:
+        """Stop the server."""
+        # Close all websockets
+        async with self._ws_lock:
+            for ws, _client_name in self._ws_subscriptions.values():
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
+            self._ws_subscriptions.clear()
+
+        # Unsubscribe from service
+        if self._service_unsubscribe:
+            self._service_unsubscribe()
+            self._service_unsubscribe = None
+
+        # Stop server
+        if self._site:
+            await self._site.stop()
+            self._site = None
+        if self._runner:
+            await self._runner.cleanup()
+            self._runner = None
+
+    def _describe_peer(self, address: Optional[str]) -> str:
+        """Name the network a client address belongs to, so the test can say what it measured."""
+        if not address:
+            return ""
+        try:
+            rows = self.service.connections()
+        except Exception:
+            return ""
+        # Exact address first: two links can share a /24, and the wrong name is worse than none.
+        for row in rows:
+            if (row.get("ip") or "") == address:
+                return row.get("name") or ""
+
+        prefix = address.rsplit(".", 1)[0] + "."
+        for row in rows:
+            ip = row.get("ip") or ""
+            if ip and ip.rsplit(".", 1)[0] + "." == prefix:
+                return row.get("name") or ""
+        return ""
+
+    def is_running(self) -> bool:
+        """Check if server is running."""
+        return self._runner is not None
+

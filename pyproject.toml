@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ipad-bridge"
+version = "0.2.0"
+description = "Connect an iPad to a Linux desktop as a display, with a working solo mode"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0-only" }
+dependencies = [
+    "PySide6>=6.4",
+    "aiohttp>=3.9",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0.0"]
+
+[project.scripts]
+ipad-bridge = "app.main:main"
+
+[tool.setuptools]
+# The application is a flat package tree under app/; QML is data, not source, so it
+# must ship with the package.
+packages = [
+    "app",
+    "app.core",
+    "app.core.telemetry",
+    "app.core.telemetry.collectors",
+    "app.ui",
+]
+
+[tool.setuptools.package-data]
+app = ["*.qml", "qml/*.qml", "qml/components/*.qml", "qml/pages/*.qml", "web/*.html", "web/*.css", "web/*.js", "web/*.md"]

@@ -1,0 +1,25 @@
+# SYNTHETIC SAMPLE - not captured from hardware
+# Format: iw dev (interface list and properties)
+
+phy#0
+	Unnamed/non-netdev interface
+		wdev 0x1
+		addr xx:xx:xx:xx:xx:xx
+		type P2P device
+	Interface wlan0
+		ifindex 2
+		wdev 0x100000001
+		addr xx:xx:xx:xx:xx:xx
+		ssid example-ssid
+		type managed
+		channel 149 (5570 MHz), width: 80 MHz (5590 MHz), center1: 5570 MHz
+		txpower 36.00 dBm
+		multicast TXQ:
+			qsig=0 queue=0 TXQ(aifs=2 txop=0 cwmin=4 cwmax=10 0us)
+	Interface wlan0-ap
+		ifindex 3
+		wdev 0x100000002
+		addr xx:xx:xx:xx:xx:xx
+		type AP
+		channel 6 (2437 MHz), width: 20 MHz, center1: 2437 MHz
+		txpower 30.00 dBm

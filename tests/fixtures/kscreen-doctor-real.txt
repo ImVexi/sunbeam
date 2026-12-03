@@ -1,0 +1,77 @@
+Output: 1 Virtual-virtual-xdp-kde- 9d144f23-c22a-46c5-b766-b7bb7a339cc5
+	disable unsupported
+	connected
+	priority 1
+	Unknown
+	replication source:0
+	Modes:  1:2360x1640@60.00*! 
+	Custom modes: None
+	Geometry: 0,0 2360x1640
+	Scale: 1
+	Rotation: 1
+	Overscan: 0
+	Vrr: incapable
+	RgbRange: unknown
+	HDR: incapable
+	Wide Color Gamut: incapable
+	ICC profile: incapable
+	Color profile source: incapable
+	Brightness control: unsupported
+	Color resolution: unknown
+	Allow EDR: unsupported
+	Sharpness control: unsupported
+	Automatic brightness: unsupported
+	Auto Rotate Policy: incapable
+	Adaptive backlight modulation: unsupported
+Output: 2 Virtual-1 af57b8ad-bcd4-4ed2-bbf7-ef262a3a3836
+	disabled
+	connected
+	priority 3
+	Unknown
+	replication source:0
+	Modes:  2:1024x768@60.00*!  3:4096x2160@60.00  4:4096x2160@59.94  5:2560x1600@59.99  6:2560x1600@59.97  7:1920x1440@60.00  8:1856x1392@59.99  9:1792x1344@60.00  10:2048x1152@60.00  11:1920x1200@59.88  12:1920x1200@59.95  13:1920x1080@60.00  14:1600x1200@60.00  15:1680x1050@59.95  16:1680x1050@59.88  17:1400x1050@59.98  18:1400x1050@59.95  19:1600x900@60.00  20:1280x1024@60.02  21:1440x900@59.89  22:1440x900@59.90  23:1280x960@60.00  24:1366x768@59.79  25:1366x768@60.00  26:1360x768@60.01  27:1280x800@59.81  28:1280x800@59.91  29:1280x768@59.87  30:1280x768@59.99  31:1280x720@60.00  32:800x600@60.32  33:800x600@56.25  34:848x480@60.00  35:640x480@59.94 
+	Custom modes: None
+	Geometry: 0,0 1024x768
+	Scale: 1
+	Rotation: 1
+	Overscan: 0
+	Vrr: incapable
+	RgbRange: unknown
+	HDR: incapable
+	Wide Color Gamut: incapable
+	ICC profile: none
+	Color profile source: sRGB
+	Color power preference: prefer efficiency and performance
+	Brightness control: supported, set to 100% and dimming to 100%
+	Color resolution: unknown
+	Allow EDR: unsupported
+	Sharpness control: unsupported
+	Automatic brightness: unsupported
+	Auto Rotate Policy: incapable
+	Adaptive backlight modulation: unsupported
+Output: 3 eDP-1 92a86287-c075-4b95-b20b-23e2d7e588c4
+	disabled
+	connected
+	priority 2
+	Panel
+	replication source:0
+	Modes:  36:1920x1200@60.00*!  37:1600x1200@59.87  38:1600x1200@59.87  39:1280x1024@59.90  40:1280x1024@59.90  41:1024x768@59.92  42:1024x768@59.92  43:1280x800@59.81  44:1280x800@59.81  45:1920x1080@59.96  46:1920x1080@59.96  47:1600x900@59.95  48:1600x900@59.95  49:1368x768@59.88  50:1368x768@59.88  51:1280x720@59.85  52:1280x720@59.85 
+	Custom modes: None
+	Geometry: 0,0 1536x960
+	Scale: 1.25
+	Rotation: 1
+	Overscan: 0
+	Vrr: Never
+	RgbRange: Automatic
+	HDR: incapable
+	Wide Color Gamut: incapable
+	ICC profile: none
+	Color profile source: sRGB
+	Color power preference: prefer efficiency and performance
+	Brightness control: supported, set to 30% and dimming to 100%
+	Color resolution: automatic (10), range: [6; 12] bits per color
+	Allow EDR: never
+	Sharpness control: supported, set to 0%
+	Automatic brightness: unsupported
+	Auto Rotate Policy: incapable
+	Adaptive backlight modulation: unsupported

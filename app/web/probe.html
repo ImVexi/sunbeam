@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>iPad Bridge</title>
+  <link rel="stylesheet" href="styles.css">
+  
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" id="theme-color-meta" content="#4da6ff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="/icon.svg">
+</head>
+<body>
+  <div id="root">
+    <!-- Auth wall for 401 responses -->
+    <div id="auth-wall" class="auth-wall hidden">
+      <div class="auth-card">
+        <h1>Pair This Device</h1>
+        <p class="text-dim">Enter the pairing code shown on your desktop application and name this device.</p>
+        <form id="auth-form" class="form-group">
+          <div class="form-row">
+            <label for="auth-code">Pairing Code</label>
+            <input id="auth-code" type="text" inputmode="numeric" placeholder="123456" maxlength="6" required>
+          </div>
+          <div class="form-row">
+            <label for="auth-name">Device Name</label>
+            <input id="auth-name" type="text" placeholder="iPad" required>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Pair</button>
+        </form>
+        <p id="auth-error" class="auth-error hidden"></p>
+      </div>
+    </div>
+
+    <!-- Main app UI -->
+    <div id="app" class="app-layout hidden">
+      <!-- Header for small screens -->
+      <header class="app-header">
+        <button id="nav-toggle" class="nav-toggle" aria-label="Toggle navigation" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+        <h1 class="app-title" id="page-title">Overview</h1>
+        <div class="header-status">
+          <div id="connection-pill" class="connection-pill live" aria-label="Connection status">Live</div>
+        </div>
+      </header>
+
+      <!-- Sidebar navigation -->
+      <aside id="sidebar" class="sidebar" role="navigation" aria-label="Main navigation">
+        <div class="sidebar-scroll">
+          <nav class="nav-section">
+            <p class="nav-label">Operate</p>
+            <ul class="nav-list">
+              <li><a href="#" data-page="overview" class="nav-link active">Overview</a></li>
+              <li><a href="#" data-page="display" class="nav-link">Display</a></li>
+              <li><a href="#" data-page="streaming" class="nav-link">Streaming</a></li>
+              <li><a href="#" data-page="pairing" class="nav-link">Pairing</a></li>
+            </ul>
+          </nav>
+          <nav class="nav-section">
+            <p class="nav-label">Devices</p>
+            <ul class="nav-list">
+              <li><a href="#" data-page="input" class="nav-link">Input</a></li>
+              <li><a href="#" data-page="network" class="nav-link">Network</a></li>
+              <li><a href="#" data-page="telemetry" class="nav-link">Telemetry</a></li>
+            </ul>
+          </nav>
+          <nav class="nav-section">
+            <p class="nav-label">Settings</p>
+            <ul class="nav-list">
+              <li><a href="#" data-page="settings" class="nav-link">Settings</a></li>
+            </ul>
+          </nav>
+        </div>
+      </aside>
+
+      <!-- Main content area -->
+      <main id="main" class="main" role="main">
+        <div id="pages" class="pages">
+          <!-- Overview Page -->
+          <section id="page-overview" class="page" data-page="overview">
+            <div class="page-content">
+              <h2>Overview</h2>
+              <div class="card">
+                <h3>Status</h3>
+                <div class="status-grid">
+                  <div class="status-item">
+                    <span class="label">Application</span>
+                    <span id="status-app-name" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Version</span>
+                    <span id="status-app-version" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Host</span>
+                    <span id="status-app-host" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Stream Status</span>
+                    <span id="status-stream-live" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Display Mode</span>
+                    <span id="status-display-mode" class="value">—</span>
+                  </div>
+                  <div class="status-item">
+                    <span class="label">Resolution</span>
+                    <span id="status-resolution" class="value">—</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Quick Actions</h3>
+                <button id="btn-stream-toggle" class="btn btn-primary btn-block" data-command="stream.start">Start Stream</button>
+              </div>
+
+              <div class="card" id="warnings-card" style="display: none;">
+                <h3>Warnings</h3>
+                <ul id="warnings-list" class="list-unstyled"></ul>
+              </div>
+
+              <div class="card">
+                <h3>Connection</h3>
+                <label for="connection-select">Active Interface</label>
+                <select id="connection-select" class="select-input">
+                  <option value="">—</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <!-- Display Page -->
+          <section id="page-display" class="page" data-page="display">
+            <div class="page-content">
+              <h2>Display</h2>
+              <div class="card">
+                <h3>Display Mode</h3>
+                <div class="form-group">
+                  <div class="segmented-group" id="display-mode-segmented" role="group" aria-label="Display mode">
+                    <button class="segmented-btn" data-value="only">Only</button>
+                    <button class="segmented-btn" data-value="extended">Extended</button>
+                    <button class="segmented-btn" data-value="idle">Idle</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Output Target</h3>
+                <label for="display-target-select">Select Output</label>
+                <select id="display-target-select" class="select-input"></select>
+              </div>
+
+              <div class="card">
+                <h3>Resolution</h3>
+                <label for="display-resolution-select">Select Resolution</label>
+                <select id="display-resolution-select" class="select-input"></select>
+              </div>
+
+              <div class="card">
+                <h3>Current Profile</h3>
+                <div class="status-grid">
+                  <div class="status-item">
+                    <span class="label">Profile</span>
+                    <span id="display-profile-current" class="value">—</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Streaming Page -->
+          <section id="page-streaming" class="page" data-page="streaming">
+            <div class="page-content">
+              <h2>Streaming</h2>
+
+              <div class="card" id="restart-banner" style="display: none;">
+                <div class="banner banner-warn">
+                  <p>Restart required for changes to take effect.</p>
+                  <button id="btn-restart-sunshine" class="btn btn-warn" data-command="sunshine.restart">Restart Now</button>
+                </div>
+              </div>
+
+              <form id="sunshine-form" class="form-group">
+                <div id="sunshine-fields"></div>
+              </form>
+            </div>
+          </section>
+
+          <!-- Pairing Page -->
+          <section id="page-pairing" class="page" data-page="pairing">
+            <div class="page-content">
+              <h2>Pairing</h2>
+
+              <div class="card">
+                <h3>Current PIN</h3>
+                <div class="pin-display">
+                  <div class="pin-box">
+                    <span id="pin-code" class="pin-code">—</span>
+                  </div>
+                  <button id="btn-copy-pin" class="btn btn-secondary" aria-label="Copy PIN">Copy</button>
+                  <p class="text-dim" id="pin-expires">Expires in —</p>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Known Clients</h3>
+                <div id="clients-list"></div>
+              </div>
+
+              <div class="card">
+                <h3>Pair New Device</h3>
+                <form id="pair-form" class="form-group">
+                  <div class="form-row">
+                    <label for="pair-code">Pairing Code</label>
+                    <input id="pair-code" type="text" inputmode="numeric" placeholder="123456" maxlength="6" required>
+                  </div>
+                  <div class="form-row">
+                    <label for="pair-name">Device Name</label>
+                    <input id="pair-name" type="text" placeholder="Device Name" required>
+                  </div>
+                  <button type="submit" class="btn btn-primary btn-block">Pair This Device</button>
+                </form>
+              </div>
+            </div>
+          </section>
+
+          <!-- Input Page -->
+          <section id="page-input" class="page" data-page="input">
+            <div class="page-content">
+              <h2>Input</h2>
+
+              <div class="card">
+                <h3>Gesture Bindings</h3>
+                <div id="gestures-list"></div>
+              </div>
+
+              <div class="card">
+                <h3>Profile Toggles</h3>
+                <div id="profile-toggles"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Network Page -->
+          <section id="page-network" class="page" data-page="network">
+            <div class="page-content">
+              <h2>Network</h2>
+
+              <div class="card">
+                <h3>Host Address</h3>
+                <div class="status-grid">
+                  <div class="status-item">
+                    <span class="label">Address</span>
+                    <span id="network-host" class="value">—</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>Active Connection</h3>
+                <label for="network-connection-select">Interface</label>
+                <select id="network-connection-select" class="select-input"></select>
+              </div>
+
+              <div class="card">
+                <h3>Sunshine Network Settings</h3>
+                <form id="network-sunshine-form" class="form-group"></form>
+              </div>
+
+              <div class="card">
+                <h3>Hotspot Health</h3>
+                <div id="hotspot-health"></div>
+              </div>
+
+              <div class="card">
+                <h3>Hotspot Configuration</h3>
+                <form id="hotspot-form" class="form-group"></form>
+              </div>
+            </div>
+          </section>
+
+          <!-- Telemetry Page -->
+          <section id="page-telemetry" class="page" data-page="telemetry">
+            <div class="page-content">
+              <h2>Telemetry</h2>
+
+              <div class="card">
+                <h3>Target</h3>
+                <div class="segmented-group" id="telemetry-target-segmented" role="group" aria-label="Telemetry target">
+                  <button class="segmented-btn" data-value="laptop">Laptop</button>
+                  <button class="segmented-btn" data-value="ipad">iPad</button>
+                  <button class="segmented-btn" data-value="both">Both</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <table class="telemetry-table" id="telemetry-table">
+                  <thead>
+                    <tr>
+                      <th>Metric</th>
+                      <th>Value</th>
+                    </tr>
+                  </thead>
+                  <tbody id="telemetry-tbody"></tbody>
+                </table>
+              </div>
+
+              <div class="card">
+                <button id="btn-export-telemetry" class="btn btn-secondary btn-block" data-command="telemetry.export">Export CSV</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Settings Page -->
+          <section id="page-settings" class="page" data-page="settings">
+            <div class="page-content">
+              <h2>Settings</h2>
+
+              <!-- General -->
+              <div class="card">
+                <h3>General</h3>
+                <div class="form-group">
+                  <div class="status-item">
+                    <span class="label">Application</span>
+                    <span id="settings-app-version" class="value">—</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Appearance -->
+              <div class="card">
+                <h3>Appearance</h3>
+                <div id="theme-selector"></div>
+              </div>
+
+              <!-- Profiles -->
+              <div class="card">
+                <h3>Profiles</h3>
+                <div id="profile-selector"></div>
+              </div>
+
+              <!-- Service -->
+              <div class="card">
+                <h3>Service</h3>
+                <div class="status-item">
+                  <span class="label">Config Path</span>
+                  <span id="settings-config-path" class="value">—</span>
+                </div>
+                <button id="btn-restart-service" class="btn btn-warn btn-block" data-command="sunshine.restart" style="margin-top: 1rem;">Restart Sunshine</button>
+                <div class="card" style="margin-top: 1rem;">
+                  <h4>Remote Clients</h4>
+                  <div id="remote-clients"></div>
+                </div>
+              </div>
+
+              <!-- Advanced -->
+              <div class="card">
+                <h3>Advanced</h3>
+                <div class="form-group">
+                  <div class="status-item">
+                    <span class="label">Audit Log</span>
+                  </div>
+                  <table class="audit-table" id="audit-table">
+                    <thead>
+                      <tr>
+                        <th>Time</th>
+                        <th>Action</th>
+                        <th>Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody id="audit-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Disconnect -->
+              <div class="card">
+                <button id="btn-disconnect" class="btn btn-danger btn-block">Disconnect This Device</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <!-- Bottom tab bar for small screens -->
+      <nav id="tab-bar" class="tab-bar" role="tablist" aria-label="Quick navigation">
+        <a href="#" data-page="overview" role="tab" class="tab-btn active" aria-label="Overview">Overview</a>
+        <a href="#" data-page="display" role="tab" class="tab-btn" aria-label="Display">Display</a>
+        <a href="#" data-page="streaming" role="tab" class="tab-btn" aria-label="Streaming">Streaming</a>
+        <a href="#" data-page="settings" role="tab" class="tab-btn" aria-label="Settings">Settings</a>
+      </nav>
+    </div>
+
+    <!-- Modal Overlay -->
+    <div id="modal-overlay" class="modal-overlay hidden" role="presentation"></div>
+    <div id="modal" class="modal hidden" role="alertdialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-content">
+        <h3 id="modal-title">Confirm Action</h3>
+        <p id="modal-message"></p>
+        <div class="modal-actions">
+          <button id="modal-cancel" class="btn btn-secondary">Cancel</button>
+          <button id="modal-confirm" class="btn btn-danger">Confirm</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast notifications -->
+    <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
+  </div>
+</body>
+</html>

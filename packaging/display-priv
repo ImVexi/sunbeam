@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Privileged display helper - the only thing sudoers grants ipad-bridge.
+
+Deliberately narrow: it can take one named DRM connector on or off the bus and set the
+intel backlight's bl_power. It cannot read or write anything else, take arguments from
+a shell string, or accept a connector name that is not already present under
+/sys/class/drm.
+
+Installed at /usr/local/lib/ipad-bridge/display-priv, root-owned, mode 0755, and
+granted to the desktop user by /etc/sudoers.d/ipad-bridge-display.
+
+Usage:
+  display-priv connector <NAME> on|off
+  display-priv backlight 0|4
+"""
+
+import os
+import re
+import sys
+
+DRM_ROOT = "/sys/class/drm"
+BACKLIGHT = "/sys/class/backlight/intel_backlight/bl_power"
+
+# eDP-1, DP-1, HDMI-A-1, Virtual-Monitor, Virtual-1 ...
+NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+
+
+def fail(message: str) -> int:
+    print(f"display-priv: {message}", file=sys.stderr)
+    return 1
+
+
+def connector_dir(name: str) -> str:
+    """Resolve a connector name to its card directory, refusing anything unexpected."""
+    if not NAME_RE.match(name):
+        raise ValueError(f"invalid connector name: {name!r}")
+    matches = [
+        entry
+        for entry in sorted(os.listdir(DRM_ROOT))
+        if entry.startswith("card") and "-" in entry and entry.split("-", 1)[1] == name
+    ]
+    if not matches:
+        raise ValueError(f"connector not present: {name}")
+    if len(matches) > 1:
+        raise ValueError(f"connector name is ambiguous: {name}")
+    return os.path.join(DRM_ROOT, matches[0])
+
+
+def write_attr(path: str, value: str) -> None:
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(value)
+
+
+def read_attr(path: str) -> str:
+    with open(path, "r", encoding="utf-8") as handle:
+        return handle.read().strip()
+
+
+def cmd_connector(args: list) -> int:
+    if len(args) != 2:
+        return fail("usage: display-priv connector <NAME> on|off")
+    name, state = args
+    if state not in ("on", "off"):
+        return fail(f"invalid state: {state}")
+
+    try:
+        directory = connector_dir(name)
+    except (OSError, ValueError) as exc:
+        return fail(str(exc))
+
+    status_path = os.path.join(directory, "status")
+    # Do not pre-refuse "on" when status reads disconnected: a connector we forced
+    # off reads exactly like an empty port, so the old guard made the restore path
+    # impossible and left the panel dark for good. Writing "on" only asks the kernel
+    # to re-probe; the write-back check below still refuses a port with no sink.
+
+    write_attr(status_path, state)
+    after = read_attr(status_path)
+
+    expected = "connected" if state == "on" else "disconnected"
+    if after != expected:
+        return fail(f"{name} status={after} after writing {state} (expected {expected})")
+    return 0
+
+
+def cmd_backlight(args: list) -> int:
+    if len(args) != 1:
+        return fail("usage: display-priv backlight 0|4")
+    if args[0] not in ("0", "4"):
+        return fail(f"invalid backlight power: {args[0]}")
+    if not os.path.exists(BACKLIGHT):
+        return fail(f"no backlight node at {BACKLIGHT}")
+
+    write_attr(BACKLIGHT, args[0])
+    if read_attr(BACKLIGHT) != args[0]:
+        return fail(f"bl_power did not take: {read_attr(BACKLIGHT)}")
+    return 0
+
+
+def main() -> int:
+    if os.geteuid() != 0:
+        return fail("must run as root")
+    if len(sys.argv) < 2:
+        return fail("usage: display-priv connector|backlight ...")
+
+    command, rest = sys.argv[1], sys.argv[2:]
+    if command == "connector":
+        return cmd_connector(rest)
+    if command == "backlight":
+        return cmd_backlight(rest)
+    return fail(f"unknown command: {command}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

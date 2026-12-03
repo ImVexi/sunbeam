@@ -1,0 +1,930 @@
+#!/usr/bin/env bash
+# vdisplay — control the KWin virtual monitor used by the iPad.
+#
+# The virtual monitor comes from krfb-virtualmonitor, which accepts --resolution WxH.
+# Its size is fixed at creation, so changing it means: stop the monitor, drop KWin's
+# saved entry for it (a stale virtual entry stops the next one configuring), start it
+# again at the new size, then re-apply position/scale and restart Sunshine so the
+# capture re-binds to the new geometry.
+#
+# Usage:
+#   vdisplay res WxH[@fps] [--scale N]     explicit size
+#   vdisplay preset ipad|1080p|1440p|4k    named sizes
+#   vdisplay custom NAME WxH[@fps]         save a custom size
+#   vdisplay client                        use SUNSHINE_CLIENT_WIDTH/HEIGHT/FPS
+#   vdisplay mode extended|only|mirror     layout (panel side)
+#   vdisplay stop                          remove output, restore panel and look
+#   vdisplay reconcile                     crash recovery (guard timer, ExecStopPost)
+#   vdisplay install                       install the guard timer + ExecStopPost drop-in
+#   vdisplay status                        what is actually configured and live
+#
+# Manual resolution always wins over "client" until you change it again.
+set -eu
+
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vdisplay.conf"
+SYSTEMD_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+UNIT="$SYSTEMD_DIR/krfb-virtualmonitor.service"
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+
+strip() { sed 's/\x1b\[[0-9;]*m//g'; }
+kdo() { kscreen-doctor "$@" 2>/dev/null | strip; }
+
+conf_get() {
+    # Never fail: this is read inside `x="$(conf_get k)"` under `set -e`, and a missing
+    # file or key used to abort the whole prep command with status 1 before Sunshine
+    # had even started capturing — the first connect attempt, every time.
+    [ -f "$CONF" ] || return 0
+    sed -n "s/^$1=//p" "$CONF" 2>/dev/null | awk 'NR==1{print}'
+    return 0
+}
+conf_set() {
+    mkdir -p "$(dirname "$CONF")"
+    touch "$CONF"
+    if grep -q "^$1=" "$CONF"; then
+        sed -i "s|^$1=.*|$1=$2|" "$CONF"
+    else
+        printf '%s=%s\n' "$1" "$2" >> "$CONF"
+    fi
+}
+
+conf_or() {
+    # conf_get always succeeds now, so a "|| echo default" fallback yields nothing at
+    # all when the key is missing. Defaults have to be explicit.
+    local v
+    v="$(conf_get "$1")"
+    if [ -n "$v" ]; then printf '%s\n' "$v"; else printf '%s\n' "$2"; fi
+    return 0
+}
+
+LOCKF="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vdisplay.lock"
+VD_LOG="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vdisplay.log"
+
+vd_log() {
+    # A crash-safe recovery that leaves no trace cannot be verified after the fact.
+    mkdir -p "$(dirname "$VD_LOG")" 2>/dev/null || return 0
+    if [ -f "$VD_LOG" ] && [ "$(stat -c %s "$VD_LOG" 2>/dev/null || echo 0)" -gt 262144 ]; then
+        tail -n 500 "$VD_LOG" > "$VD_LOG.tmp" 2>/dev/null && mv "$VD_LOG.tmp" "$VD_LOG" || true
+    fi
+    printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$VD_LOG" 2>/dev/null || true
+}
+
+now_ms() { date +%s%3N 2>/dev/null || echo 0; }
+
+take_lock() {
+    # Serialise every state change. The guard runs on a timer and can fire at the same
+    # moment a prep does; without this, a teardown can delete the output the prep just
+    # created. Waits, because a teardown takes at most a couple of seconds.
+    local wait="${1:-20}"
+    mkdir -p "$(dirname "$LOCKF")" 2>/dev/null || true
+    exec 9>"$LOCKF" || return 1
+    flock -w "$wait" 9
+}
+
+sunshine_control() {
+    # TCP control/RTSP sockets. Fast, but they do not stay open for the whole session:
+    # Sunshine moves video and audio to UDP once the handshake is done, so a healthy
+    # stream can show zero here.
+    ss -tnH state established 2>/dev/null \
+        | awk '$3 ~ /:(47984|47989|48010)$/ || $4 ~ /:(47984|47989|48010)$/' | wc -l
+}
+
+sunshine_media() {
+    # Connected UDP sockets on Sunshine's media ports. These exist exactly while a
+    # client is receiving video/audio, which is the thing that must not be torn down.
+    # A bound-but-unconnected socket (peer port 0) is just Sunshine waiting, not a
+    # session, so it must not count or an idle host looks busy forever.
+    # UDP rows carry no State column, so with -H they are "Recv-Q Send-Q Local Peer":
+    # local is field 3 and the peer is field 4, one lower than the TCP form.
+    ss -unH 2>/dev/null \
+        | awk '($3 ~ /:(47998|47999|48000|48002)$/ || $4 ~ /:(47998|47999|48000|48002)$/) \
+               && $4 !~ /:0$/ {c++} END {print c+0}'
+}
+
+sunshine_capturing() {
+    # The only signal that survives a real session. Sunshine sendto()s its video, so its
+    # UDP sockets stay UNCONN with a wildcard peer and never look "connected"; it closes
+    # the RTSP control connection once the session is negotiated, so TCP is empty too.
+    # What does exist for the whole session is the PipeWire capture stream: a
+    # Stream/Input/Video node owned by sunshine, fed by kwin_wayland.
+    command -v pw-dump >/dev/null 2>&1 || return 1
+    pw-dump 2>/dev/null | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+for obj in data:
+    props = (obj.get("info") or {}).get("props") or {}
+    if "Stream/Input/Video" in (props.get("media.class") or ""):
+        owner = ((props.get("node.name") or "") + (props.get("application.name") or "")).lower()
+        if "sunshine" in owner:
+            sys.exit(0)
+sys.exit(1)' 2>/dev/null
+}
+
+client_present() {
+    # Is there a client on a transport at all? A connected-but-idle Moonlight client and
+    # a client that walked out of range look identical from inside the stream: both have
+    # no capture, no media flow, no control socket. The transport is what tells them
+    # apart, so ask the access point and the USB link instead of the stream.
+    local stations carrier
+    stations="$(iw dev wlan0 station dump 2>/dev/null | grep -c '^Station' || true)"
+    [ "${stations:-0}" -gt 0 ] && return 0
+    for iface in usb0 usb1; do
+        [ -r "/sys/class/net/$iface/carrier" ] || continue
+        carrier="$(cat "/sys/class/net/$iface/carrier" 2>/dev/null || echo 0)"
+        [ "$carrier" = "1" ] && return 0
+    done
+    return 1
+}
+
+stream_active() {
+    # Does a client hold a Sunshine session open right now? Sockets, not log lines:
+    # the log is rotated by every restart and says nothing about the present.
+    local tcp udp
+    # -H drops the State column, so the local address is field 3, not 4. Reading the
+    # wrong field made every session look idle and the guard tore down live streams.
+    tcp="$(sunshine_control)"
+    [ "${tcp:-0}" -gt 0 ] && return 0
+    udp="$(sunshine_media)"
+    [ "${udp:-0}" -gt 0 ] && return 0
+    sunshine_capturing
+}
+
+krfb_age() {
+    # Seconds the virtual monitor has been alive, or -1 when it is not running.
+    local pid
+    pid="$(systemctl --user show -p MainPID --value krfb-virtualmonitor.service 2>/dev/null)"
+    case "$pid" in ''|0) echo -1; return 0 ;; esac
+    ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ' | { read -r a; [ -n "$a" ] && echo "$a" || echo -1; }
+}
+
+vname() {
+    # Prefer the krfb monitor by its exact name; vkms names its output Virtual-1 and must not
+    # be mistaken for it, or every command targets the wrong device.
+    kdo -o | awk '/^Output: [0-9]+ /{n=$3}
+        n == "Virtual-Monitor" {print n; exit}
+        n ~ /^Virtual-/ && n != "Virtual-1" {cand=n}
+        END {if (cand != "") print cand}'
+}
+mode_of() {
+    # The output's *actual* mode, e.g. 2360x1640. Never the Geometry line: that is the
+    # logical size (mode / scale), and saving it shrank the next monitor to 1349x938 —
+    # a session that got smaller every time it was restarted, and games that rendered
+    # 46% of the panel.
+    kdo -o | awk -v want="$1" '
+        /^Output: [0-9]+ /{n=$3}
+        n==want && /Modes:/{for(i=1;i<=NF;i++) if($i ~ /\*/){m=$i}}
+        END{if(m){sub(/^[0-9]+:/,"",m); sub(/[*!].*$/,"",m); print m}}'
+}
+
+panel() {
+    # The internal panel comes first: an external monitor matched by a generic DP/HDMI
+    # pattern would be the wrong thing to disable, and disabling the wrong one looks
+    # like the guard failed.
+    kdo -o | awk '/^Output: [0-9]+ /{n=$3}
+        n ~ /^eDP/ {print n; exit}
+        n ~ /^(DP-|HDMI)/ && ext=="" {ext=n}
+        END {if (ext != "") print ext}'
+}
+
+prune_entry() {
+    # Remove only the saved virtual outputs; keep every physical display setting.
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/kwinoutputconfig.json"
+    [ -f "$f" ] || return 0
+    # Cheap gate: the guard calls this every few seconds. Without it, every tick would
+    # write a backup file and rewrite the JSON for no reason.
+    grep -q '"Virtual-' "$f" 2>/dev/null || return 0
+    cp -a "$f" "$f.prune-bak-$(date +%s)" 2>/dev/null || true
+    # A prune that cannot run must not fail the start: stale entries are inert without
+    # the output, and the backup above is best-effort.
+    python3 - "$f" <<'PY' 2>/dev/null || true
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+outs = next(x for x in d if x.get("name") == "outputs")
+setups = next(x for x in d if x.get("name") == "setups")
+keep, remap = [], {}
+for i, o in enumerate(outs["data"]):
+    if o.get("connectorName", "").startswith("Virtual-"):
+        continue
+    remap[i] = len(keep)
+    keep.append(o)
+outs["data"] = keep
+for s in setups["data"]:
+    entries = []
+    for e in s.get("outputs", []):
+        idx = e.get("outputIndex")
+        if idx not in remap:
+            continue
+        if remap[idx] != idx:
+            e = dict(e, outputIndex=remap[idx])
+        entries.append(e)
+    s["outputs"] = entries
+json.dump(d, open(p, "w"), indent=2)
+PY
+}
+
+called_by_sunshine() {
+    # Sunshine runs the prep command through a shell, so the ancestor chain is
+    # bash -> sunshine -> systemd. Restarting Sunshine from inside its own prep command
+    # terminates the connection that prep exists to serve.
+    local pid="$PPID" i
+    for i in 1 2 3 4; do
+        [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null || return 1
+        case "$(ps -o comm= -p "$pid" 2>/dev/null)" in
+            *sunshine*) return 0 ;;
+        esac
+        pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+    done
+    return 1
+}
+
+write_unit() {
+    local res="$1"
+    mkdir -p "$SYSTEMD_DIR"
+    cat > "$UNIT" <<UNIT
+[Unit]
+Description=Virtual monitor for iPad Bridge (KWin virtual output)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=WAYLAND_DISPLAY=wayland-1
+ExecStart=/usr/bin/krfb-virtualmonitor --resolution $res
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target
+UNIT
+    systemctl --user daemon-reload
+}
+
+recreate() {
+    local w="$1" h="$2" scale="$3"
+    systemctl --user stop krfb-virtualmonitor.service 2>/dev/null || true
+    pkill -f krfb-virtualmonitor 2>/dev/null || true
+    # Poll for the old process to go, instead of always burning two seconds on the
+    # critical path of a connect that has a few seconds to live.
+    for _ in $(seq 1 40); do
+        pgrep -f '[k]rfb-virtualmonitor' >/dev/null 2>&1 || break
+        sleep 0.05
+    done
+    prune_entry
+    write_unit "${w}x${h}"
+    systemctl --user start krfb-virtualmonitor.service
+    for _ in $(seq 1 100); do
+        [ -n "$(vname)" ] && break
+        sleep 0.05
+    done
+    local v; v="$(vname)"
+    [ -n "$v" ] || { echo "virtual monitor did not appear" >&2; return 1; }
+    # The virtual output is the canvas a game renders into. Wine, Proton and every Xwayland
+    # client read its *logical* size, which KWin reports as mode / scale: at 1.75 a
+    # 2360x1640 output looks like 1349x937 and the title renders 46% of the pixels before
+    # being upscaled. Scale is a comfort setting for the physical panel, never for this one.
+    kdo "output.${v}.scale.${VD_CANVAS_SCALE:-1}" >/dev/null 2>&1 || true
+    # The output exists at this point; a layout complaint is a warning, not a failed
+    # capture. Returning non-zero here made Sunshine retry the whole prep command.
+    apply_layout || echo "layout not confirmed; continuing" >&2
+    # Restarting Sunshine refreshes its output list, but when this script IS the prep
+    # command, Sunshine is the parent of this process: restarting it kills the session
+    # being prepared. That is a guaranteed failed connect. Only restart for manual runs.
+    if [ -z "${SUNSHINE_CLIENT_WIDTH:-}${SUNSHINE_CLIENT_HEIGHT:-}" ] && ! called_by_sunshine; then
+        systemctl --user restart sunshine 2>/dev/null || true
+    fi
+    echo "virtual monitor: ${v} ${w}x${h} (canvas scale 1, panel scale $(conf_or scale 1))"
+}
+
+
+# --- physical panel power, at DRM level -------------------------------------
+# KScreen refuses to disable the last physical output and then loses the output name
+# entirely, which leaves the machine blind. Forcing the connector offline in sysfs
+# removes it from the compositor's view and is reversible with no restart.
+panel_paths() {
+    local d bl
+    for d in /sys/class/drm/card*-eDP-* /sys/class/drm/card*-LVDS-* /sys/class/drm/card*-DSI-*; do
+        [ -f "$d/status" ] && { echo "$d"; break; }
+    done
+    for bl in /sys/class/backlight/*; do
+        [ -d "$bl" ] && { echo "$bl"; break; }
+    done
+}
+
+panel_off() {
+    local d bl st
+    st="$HOME/.config/sunshine/vd-panel.state"
+    d="$(panel_paths | sed -n 1p)"; bl="$(panel_paths | sed -n 2p)"
+    [ -n "$d" ] || return 1
+    mkdir -p "$(dirname "$st")"
+    { echo "drm=$(basename "$d")"; [ -n "$bl" ] && echo "bl=$(basename "$bl")"; } > "$st"
+    sudo -n sh -c "printf 'off\n' > $d/status" 2>/dev/null || true
+    [ -n "$bl" ] && sudo -n sh -c "printf '4\n' > $bl/bl_power" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+        [ "$(cat "$d/status" 2>/dev/null)" = "disconnected" ] && break
+        sleep 0.05
+    done
+    echo "panel off: $(cat "$d/status" 2>/dev/null)"
+}
+
+panel_on() {
+    local st d bl name blname
+    st="$HOME/.config/sunshine/vd-panel.state"
+    [ -f "$st" ] || { return 0; }
+    name="$(sed -n 's/^drm=//p' "$st")"; blname="$(sed -n 's/^bl=//p' "$st")"
+    d="/sys/class/drm/$name"; bl="/sys/class/backlight/$blname"
+    [ -n "$name" ] && sudo -n sh -c "printf 'on\n' > $d/status" 2>/dev/null || true
+    [ -n "$blname" ] && sudo -n sh -c "printf '0\n' > $bl/bl_power" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+        [ "$(cat "$d/status" 2>/dev/null)" = "connected" ] && break
+        sleep 0.05
+    done
+    # Once restored, the record has done its job. Leaving it behind made the guard
+    # re-issue a sudo write every tick, forever.
+    rm -f "$st"
+    echo "panel on: $(cat "$d/status" 2>/dev/null)"
+}
+
+kde_profile_lock() {
+    # The snapshot and the load must be one atomic step. Two apply_layout calls run per
+    # prep (prep itself and the mode switch); without this, the second swap snapshots
+    # the *solo* look into the restore slot and the way back is gone - the exact failure
+    # this whole path exists to prevent. kde-profile's own flock only covers `load`.
+    mkdir -p "$HOME/.config/sunshine" 2>/dev/null || true
+    exec 8>"$HOME/.config/sunshine/kde-profile.lock"
+    flock -w 30 8
+}
+
+kde_profile_on() {
+    # The desktop look for exclusive mode lives in kde-profile (Theme, colours, icons,
+    # cursor). Nothing ever called it, which is why the profile never appeared: define it
+    # once with `vdisplay kdeprofile macos` and it is applied on every solo stream.
+    local name; name="$(conf_or kde_profile '')"
+    [ -n "$name" ] || return 0
+    command -v kde-profile >/dev/null || return 0
+    local marker="$HOME/.config/sunshine/kde-profile-active"
+    [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" = "$name" ] && return 0
+    kde_profile_lock
+    # Re-check inside the lock: the other swap may have finished while we waited.
+    [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" = "$name" ] && return 0
+    # Snapshot the look being replaced into a dedicated slot. `_last` is written by
+    # kde-profile on every load and can be overwritten by a second, concurrent swap -
+    # which is how the pre-solo look was lost and a stream left the desktop in the solo
+    # theme for good. `_pre-solo` is only ever written here, immediately before the
+    # solo look goes on, so it is always the way back.
+    kde-profile save _pre-solo >/dev/null 2>&1 || vd_log "kde_profile_on: snapshot failed"
+    if kde-profile load "$name" >/dev/null 2>&1; then
+        # iPadOS owns the bottom edge for the swipe-home gesture, so a bar down there
+        # cannot be used. Force every panel to the top rather than trusting the saved
+        # position: a profile snapshot can carry the old edge and silently put it back.
+        # An opaque bar, too: a translucent panel over a game or video reads as a smear
+        # on the stream, and the profile snapshot can carry the old translucent value.
+        qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript \
+            'var ps=panels();for(var i=0;i<ps.length;i++){ps[i].location="top";ps[i].opacity="opaque";}' \
+            >/dev/null 2>&1 || true
+        printf '%s\n' "$name" > "$marker"
+        vd_log "kde_profile_on: $name applied"
+    else
+        vd_log "kde_profile_on: load $name failed"
+    fi
+}
+
+kde_profile_off() {
+    # Restore whatever was live before the stream started. `_pre-solo` first: `_last`
+    # is a moving target and restoring it can re-apply the solo look and call it done.
+    local marker="$HOME/.config/sunshine/kde-profile-active"
+    [ -f "$marker" ] || return 0
+    command -v kde-profile >/dev/null || return 0
+    kde_profile_lock
+    [ -f "$marker" ] || return 0
+    local name live_color solo_color
+    name="$(cat "$marker" 2>/dev/null)"
+    solo_color="$(sed -n "s/^COLOR='\(.*\)'$/\1/p" "$HOME/.local/share/kde-profiles/$name/meta" 2>/dev/null)"
+    live_color="$(kreadconfig6 --file "$HOME/.config/kdeglobals" --group General --key ColorScheme 2>/dev/null || true)"
+    if [ -n "$solo_color" ] && [ -n "$live_color" ] && [ "$live_color" != "$solo_color" ]; then
+        # What is on screen is not what solo mode applied: the user picked a new look.
+        # Restoring the old snapshot would erase their choice - and that is exactly how
+        # a theme someone set got thrown away. Their look becomes the restore point.
+        kde-profile save _pre-solo >/dev/null 2>&1
+        rm -f "$marker"
+        vd_log "kde_profile_off: kept user look '$live_color' as _pre-solo"
+        return 0
+    fi
+    rm -f "$marker"
+    local back="_pre-solo"
+    [ -d "$HOME/.local/share/kde-profiles/_pre-solo" ] || back="_last"
+    if kde-profile load "$back" >/dev/null 2>&1; then
+        vd_log "kde_profile_off: restored $back"
+    else
+        vd_log "kde_profile_off: restore $back FAILED"
+    fi
+}
+
+apply_layout() {
+    local v p mode pw vw
+    v="$(vname)"; p="$(panel)"
+    mode="$(conf_get mode)"; mode="${mode:-extended}"
+    [ -n "$v" ] || { echo "no virtual output" >&2; return 1; }
+
+    size_of() {
+        # Geometry line is "Geometry: X,Y WxH" - field 3 is the size, field 2 is the origin.
+        kdo -o | awk -v want="$1" '/^Output: [0-9]+ /{n=$3}
+            n==want && /Geometry:/{print $3; exit}'
+    }
+    pos_of() {
+        kdo -o | awk -v want="$1" '/^Output: [0-9]+ /{n=$3}
+            n==want && /Geometry:/{print $2; exit}'
+    }
+    local psize; psize="$(size_of "$p")"
+    pw="${psize%%x*}"
+    [ -n "$pw" ] || pw=1920
+
+    case "$mode" in
+        extended)
+            panel_on
+            # Comfort scale first, so the panel's logical width below is the one the
+            # virtual output is positioned against — otherwise the iPad sits at the old
+            # offset and leaves a strip of dead desktop between them.
+            local pscale; pscale="$(conf_or scale 1)"
+            [ "$pscale" != "1" ] && kdo "output.${p}.scale.${pscale}" >/dev/null 2>&1 || true
+            sleep 1
+            psize="$(size_of "$p")"; pw="${psize%%x*}"
+            [ -n "$pw" ] || pw=1920
+            # The panel refuses to move: it is pinned at 0,0, and only the virtual output
+            # accepts a position. So panel stays primary at the origin and the iPad goes
+            # to its right. Verified by the desktop bounding box growing to panel+virtual.
+            kdo "output.${p}.enable" >/dev/null 2>&1 || true
+            kdo "output.${p}.priority.1" "output.${v}.priority.2" >/dev/null 2>&1 || true
+            # One position change only: issuing 0,0 first and then the real offset in quick
+            # succession makes KWin drop the second, silently. Retry once if it did not take.
+            place() { kdo "output.${v}.position.$1,0" >/dev/null 2>&1 || true; sleep 1; }
+            place "$pw"
+            case "$(pos_of "$v")" in "${pw},"*) ;; *) place "$pw" ;; esac
+            ;;
+        mirror)
+            panel_on
+            kdo "output.${p}.enable" >/dev/null 2>&1 || true
+            kdo "output.${v}.position.0,0" >/dev/null 2>&1 || true
+            kdo "output.${p}.priority.1" "output.${v}.priority.2" >/dev/null 2>&1 || true
+            ;;
+        only)
+            # Virtual must be alive and enabled BEFORE the panel is dimmed, otherwise the
+            # desktop has nowhere to live.
+            kdo "output.${v}.enable" >/dev/null 2>&1 || true
+            kdo "output.${v}.position.0,0" >/dev/null 2>&1 || true
+            kdo "output.${v}.priority.1" >/dev/null 2>&1 || true
+            panel_off
+            ;;
+    esac
+    verify_layout "$mode" "$v" "$p"
+}
+
+verify_layout() {
+    local mode="$1" v="$2" p="$3" state vgeo pgeo
+    state() { kdo -o | awk -v want="$1" '/^Output: [0-9]+ /{n=$3; e="?"}
+        n==want && /^\tenabled/{e="enabled"} n==want && /^\tdisabled/{e="disabled"}
+        n==want && /Geometry:/{print e" "$2" "$3; exit}'; }
+    vgeo="$(state "$v")"; pgeo="$(state "$p")"
+    case "$mode" in
+        extended)
+            # Enabling an output is not instant. Reading the state in the same breath
+            # reported a panel that was already on as missing, so wait for it to settle.
+            for _ in $(seq 1 10); do
+                pgeo="$(state "$p")"
+                case "$pgeo" in enabled*) break ;; esac
+                sleep 0.5
+            done
+            case "$pgeo" in enabled*) ;; *) echo "panel not enabled after extended ($pgeo)" >&2; return 1 ;; esac
+            [ "${vgeo%% *}" = "${pgeo%% *}" ] || true
+            ;;
+        only)
+            # No output at all is not an enabled panel. Reading "absent" as failure made
+            # `vdisplay start` exit 1 whenever the lid was shut or the panel disconnected,
+            # and Sunshine read that as a failed prep command and refused the launch.
+            case "$pgeo" in
+                ""|disabled*) ;;
+                *) echo "panel still enabled after only ($pgeo)" >&2; return 1 ;;
+            esac
+            ;;
+    esac
+    # Cosmetic and slow (plasmashell restarts): never hold a connect open for it.
+    # 9>&- is not cosmetic: the lock fd is inherited by children, and a detached theme
+    # swap that keeps it open makes every later vdisplay call wait for plasmashell to
+    # finish restarting - a three-second stall on the next prep.
+    [ "$mode" = "only" ] && { kde_profile_on >/dev/null 2>&1 9>&- & }
+    echo "layout=$mode panel=[$pgeo] virtual=[$vgeo]"
+}
+
+arm_panel_guard() {
+    # If the panel stays dark and nothing claims the stream, bring it back on its own.
+    local p="$1" v="$2" hold="$HOME/.config/sunshine/vd-guard-hold"
+    [ -n "$p" ] || return 0
+    rm -f "$hold"
+    systemd-run --user --collect --unit "vd-guard-$(date +%s)" --on-active=120 \
+        /bin/bash -c "[ -f '$hold' ] || kscreen-doctor output.${p}.enable output.${p}.priority.1 output.${v}.priority.2" \
+        >/dev/null 2>&1 || true
+}
+
+preset_size() {
+    case "$1" in
+        ipad)   echo "2360x1640" ;;
+        1080p)  echo "1920x1080" ;;
+        1440p)  echo "2560x1440" ;;
+        4k)     echo "3840x2160" ;;
+        *) return 1 ;;
+    esac
+}
+
+teardown() {
+    # Every way a session ends funnels through here: Sunshine's undo command, the guard
+    # timer after a crash, and startup reconciliation after a reboot. It must be safe to
+    # run twice, in any order, with or without a live output.
+    local why="${1:-stop}" p live lmode lw lh
+    # Nothing may remove the output under a live client, whoever asks: the app, a timer,
+    # or somebody else's shell. Losing it mid-session is what makes Sunshine fall back to
+    # the laptop panel and the iPad show a mirror. VD_FORCE_TEARDOWN=1 overrides.
+    local parent force="${VD_FORCE_TEARDOWN:-0}"
+    parent="$(ps -o cmd= -p "$PPID" 2>/dev/null || true)"
+    # Sunshine's own undo command runs when the session is genuinely over, so it is
+    # allowed through; anything else has to prove the client is gone first.
+    case "$parent" in *sunshine*) force=1 ;; esac
+    if [ "$force" != "1" ] && stream_active; then
+        vd_log "teardown ($why) refused: a client is streaming"
+        echo "refused: a client is streaming (VD_FORCE_TEARDOWN=1 to override)" >&2
+        return 0
+    fi
+    # Sunshine runs the previous session's undo command after the next session's prep has
+    # already started, so a late "stop" deletes the output the running prep just made and the
+    # client lands on the laptop panel instead. Inside this window the output belongs to the
+    # session that is starting; the guard cleans up later if it really was a leftover.
+    local started_at now_s age_s
+    started_at="$(cat "$HOME/.config/sunshine/vd-started-at" 2>/dev/null || echo 0)"
+    case "$started_at" in ''|*[!0-9]*) started_at=0 ;; esac
+    now_s="$(date +%s)"
+    age_s=$(( now_s - started_at ))
+    if [ "$force" != "1" ] && [ "$started_at" -gt 0 ] && [ "$age_s" -ge 0 ] && [ "$age_s" -lt "${VD_START_WINDOW:-20}" ]; then
+        vd_log "teardown ($why) refused: prep finished ${age_s}s ago, a session is starting"
+        echo "refused: a session started ${age_s}s ago (VD_FORCE_TEARDOWN=1 to override)" >&2
+        return 0
+    fi
+    # The panel name must be captured BEFORE teardown: once the virtual output dies the
+    # output list collapses and panel() finds nothing.
+    p="$(panel)"; [ -n "$p" ] || p="eDP-1"
+    live="$(vname)"
+    if [ -n "$live" ]; then
+        lmode="$(mode_of "$live")"
+        lw="${lmode%%x*}"; lh="${lmode#*x}"; lh="${lh%%@*}"
+        if [ -n "$lw" ] && [ -n "$lh" ] && [ "$lw" -gt 0 ] 2>/dev/null; then
+            conf_set width "$lw"; conf_set height "$lh"
+        fi
+        # The virtual output is always scale 1 for games; its Scale line says nothing
+        # about the panel's comfort setting and must not be written back over it.
+    fi
+    # Restore the panel and the desktop look immediately and unconditionally. Deferring
+    # the panel for 20 s to avoid a flash meant a real disconnect left the machine dark
+    # and in the solo theme until something else noticed. The guard re-applies solo mode
+    # on the next prep anyway; a short flash is the cheaper failure.
+    panel_on
+    systemctl --user stop krfb-virtualmonitor.service 2>/dev/null || true
+    pkill -f krfb-virtualmonitor 2>/dev/null || true
+    for _ in $(seq 1 40); do
+        pgrep -f '[k]rfb-virtualmonitor' >/dev/null 2>&1 || break
+        sleep 0.05
+    done
+    prune_entry
+    rm -f "$HOME/.config/sunshine/vd-guard-hold" "$HOME/.config/sunshine/vd-orphan.since" "$HOME/.config/sunshine/vd-started-at"
+    kde_profile_off
+    # Record who asked. A "stop" nobody can account for is how a live session gets
+    # killed, and the log is worthless without the caller's identity.
+    vd_log "teardown ($why): panel=$p was_output=${live:-none} caller=$(ps -o cmd= -p "$PPID" 2>/dev/null | cut -c1-90)"
+    echo "virtual display removed; panel restored"
+}
+
+reconcile() {
+    # Crash-safe recovery. Runs from a timer and from Sunshine's ExecStopPost, so it must
+    # never block and must be harmless when there is nothing to do. The whole point is
+    # that it does not depend on any process exiting politely.
+    local grace="${VD_GRACE:-45}" age v
+    mkdir -p "$(dirname "$LOCKF")" 2>/dev/null || true
+    exec 9>"$LOCKF" || exit 0
+    # Non-blocking: if a prep/stop owns the lock, that call is already setting the state.
+    flock -n 9 || exit 0
+    # At boot this can fire before the compositor is up; the next tick will do.
+    [ -S "${XDG_RUNTIME_DIR}/wayland-1" ] || exit 0
+    kdo -o >/dev/null 2>&1 || exit 0
+
+    # A dead desktop shell is a failure in its own right, session or not.
+    if ! systemctl --user is-active --quiet plasma-plasmashell.service; then
+        systemctl --user reset-failed plasma-plasmashell.service >/dev/null 2>&1 || true
+        systemctl --user start plasma-plasmashell.service >/dev/null 2>&1 || true
+        vd_log "reconcile: restarted plasma-plasmashell"
+    fi
+
+    # A client is holding a session open: leave everything alone.
+    if stream_active; then
+        touch "$HOME/.config/sunshine/vd-guard-hold" 2>/dev/null || true
+        rm -f "$HOME/.config/sunshine/vd-orphan.since"
+        exit 0
+    fi
+
+    v="$(vname)"
+    if [ -z "$v" ]; then
+        # Nothing live and nothing left behind: the common case, every ten seconds.
+        if [ ! -f "$HOME/.config/sunshine/vd-panel.state" ] \
+           && [ ! -f "$HOME/.config/sunshine/kde-profile-active" ] \
+           && [ ! -f "$HOME/.config/sunshine/vd-guard-hold" ]; then
+            exit 0
+        fi
+        # No output, but a killed stream can still leave the panel dark and the solo
+        # look applied. Undo both; both are cheap no-ops when clean.
+        panel_on >/dev/null 2>&1
+        if [ -f "$HOME/.config/sunshine/kde-profile-active" ]; then
+            kde_profile_off
+            vd_log "reconcile: desktop look restored with no output present"
+        fi
+        rm -f "$HOME/.config/sunshine/vd-guard-hold" "$HOME/.config/sunshine/vd-orphan.since" "$HOME/.config/sunshine/vd-started-at" "$HOME/.config/sunshine/vd-gone.since"
+        # A stale saved entry can stop the next monitor from configuring.
+        prune_entry
+        exit 0
+    fi
+
+    # Sunshine is alive: never remove its output on a timer's opinion. An idle client is
+    # still a client - sitting in Moonlight's app list produces no capture stream, no
+    # media sockets and no control connection, so every liveness signal reads "dead" and
+    # the guard used to delete the display underneath it. Sunshine's own ExecStopPost runs
+    # `vdisplay stop` when the session really ends; until then this is not the guard's call.
+    if [ "${VD_RECONCILE_TEARDOWN:-0}" != "1" ] && pgrep -f "/sunshine( |\$)" >/dev/null 2>&1; then
+        # Sunshine is up. Leave the output alone while a client sits anywhere on the
+        # transport, idle menus included. When the iPad drops off the access point or the
+        # cable comes out, nothing can be streaming any more and the panel can come back
+        # after a settling window.
+        if client_present || stream_active; then
+            # Belt and braces: a client can reach Sunshine over a transport this script
+            # does not enumerate (the house Wi-Fi, for instance). If anything is being
+            # encoded, nothing here has an opinion worth acting on.
+            rm -f "$HOME/.config/sunshine/vd-gone.since" 2>/dev/null || true
+            exit 0
+        fi
+        local gone_since gone_now
+        gone_now="$(date +%s)"
+        if [ ! -f "$HOME/.config/sunshine/vd-gone.since" ]; then
+            date +%s > "$HOME/.config/sunshine/vd-gone.since"
+            vd_log "reconcile: no client on any transport, confirming for ${VD_CLIENT_GONE:-5}s"
+            exit 0
+        fi
+        gone_since="$(cat "$HOME/.config/sunshine/vd-gone.since" 2>/dev/null || echo 0)"
+        if [ $((gone_now - gone_since)) -lt "${VD_CLIENT_GONE:-5}" ]; then
+            exit 0
+        fi
+        vd_log "reconcile: no client for $((gone_now - gone_since))s, tearing down"
+        rm -f "$HOME/.config/sunshine/vd-gone.since" 2>/dev/null || true
+        # Falling through to the orphan branch instead only restarted the clock: that
+        # branch waits on its own timer, and the next tick re-armed this one first, so the
+        # output was never removed and the panel stayed dark.
+        teardown "reconcile"
+        exit 0
+    fi
+
+    age="$(krfb_age)"
+    if [ "$age" -ge 0 ] && [ "$age" -lt "$grace" ]; then
+        # Freshly created: a client is probably still handshaking into it.
+        exit 0
+    fi
+    # One quiet look is not proof of an orphan: a check can land between the RTSP
+    # teardown and the first UDP packet, and tearing down then pulls the output out from
+    # under a live client - Sunshine re-attaches to the physical panel and the iPad
+    # suddenly shows a mirror of the laptop. The orphan state must persist for
+    # VD_ORPHAN_SETTLE seconds (15 by default) before anything is removed. Counting
+    # calls instead of seconds was not enough: ExecStopPost and the timer can fire
+    # back to back and burn both counts in a millisecond.
+    local orphan="$HOME/.config/sunshine/vd-orphan.since" settle="${VD_ORPHAN_SETTLE:-15}" since now waited
+    now="$(date +%s)"
+    if [ -f "$orphan" ]; then
+        since="$(cat "$orphan" 2>/dev/null || echo 0)"
+    else
+        since=0
+    fi
+    case "$since" in ''|*[!0-9]*) since=0 ;; esac
+    if [ "$since" -eq 0 ]; then
+        echo "$now" > "$orphan"
+        vd_log "reconcile: output $v looks orphaned (krfb age ${age}s), confirming for ${settle}s"
+        exit 0
+    fi
+    waited=$(( now - since ))
+    if [ "$waited" -lt "$settle" ]; then
+        exit 0
+    fi
+    rm -f "$orphan"
+    vd_log "reconcile: orphaned output $v (krfb age ${age}s, orphan ${waited}s), tearing down"
+    teardown "reconcile"
+    exit 0
+}
+
+cmd="${1:-status}"; shift || true
+case "$cmd" in
+    res)
+        take_lock 20 || true
+        res="${1:?size required}"; shift || true
+        scale=1
+        if [ "${1:-}" = "--scale" ]; then scale="${2:-1}"; fi
+        conf_set scale "$scale"
+        w="${res%%x*}"; rest="${res#*x}"; h="${rest%%@*}"
+        conf_set width "$w"; conf_set height "$h"
+        conf_set manual 1
+        recreate "$w" "$h" "$scale"
+        ;;
+    preset)
+        take_lock 20 || true
+        name="${1:?preset required}"
+        size="$(preset_size "$name")" || { echo "unknown preset: $name" >&2; exit 2; }
+        w="${size%%x*}"; h="${size#*x}"
+        conf_set width "$w"; conf_set height "$h"; conf_set manual 1
+        recreate "$w" "$h" "$(conf_or scale 1)"
+        ;;
+    custom)
+        take_lock 20 || true
+        name="${1:?name}"; size="${2:?WxH}"
+        w="${size%%x*}"; h="${size#*x}"
+        conf_set "custom_${name}" "$size"
+        conf_set width "$w"; conf_set height "$h"; conf_set manual 1
+        recreate "$w" "$h" "$(conf_or scale 1)"
+        ;;
+    client)
+        take_lock 20 || true
+        w="${SUNSHINE_CLIENT_WIDTH:-}"; h="${SUNSHINE_CLIENT_HEIGHT:-}"
+        if [ -z "$w" ] || [ -z "$h" ]; then
+            echo "no client size in environment (SUNSHINE_CLIENT_WIDTH/HEIGHT)" >&2; exit 3
+        fi
+        conf_set manual 0
+        conf_set width "$w"; conf_set height "$h"
+        recreate "$w" "$h" "$(conf_or scale 1)"
+        ;;
+    start)
+        # Called from Sunshine's prep command: the output must exist before capture starts.
+        # --ui is for desktop streaming, where a readable UI matters more than pixel
+        # fidelity. Games use the plain form and get the native canvas at scale 1.
+        # Hold the lock for the whole prep: the guard must not tear down an output that is
+        # one line away from being ready.
+        take_lock 20 || true
+        _t0="$(now_ms)"
+        ui_scale=1
+        [ "${1:-}" = "--ui" ] && ui_scale="$(conf_or ui_scale 1.75)"
+        # Solo mode legitimately disables the panel, so the override has to be set before any
+        # layout work happens - recreate() applies layout itself.
+        if [ "$(conf_get mode)" = "only" ]; then
+            export VDISPLAY_ALLOW_PANEL_OFF=1
+        fi
+        v="$(vname)"
+        if [ -z "$v" ]; then
+            w="$(conf_get width)"; h="$(conf_get height)"
+            # manual=0 means "follow the connecting client", which Sunshine exposes here.
+            if [ "$(conf_get manual)" != "1" ] && [ -n "${SUNSHINE_CLIENT_WIDTH:-}" ] \
+               && [ -n "${SUNSHINE_CLIENT_HEIGHT:-}" ]; then
+                w="$SUNSHINE_CLIENT_WIDTH"; h="$SUNSHINE_CLIENT_HEIGHT"
+                conf_set width "$w"; conf_set height "$h"
+            fi
+            [ -n "$w" ] && [ -n "$h" ] || { echo "no saved size; run: vdisplay res WxH" >&2; exit 4; }
+            # A failure here is reported by the check at the end of this branch; letting
+            # it abort the script would return a non-zero status to Sunshine and kill the
+            # connection the prep command was run for.
+            VD_CANVAS_SCALE="$ui_scale" recreate "$w" "$h" "$(conf_or scale 1)" || true
+            # recreate() already applied the layout. Re-applying it here restarted the
+            # theme swap a second time and doubled the prep time for no result.
+            laid=1
+        else
+            apply_layout || true
+            v="$(vname)"
+            [ -n "$v" ] && kdo "output.${v}.scale.${ui_scale}" >/dev/null 2>&1 || true
+        fi
+        # A new session starts the orphan clock over, or a leftover timestamp from the
+        # previous teardown makes the first check believe the wait already elapsed.
+        rm -f "$HOME/.config/sunshine/vd-orphan.since"
+        date +%s > "$HOME/.config/sunshine/vd-started-at"
+        # Claim the desktop so the panel guard does not undo solo mode. A start is a real
+        # stream, so the panel-off guard must not refuse here - that refusal is exactly what
+        # left the panel lit while the client asked for solo.
+        touch "$HOME/.config/sunshine/vd-guard-hold"
+        if [ "$(conf_get mode)" = "only" ] && [ "${laid:-0}" != "1" ]; then
+            export VDISPLAY_ALLOW_PANEL_OFF=1
+            apply_layout || true
+        fi
+        # Sunshine treats any non-zero exit as a failed prep and aborts the connection.
+        # That is why the first attempt failed and the second - with the output already
+        # present - worked. The contract is "the output exists", nothing more.
+        if [ -z "$(vname)" ]; then
+            sleep 2
+            [ -n "$(vname)" ] || { echo "virtual monitor did not appear" >&2; exit 1; }
+        fi
+        vd_log "start(${ui_scale}): $(( $(now_ms) - _t0 )) ms"
+        echo "virtual display ready: $(conf_get width)x$(conf_get height)"
+        exit 0
+        ;;
+    stop)
+        # Called from Sunshine's undo command, and from the guard when undo never ran.
+        # Lock so a prep in flight cannot be torn down mid-handshake.
+        take_lock 20 || vd_log "stop: lock timeout, proceeding"
+        teardown "stop"
+        ;;
+    install)
+        # Everything that makes recovery independent of a polite exit: a timer that
+        # reconciles on a schedule (and once after boot) plus ExecStopPost on Sunshine.
+        # Without these, a kill -9 or a reboot leaves the solo look applied for good.
+        UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+        mkdir -p "$UNIT_DIR/sunshine.service.d"
+        cat > "$UNIT_DIR/ipad-bridge-guard.service" <<UNIT2
+[Unit]
+Description=iPad Bridge virtual-display guard (crash recovery)
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/vdisplay reconcile
+TimeoutStartSec=30
+Nice=10
+UNIT2
+        cat > "$UNIT_DIR/ipad-bridge-guard.timer" <<UNIT2
+[Unit]
+Description=Reconcile leftover iPad Bridge session state
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=5s
+AccuracySec=1s
+Unit=ipad-bridge-guard.service
+
+[Install]
+WantedBy=timers.target
+UNIT2
+        cat > "$UNIT_DIR/sunshine.service.d/ipad-bridge-recover.conf" <<UNIT2
+# A session that ends without Sunshine's undo command (crash, kill -9, OOM) must still
+# put the panel and the desktop look back. ExecStopPost runs whenever the unit stops.
+[Service]
+ExecStopPost=-%h/.local/bin/vdisplay reconcile
+UNIT2
+        systemctl --user daemon-reload
+        systemctl --user enable --now ipad-bridge-guard.timer >/dev/null 2>&1 || true
+        # Reconcile once now, so an install repairs whatever is already stuck.
+        reconcile >/dev/null 2>&1 || true
+        echo "guard installed: ipad-bridge-guard.timer (10s) + sunshine ExecStopPost"
+        ;;
+    reconcile)
+        # Idempotent, non-blocking recovery for the guard timer and ExecStopPost.
+        reconcile
+        ;;
+    persist)
+        # Persist whatever is currently live, so the next connect starts from it.
+        v="$(vname)"
+        [ -n "$v" ] || { echo "nothing live to persist" >&2; exit 5; }
+        size="$(mode_of "$v")"
+        sw="${size%%x*}"; sh="${size#*x}"; sh="${sh%%@*}"
+        if [ -n "$sw" ] && [ -n "$sh" ] && [ "$sw" -gt 0 ] 2>/dev/null; then
+            conf_set width "$sw"; conf_set height "$sh"
+        fi
+        echo "saved $(conf_get width)x$(conf_get height) scale $(conf_or scale 1)"
+        ;;
+    kdeprofile)
+        name="${1:-}"
+        if [ -z "$name" ]; then
+            echo "kde_profile=$(conf_or kde_profile none)"
+            exit 0
+        fi
+        conf_set kde_profile "$name"
+        echo "kde_profile=$name"
+        ;;
+    ui)
+        # Comfort scaling for the output the human is looking at, saved for later streams.
+        n="${1:-$(conf_or ui_scale 1.75)}"
+        conf_set ui_scale "$n"
+        v="$(vname)"
+        if [ -n "$v" ]; then
+            kdo "output.${v}.scale.${n}" >/dev/null 2>&1 || true
+            echo "virtual output ${v} scaled to ${n} (games need: vdisplay start)"
+        else
+            echo "ui_scale=${n}; applies on the next stream"
+        fi
+        ;;
+    mode)
+        m="${1:?extended|only|mirror}"
+        take_lock 20 || true
+        _t0="$(now_ms)"
+        conf_set mode "$m"
+        apply_layout
+        vd_log "mode($m): $(( $(now_ms) - _t0 )) ms"
+        echo "mode=$m"
+        ;;
+    live)
+        # Empty output means no virtual monitor is registered. Exit 0 either way: the
+        # caller asks a yes/no question, and "none" is an answer, not a failure.
+        vname || true
+        ;;
+    status)
+        echo "configured: $(conf_get width)x$(conf_get height) scale=$(conf_or scale 1) mode=$(conf_or mode extended) manual=$(conf_or manual 0)"
+        kdo -o | awk '/^Output: [0-9]+ /{if(f)exit; n=$3; if(n=="Virtual-Monitor"){f=1;print;next}}
+            f&&/Modes:|Geometry/{print} f&&/Scale/{print; exit}'
+        ;;
+    *) echo "usage: $0 {res|preset|custom|client|mode|status} ..." >&2; exit 2 ;;
+esac

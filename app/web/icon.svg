@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Background -->
+  <rect width="512" height="512" rx="96" fill="#1a1a1a"/>
+  
+  <!-- Inner rounded square (device frame) -->
+  <rect x="96" y="96" width="320" height="320" rx="32" fill="none" stroke="#4da6ff" stroke-width="20"/>
+  
+  <!-- Display lines (simulating screen content) -->
+  <line x1="128" y1="160" x2="384" y2="160" stroke="#4da6ff" stroke-width="16" stroke-linecap="round"/>
+  <line x1="128" y1="224" x2="384" y2="224" stroke="#4da6ff" stroke-width="16" stroke-linecap="round" opacity="0.8"/>
+  <line x1="128" y1="288" x2="384" y2="288" stroke="#4da6ff" stroke-width="16" stroke-linecap="round" opacity="0.6"/>
+  
+  <!-- Optional: Add "IB" text as fallback for display -->
+  <text x="256" y="180" font-size="96" font-weight="bold" text-anchor="middle" fill="#4da6ff" font-family="system-ui, sans-serif" opacity="0">IB</text>
+</svg>

@@ -1,0 +1,15 @@
+#!/bin/bash
+# Reassert the iPad bridge rules when a link appears or disappears.
+#
+# This runs on every up/down event and NetworkManager waits for its children.
+# ufw reloads its whole ruleset per invocation, so doing the work inline can hold
+# a link's activation for tens of seconds - which is how re-plugging a cable once
+# turned into an unreachable machine. Detach the work, return immediately.
+case "$2" in
+    up|down|dhcp4-change)
+        /usr/bin/systemd-run --collect --quiet \
+            --unit="ipad-bridge-fw-$$-$(date +%s%N)" \
+            /usr/local/sbin/ipad-bridge-firewall
+        ;;
+esac
+exit 0
