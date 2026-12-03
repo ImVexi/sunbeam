@@ -13,7 +13,7 @@ Rectangle {
         spacing: 28
 
         Text {
-            text: "iPad Bridge — live telemetry"
+            text: "Sunbeam — live telemetry"
             color: "#5c6470"
             font.pixelSize: 22
             font.letterSpacing: 2

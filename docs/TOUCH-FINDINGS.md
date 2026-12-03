@@ -61,7 +61,7 @@ Causes, in order of likelihood:
 | Firefox forced to native Wayland | `~/.config/environment.d/50-touch.conf` | delete the file |
 | Virtual output pinned to scale 1.0 | `~/.local/bin/vd-position.sh` (`SCALE=1.0`) | edit back to another value |
 
-Backups: `~/.config-backups/ipad-bridge-<timestamp>/`.
+Backups: `~/.config-backups/sunbeam-<timestamp>/`.
 
 `environment.d` requires a re-login to take effect; `chromium-flags.conf` takes effect on next launch.
 

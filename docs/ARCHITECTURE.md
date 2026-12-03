@@ -1,8 +1,8 @@
-# iPad Bridge Architecture
+# Sunbeam Architecture
 
 ## Overview
 
-iPad Bridge is a native PySide6/Qt Quick application that manages streaming from a KDE Plasma Wayland desktop to an iPad via Moonlight/Sunshine. The app runs entirely as the desktop user. The single privileged operation is a dedicated helper, display-priv, granted by a narrow sudoers rule: it takes one named DRM connector on or off the bus and sets the backlight, and refuses connector names that are not present under /sys/class/drm.
+Sunbeam is a native PySide6/Qt Quick application that manages streaming from a KDE Plasma Wayland desktop to an iPad via Moonlight/Sunshine. The app runs entirely as the desktop user. The single privileged operation is a dedicated helper, display-priv, granted by a narrow sudoers rule: it takes one named DRM connector on or off the bus and sets the backlight, and refuses connector names that are not present under /sys/class/drm.
 
 ## Module Responsibilities
 
@@ -82,13 +82,13 @@ Status Display ← is_stream_live(), SunshineManager.status(), parse_sunshine_co
 - Reading NetworkManager state via nmcli (read-only)
 
 ### Privileged (display-priv, narrow sudoers)
-- `org.ipadbridge.set-display-mode`: Set KScreen output modes (requires root for display config)
-- `org.ipadbridge.network-profile-create`: Create NetworkManager profiles
-- `org.ipadbridge.network-profile-modify`: Modify NetworkManager profiles
-- `org.ipadbridge.firewall-rule-add`: Add ufw rules
-- `org.ipadbridge.firewall-rule-remove`: Remove ufw rules
+- `org.sunbeam.set-display-mode`: Set KScreen output modes (requires root for display config)
+- `org.sunbeam.network-profile-create`: Create NetworkManager profiles
+- `org.sunbeam.network-profile-modify`: Modify NetworkManager profiles
+- `org.sunbeam.firewall-rule-add`: Add ufw rules
+- `org.sunbeam.firewall-rule-remove`: Remove ufw rules
 
-**Pattern:** `sudo /usr/local/lib/ipad-bridge/display-priv connector <name> on|off`, permitted by a sudoers rule listing exact command lines
+**Pattern:** `sudo /usr/local/lib/sunbeam/display-priv connector <name> on|off`, permitted by a sudoers rule listing exact command lines
 
 ## Testability
 
@@ -134,9 +134,9 @@ Theme: Dark (matches KDE Plasma default), keyboard-navigable.
 ## Deployment
 
 ### System Files (not installed by scaffold)
-- `packaging/display-priv` → `/usr/local/lib/ipad-bridge/display-priv` (root-owned, 0755)
-- `/etc/sudoers.d/ipad-bridge-display` → the connector rules
-- `app/main.qml` + core modules → `/usr/lib/ipad-bridge/`
+- `packaging/display-priv` → `/usr/local/lib/sunbeam/display-priv` (root-owned, 0755)
+- `/etc/sudoers.d/sunbeam-display` → the connector rules
+- `app/main.qml` + core modules → `/usr/lib/sunbeam/`
 - Desktop file → `/usr/share/applications/`
 
 ## Decisions Binding This Design

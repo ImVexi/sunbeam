@@ -1,6 +1,6 @@
-# Contributing to iPad Bridge
+# Contributing to Sunbeam
 
-iPad Bridge is a Python 3 + PySide6 application for streaming a Linux desktop to an iPad as a secondary display. Read this before opening a pull request.
+Sunbeam is a Python 3 + PySide6 application for streaming a Linux desktop to an iPad as a secondary display. Read this before opening a pull request.
 
 ## Table of Contents
 
@@ -24,8 +24,8 @@ iPad Bridge is a Python 3 + PySide6 application for streaming a Linux desktop to
 Clone the repository and set up the virtual environment:
 
 ```bash
-git clone https://github.com/vex/ipad-bridge.git
-cd ipad-bridge
+git clone https://github.com/vex/sunbeam.git
+cd sunbeam
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
@@ -297,7 +297,7 @@ This prevents accidental loss of committed work. See `DECISIONS.md` (D9) for the
 
 ## Architecture and Decisions
 
-The iPad Bridge project is guided by explicit architectural decisions documented in `DECISIONS.md`. Key decisions include:
+The Sunbeam project is guided by explicit architectural decisions documented in `DECISIONS.md`. Key decisions include:
 
 - **D1**: Python 3 + PySide6 for native Qt/KDE Plasma integration
 - **D2**: Privilege model using polkit helpers (never password prompts in the app)
@@ -317,4 +317,4 @@ The iPad Bridge project is guided by explicit architectural decisions documented
 - Review existing issues and pull requests before opening a new one
 - For design questions, start a discussion before writing code
 
-Thank you for contributing to iPad Bridge!
+Thank you for contributing to Sunbeam!

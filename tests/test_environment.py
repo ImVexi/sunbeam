@@ -169,7 +169,7 @@ class TestRenderTextReport:
         
         text = render_text_report(report)
         
-        assert "iPad Bridge Environment Report" in text
+        assert "Sunbeam Environment Report" in text
         assert "wayland" in text
         assert "KDE Plasma 6.8" in text
         assert "CachyOS" in text
@@ -485,7 +485,7 @@ class TestCaching:
         
         assert cache_path.name == "environment.json"
         assert ".cache" in str(cache_path)
-        assert "ipad-bridge" in str(cache_path)
+        assert "sunbeam" in str(cache_path)
     
     @patch("pathlib.Path.write_text")
     def test_cache_environment(self, mock_write):

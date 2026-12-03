@@ -1,4 +1,4 @@
-# iPad Bridge
+# Sunbeam
 
 Connect an iPad to a Linux laptop and use Moonlight to stream the desktop. The app runs on KDE Plasma Wayland and manages a virtual display, network connection, Sunshine streaming server, and display switching in solo mode.
 
@@ -33,7 +33,7 @@ The app is unverified on distributions other than CachyOS. It does not work on X
 Clone or extract the source and run:
 
 ```bash
-cd ipad-bridge
+cd sunbeam
 bash packaging/install.sh install
 ```
 
@@ -45,12 +45,12 @@ bash packaging/install.sh install --autostart
 
 This installs:
 
-- Application venv at `~/.local/share/ipad-bridge/venv`
-- Launcher scripts at `~/.local/bin/ipad-bridge` and `~/.local/bin/vdisplay`
-- Desktop entry at `~/.local/share/applications/ipad-bridge.desktop`
-- Systemd user unit at `~/.config/systemd/user/ipad-bridge.service` (with --autostart)
+- Application venv at `~/.local/share/sunbeam/venv`
+- Launcher scripts at `~/.local/bin/sunbeam` and `~/.local/bin/vdisplay`
+- Desktop entry at `~/.local/share/applications/sunbeam.desktop`
+- Systemd user unit at `~/.config/systemd/user/sunbeam.service` (with --autostart)
 - Firewall rules via ufw, scoped to the USB and hotspot subnets: TCP 47984-48010, UDP 47998-48010, the panel port 8787, and mDNS 5353/5355 plus DNS 53
-- Sudoers entry at `/etc/sudoers.d/ipad-bridge-display` for the display-priv helper
+- Sudoers entry at `/etc/sudoers.d/sunbeam-display` for the display-priv helper
 
 To uninstall:
 
@@ -58,7 +58,7 @@ To uninstall:
 bash packaging/install.sh uninstall
 ```
 
-This removes application files and system units but leaves your configuration in ~/.config/ipad-bridge in place. To remove the configuration too:
+This removes application files and system units but leaves your configuration in ~/.config/sunbeam in place. To remove the configuration too:
 
 ```bash
 bash packaging/uninstall.sh --purge
@@ -66,7 +66,7 @@ bash packaging/uninstall.sh --purge
 
 ## First Run
 
-1. Open the app: click the iPad Bridge desktop entry or run `ipad-bridge`
+1. Open the app: click the Sunbeam desktop entry or run `sunbeam`
 2. Select a network connection (USB-C NCM, hotspot, or Wi-Fi)
 3. Choose a display mode: Extended (panel + iPad), Only (iPad only, panel off), or Mirror
 4. The app shows Sunshine status and a PIN code
@@ -85,9 +85,9 @@ bash packaging/uninstall.sh --purge
 
 ## Configuration
 
-Configuration files live in `~/.config/ipad-bridge/` and `~/.config/sunshine/`:
+Configuration files live in `~/.config/sunbeam/` and `~/.config/sunshine/`:
 
-**~/.config/ipad-bridge/display.conf**
+**~/.config/sunbeam/display.conf**
 ```
 target=eDP-1
 ```
@@ -103,11 +103,11 @@ manual=1
 ```
 Stores the virtual display resolution, scale, layout mode, and whether to follow the client's requested size or use a manual override.
 
-**~/.config/ipad-bridge/hotspot.json**
+**~/.config/sunbeam/hotspot.json**
 ```json
 {
   "mode": "dedicated",
-  "ssid": "iPad Bridge",
+  "ssid": "Sunbeam",
   "password": "change-this",
   "security": "wpa2wpa3",
   "band": "5",
@@ -133,7 +133,7 @@ Sunshine's undo command runs after the next connection starts. If the vdisplay h
 
 **Solo mode does not turn off the panel**
 
-The display-priv helper must exist at `/usr/local/lib/ipad-bridge/display-priv` and the sudoers rule must list the exact display connectors present on your machine. The installer generates this rule by scanning `/sys/class/drm` at install time. If you added a display since install (a docking station or external monitor), reinstall the helper: `bash packaging/install.sh install`.
+The display-priv helper must exist at `/usr/local/lib/sunbeam/display-priv` and the sudoers rule must list the exact display connectors present on your machine. The installer generates this rule by scanning `/sys/class/drm` at install time. If you added a display since install (a docking station or external monitor), reinstall the helper: `bash packaging/install.sh install`.
 
 **Hotspot connects but the iPad is unreachable**
 

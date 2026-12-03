@@ -1,4 +1,4 @@
-"""Remote control HTTP server for iPad Bridge.
+"""Remote control HTTP server for Sunbeam.
 
 Provides a web-based interface to the application via aiohttp. Clients authenticate
 with a time-limited 6-digit pairing code, then receive a persistent token for
@@ -60,7 +60,7 @@ async def body_limit_middleware(request, handler):
     import time
 
     started = time.monotonic()
-    log = logging.getLogger("ipad-bridge.access")
+    log = logging.getLogger("sunbeam.access")
 
     if request.method in ("POST", "PUT", "PATCH"):
         limit = SPEED_MAX_BYTES + 1024 if request.path == "/api/speed/up" else 65536
@@ -97,7 +97,7 @@ class RemoteServer:
             host: Bind address (default: 0.0.0.0).
             port: Bind port (default: 8787).
             config_dir: Directory for remote.json and remote-clients.json
-                        (default: ~/.config/ipad-bridge).
+                        (default: ~/.config/sunbeam).
             web_root: Directory for static files (default: app/web).
         """
         self.service = service
@@ -105,7 +105,7 @@ class RemoteServer:
         self.port = port
 
         if config_dir is None:
-            config_dir = os.path.expanduser("~/.config/ipad-bridge")
+            config_dir = os.path.expanduser("~/.config/sunbeam")
         self.config_dir = config_dir
 
         if web_root is None:
@@ -912,7 +912,7 @@ class RemoteServer:
         import logging
         import sys
 
-        access = logging.getLogger("ipad-bridge.access")
+        access = logging.getLogger("sunbeam.access")
         if not access.handlers:
             handler = logging.StreamHandler(sys.stderr)
             handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))

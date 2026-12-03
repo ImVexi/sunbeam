@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Privileged display helper - the only thing sudoers grants ipad-bridge.
+"""Privileged display helper - the only thing sudoers grants sunbeam.
 
 Deliberately narrow: it can take one named DRM connector on or off the bus and set the
 intel backlight's bl_power. It cannot read or write anything else, take arguments from
 a shell string, or accept a connector name that is not already present under
 /sys/class/drm.
 
-Installed at /usr/local/lib/ipad-bridge/display-priv, root-owned, mode 0755, and
-granted to the desktop user by /etc/sudoers.d/ipad-bridge-display.
+Installed at /usr/local/lib/sunbeam/display-priv, root-owned, mode 0755, and
+granted to the desktop user by /etc/sudoers.d/sunbeam-display.
 
 Usage:
   display-priv connector <NAME> on|off

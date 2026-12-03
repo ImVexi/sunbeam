@@ -432,7 +432,7 @@ class TestParseApInfo:
     SAMPLE = """phy#0
 \tInterface wlan0
 \t\tifindex 2
-\t\tssid iPad Bridge
+\t\tssid Sunbeam
 \t\ttype AP
 \t\tchannel 36 (5180 MHz), width: 80 MHz, center1: 5210 MHz
 \t\ttxpower 14.00 dBm
@@ -443,7 +443,7 @@ class TestParseApInfo:
         assert info["channel"] == 36
         assert info["width"] == 80
         assert info["band"] == "5"
-        assert info["ssid"] == "iPad Bridge"
+        assert info["ssid"] == "Sunbeam"
         assert info["type"] == "AP"
 
     def test_unknown_interface_is_empty(self):

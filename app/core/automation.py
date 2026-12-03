@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, asdict, field
 from typing import Dict, List, Optional
 
-DEFAULT_PATH = "~/.config/ipad-bridge/automation.json"
+DEFAULT_PATH = "~/.config/sunbeam/automation.json"
 
 RULE_KINDS = {
     "lan_lost": "Turn the hotspot on when the wired link goes away",

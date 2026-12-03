@@ -1,4 +1,4 @@
-# iPad Setup Guide for iPad Bridge Streaming
+# iPad Setup Guide for Sunbeam Streaming
 
 **Last Updated:** November 30, 2026  
 **Target Device:** any iPad running Moonlight on iPadOS 16 or later. Written and tested against an iPad Air 11-inch (2360x1640).  
@@ -273,7 +273,7 @@ Before declaring your setup complete:
 - [ ] Tried top-right swipe → confirmed iOS captures it (expected)
 - [ ] Keyboard or external controller connected (if planning to use it)
 
-✓ **You're done! Your iPad is ready for iPad Bridge.**
+✓ **You're done! Your iPad is ready for Sunbeam.**
 
 ---
 
@@ -281,7 +281,7 @@ Before declaring your setup complete:
 
 - **Moonlight-iOS GitHub:** https://github.com/MoonLight-Stream/Moonlight-iOS
 - **Apple Accessibility (Guided Access):** https://www.apple.com/accessibility/
-- **Main iPad Bridge README:** See docs/ARCHITECTURE.md and project root README.md for Linux-side setup
+- **Main Sunbeam README:** See docs/ARCHITECTURE.md and project root README.md for Linux-side setup
 
 ## Virtual display (extended / solo desktop) on Plasma 6.8
 

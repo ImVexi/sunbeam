@@ -2,14 +2,14 @@
 
 The app reads and writes configuration files in two directories:
 
-- `~/.config/ipad-bridge` — user settings and state
-- `~/.local/share/ipad-bridge` — cached data
+- `~/.config/sunbeam` — user settings and state
+- `~/.local/share/sunbeam` — cached data
 
 All files are JSON or plaintext key=value. The app will create them if they do not exist.
 
 ## Configuration Files
 
-### `~/.config/ipad-bridge/display.conf`
+### `~/.config/sunbeam/display.conf`
 
 **Purpose:** Remembers which display connector solo mode switches off.
 
@@ -31,7 +31,7 @@ target=eDP-1
 
 ---
 
-### `~/.config/ipad-bridge/hotspot.json`
+### `~/.config/sunbeam/hotspot.json`
 
 **Purpose:** Saves access point settings between app restarts.
 
@@ -42,7 +42,7 @@ target=eDP-1
 ```json
 {
   "mode": "dedicated",
-  "ssid": "iPad Bridge",
+  "ssid": "Sunbeam",
   "password": "change-this",
   "security": "wpa2wpa3",
   "band": "5",
@@ -73,7 +73,7 @@ target=eDP-1
 
 ---
 
-### `~/.config/ipad-bridge/hotspot-auto.json`
+### `~/.config/sunbeam/hotspot-auto.json`
 
 **Purpose:** Caches the last automatic channel selection (read-only; do not edit).
 
@@ -93,7 +93,7 @@ target=eDP-1
 
 ---
 
-### `~/.config/ipad-bridge/network.json`
+### `~/.config/sunbeam/network.json`
 
 **Purpose:** Stores network preferences and connection history.
 
@@ -103,7 +103,7 @@ target=eDP-1
 
 ---
 
-### `~/.config/ipad-bridge/settings.json`
+### `~/.config/sunbeam/settings.json`
 
 **Purpose:** Stores miscellaneous app settings.
 
@@ -113,7 +113,7 @@ target=eDP-1
 
 ---
 
-### `~/.config/ipad-bridge/remote.json`
+### `~/.config/sunbeam/remote.json`
 
 **Purpose:** Web panel bind settings and whether it is enabled.
 
@@ -123,7 +123,7 @@ target=eDP-1
 
 ---
 
-### `~/.config/ipad-bridge/remote-clients.json`
+### `~/.config/sunbeam/remote-clients.json`
 
 **Purpose:** Registered devices that have paired with the web panel.
 
@@ -149,7 +149,7 @@ target=eDP-1
 
 ---
 
-### `~/.config/ipad-bridge/audit.log`
+### `~/.config/sunbeam/audit.log`
 
 **Purpose:** Audit log of commands executed via the web panel (optional).
 
@@ -200,7 +200,7 @@ ui_scale=1.75
 
 ---
 
-### `~/.cache/ipad-bridge/`
+### `~/.cache/sunbeam/`
 
 **Purpose:** Runtime cache (do not edit).
 
@@ -327,7 +327,7 @@ A client must pair with the app to get access. There is no way to pre-authorize 
 
 **Via configuration:**
 
-Edit `~/.config/ipad-bridge/remote-clients.json` and delete the entry with the client's ID. Then restart the app.
+Edit `~/.config/sunbeam/remote-clients.json` and delete the entry with the client's ID. Then restart the app.
 
 **Via command line:**
 
@@ -369,7 +369,7 @@ curl -X POST -H "Authorization: Bearer <token>" \
 - `network.json`, `settings.json` — Internal state; not meant for direct editing.
 - `hotspot-auto.json` — Cached scan results; delete if you want a rescan.
 - `audit.log` — Append-only; delete to start fresh, but do not edit entries.
-- Files in `~/.cache/ipad-bridge` — Transient; can be deleted anytime.
+- Files in `~/.cache/sunbeam` — Transient; can be deleted anytime.
 
 **When configuration is rewritten:**
 

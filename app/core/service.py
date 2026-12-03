@@ -99,7 +99,7 @@ class AppService:
         self.controller = controller
         self.theme = theme
         self.sunshine = sunshine
-        self.audit_path = audit_path or os.path.expanduser("~/.config/ipad-bridge/audit.log")
+        self.audit_path = audit_path or os.path.expanduser("~/.config/sunbeam/audit.log")
         self.hotspot = hotspot_runtime.HotspotRuntime()
         self.automation = automation_rules.AutomationStore()
         self._speed_samples: List[dict] = []
@@ -115,8 +115,8 @@ class AppService:
         self._caps_cache: tuple = (0.0, {})
         self._path_state = {"interface": "", "streak": 0}
         self._apple_device = None
-        self.network_config_path = os.path.expanduser("~/.config/ipad-bridge/network.json")
-        self.settings_path = os.path.expanduser("~/.config/ipad-bridge/settings.json")
+        self.network_config_path = os.path.expanduser("~/.config/sunbeam/network.json")
+        self.settings_path = os.path.expanduser("~/.config/sunbeam/settings.json")
         # Initialize uplink selector before loading settings (settings loads uplink config)
         self._uplink_selector = UplinkSelector()
         self._uplink_cache: tuple = (0.0, {})
@@ -853,7 +853,7 @@ class AppService:
         """
         import socket
 
-        override = os.environ.get("IPAD_BRIDGE_MDNS", "").strip()
+        override = os.environ.get("SUNBEAM_MDNS", "").strip()
         if override:
             return override
         host = socket.gethostname().split(".")[0]
@@ -1066,7 +1066,7 @@ class AppService:
         c = self.controller
         return {
             "app": {
-                "name": "iPad Bridge",
+                "name": "Sunbeam",
                 "version": VERSION,
                 "host": getattr(c, "host_address", ""),
                 "mdns": self.mdns_name(),
@@ -1221,7 +1221,7 @@ class AppService:
             with open(self.network_config_path, "r", encoding="utf-8") as handle:
                 return hotspot_plan.HotspotConfig.from_dict(json.load(handle))
         except (OSError, ValueError):
-            return hotspot_plan.HotspotConfig(ssid="iPad Bridge", password=secrets.token_urlsafe(9))
+            return hotspot_plan.HotspotConfig(ssid="Sunbeam", password=secrets.token_urlsafe(9))
 
     def _save_network_config(self) -> None:
         try:
@@ -1539,7 +1539,7 @@ class AppService:
             if which == "dedicated":
                 self._network_hotspot_start({})
             elif which == "shared":
-                status = self.shared.start(config.ssid or "iPad Bridge", config.password or "")
+                status = self.shared.start(config.ssid or "Sunbeam", config.password or "")
                 if not getattr(status, "active", False):
                     raise RuntimeError("the shared hotspot did not come up")
 
@@ -2183,7 +2183,7 @@ class AppService:
     def _hotspot_enable(self, payload):
         settings = dict(payload or {})
         view = getattr(self.controller, "hotspotView", {}) or {}
-        settings.setdefault("ssid", view.get("ssid") or "iPad Bridge")
+        settings.setdefault("ssid", view.get("ssid") or "Sunbeam")
         if "band" not in settings and view.get("band"):
             settings["band"] = view["band"]
         if "channel" not in settings and view.get("channel"):
@@ -2227,7 +2227,7 @@ class AppService:
     def _hotspot_shared_enable(self, payload):
         payload = payload or {}
         try:
-            status = self.shared.start(str(payload.get("ssid") or "iPad Bridge"),
+            status = self.shared.start(str(payload.get("ssid") or "Sunbeam"),
                                        str(payload.get("password") or ""))
         except Exception as error:  # the reason matters more than the exception type
             return {"ok": False, "error": str(error)}

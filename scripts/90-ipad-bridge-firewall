@@ -8,8 +8,8 @@
 case "$2" in
     up|down|dhcp4-change)
         /usr/bin/systemd-run --collect --quiet \
-            --unit="ipad-bridge-fw-$$-$(date +%s%N)" \
-            /usr/local/sbin/ipad-bridge-firewall
+            --unit="sunbeam-fw-$$-$(date +%s%N)" \
+            /usr/local/sbin/sunbeam-firewall
         ;;
 esac
 exit 0

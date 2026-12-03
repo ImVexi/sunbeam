@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
 AP_INTERFACE = "ap0"
-CONFIG_PATH = "/run/ipad-bridge/hostapd.conf"
-DNSMASQ_PATH = "/run/ipad-bridge/dnsmasq.conf"
+CONFIG_PATH = "/run/sunbeam/hostapd.conf"
+DNSMASQ_PATH = "/run/sunbeam/dnsmasq.conf"
 DEFAULT_ADDRESS = "10.42.0.1"
 
 DFS_CHANNELS_5GHZ = set(range(52, 65)) | set(range(100, 145))
@@ -166,7 +166,7 @@ class SharedAp:
         self._sudo(["nmcli", "device", "set", self.ap, "managed", "no"])
         self._sudo(["ip", "link", "set", self.ap, "up"])
 
-        self._sudo(["mkdir", "-p", "/run/ipad-bridge"])
+        self._sudo(["mkdir", "-p", "/run/sunbeam"])
         try:
             return self._activate(ssid, password, band, channel)
         except SharedApError:
@@ -192,7 +192,7 @@ class SharedAp:
             "",
         ])
         self._write(CONFIG_PATH, config)
-        self._sudo(["hostapd", "-B", "-P", "/run/ipad-bridge/hostapd.pid", CONFIG_PATH], timeout=90)
+        self._sudo(["hostapd", "-B", "-P", "/run/sunbeam/hostapd.pid", CONFIG_PATH], timeout=90)
 
         self._sudo(["ip", "addr", "flush", "dev", self.ap])
         self._sudo(["ip", "addr", "add", DEFAULT_ADDRESS + "/24", "dev", self.ap])

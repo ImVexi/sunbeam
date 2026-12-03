@@ -58,7 +58,7 @@ class AppleDevice:
 
     def __init__(self, data_dir: Optional[Path] = None):
         self._data_dir = Path(data_dir or os.environ.get(
-            "IPAD_BRIDGE_DATA", os.path.expanduser("~/.local/share/ipad-bridge")))
+            "SUNBEAM_DATA", os.path.expanduser("~/.local/share/sunbeam")))
         self._crash_dir = self._data_dir / "ipad-crashes"
         self._cache: Dict[str, object] = {}
         self._cache_at = 0.0

@@ -2,7 +2,7 @@
 
 This module provides device profiles that define safe insets and toggleable
 ergonomic features for different device types. Profiles are immutable and
-persist to ~/.config/ipad-bridge/profiles.json.
+persist to ~/.config/sunbeam/profiles.json.
 
 No Qt, networking, display, or subprocess calls here — this is pure Python.
 """
@@ -296,14 +296,14 @@ def load_profiles(path: Optional[Path] = None) -> Dict[str, TouchProfile]:
     
     Args:
         path: Optional path to profiles JSON. Defaults to
-              ~/.config/ipad-bridge/profiles.json.
+              ~/.config/sunbeam/profiles.json.
     
     Returns:
         Dict mapping profile IDs to TouchProfile objects.
               Always includes builtins at minimum.
     """
     if path is None:
-        path = Path.home() / ".config" / "ipad-bridge" / "profiles.json"
+        path = Path.home() / ".config" / "sunbeam" / "profiles.json"
     
     profiles = dict(BUILTIN_PROFILES)
     
@@ -340,13 +340,13 @@ def save_profiles(profiles: Dict[str, TouchProfile], path: Optional[Path] = None
     Args:
         profiles: Dict mapping profile IDs to TouchProfile objects.
         path: Optional path for profiles JSON. Defaults to
-              ~/.config/ipad-bridge/profiles.json.
+              ~/.config/sunbeam/profiles.json.
     
     Returns:
         True if save succeeded, False on any I/O error.
     """
     if path is None:
-        path = Path.home() / ".config" / "ipad-bridge" / "profiles.json"
+        path = Path.home() / ".config" / "sunbeam" / "profiles.json"
     
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

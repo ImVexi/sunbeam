@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""iPad Bridge: turn an iPad into a second display for a Linux desktop.
+"""Sunbeam: turn an iPad into a second display for a Linux desktop.
 
 Holds the controller that manages display, streaming, theme and remote state,
 and the QML view of it.
@@ -37,7 +37,7 @@ def _display_target_path():
     import os
 
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "ipad-bridge", "display.conf")
+    return os.path.join(base, "sunbeam", "display.conf")
 
 
 def _load_display_target():
@@ -64,7 +64,7 @@ def _save_display_target(name):
 
 def _hotspot_conf_path():
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "ipad-bridge", "hotspot.json")
+    return os.path.join(base, "sunbeam", "hotspot.json")
 
 
 def _load_json(path, default):
@@ -577,7 +577,7 @@ class Controller:
             dashboard = DashboardBuilder.build_from_snapshot(Snapshot(metrics=metrics))
             dashboard = DashboardRedactor.redact_dashboard(dashboard)
             target = path or os.path.join(
-                os.path.expanduser("~"), ".local", "share", "ipad-bridge", "telemetry.csv"
+                os.path.expanduser("~"), ".local", "share", "sunbeam", "telemetry.csv"
             )
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "w", encoding="utf-8") as handle:
@@ -866,7 +866,7 @@ class Controller:
         try:
             import subprocess
 
-            result = subprocess.run(["sudo", "-n", "test", "-x", "/usr/local/lib/ipad-bridge/display-priv"],
+            result = subprocess.run(["sudo", "-n", "test", "-x", "/usr/local/lib/sunbeam/display-priv"],
                                     capture_output=True, timeout=3, check=False)
             return result.returncode == 0
         except Exception:
@@ -1173,7 +1173,7 @@ def build_engine(runner=None, controller=None):
                 themes = Property(list, lambda self: self._theme.available(), notify=themeChanged)
                 themeId = Property(str, lambda self: self._theme.selection, notify=themeChanged)
                 themeDir = Property(str, lambda self: self._theme.theme_dir, notify=themeChanged)
-                configDir = Property(str, lambda self: __import__("os").path.expanduser("~/.config/ipad-bridge"),
+                configDir = Property(str, lambda self: __import__("os").path.expanduser("~/.config/sunbeam"),
                                      notify=themeChanged)
 
                 @Slot(str)
@@ -1345,8 +1345,8 @@ def build_engine(runner=None, controller=None):
                     self._service.execute("hotspot.shared_disable", {}, "desktop")
                     self.telemetryChanged.emit()
 
-                # Deep link: IPAD_BRIDGE_PAGE=3 opens straight to Pairing.
-                startPage = Property(int, lambda self: max(0, min(7, int(os.environ.get("IPAD_BRIDGE_PAGE", "0") or 0))),
+                # Deep link: SUNBEAM_PAGE=3 opens straight to Pairing.
+                startPage = Property(int, lambda self: max(0, min(7, int(os.environ.get("SUNBEAM_PAGE", "0") or 0))),
                                      constant=True)
 
                 remoteUrl = Property(str, lambda self: self._remote.url if self._remote.running else "",

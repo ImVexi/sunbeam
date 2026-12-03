@@ -1,4 +1,4 @@
-# Installing iPad Bridge
+# Installing Sunbeam
 
 ## Supported Setup
 
@@ -46,10 +46,10 @@ bash packaging/install.sh install [--autostart]
 ```
 
 The installer will:
-- Create a Python virtual environment at `~/.local/share/ipad-bridge/venv`
+- Create a Python virtual environment at `~/.local/share/sunbeam/venv`
 - Install the app into that venv
 - Set up helper scripts, firewall rules, and display switching
-- Create a launcher at `~/.local/bin/ipad-bridge` and a desktop entry
+- Create a launcher at `~/.local/bin/sunbeam` and a desktop entry
 - Optionally enable autostart with `--autostart`
 
 For autostart on session login:
@@ -65,8 +65,8 @@ For environments where the installer does not work:
 #### 1. Create and activate a virtual environment
 
 ```bash
-python3 -m venv ~/.local/share/ipad-bridge/venv
-source ~/.local/share/ipad-bridge/venv/bin/activate
+python3 -m venv ~/.local/share/sunbeam/venv
+source ~/.local/share/sunbeam/venv/bin/activate
 ```
 
 #### 2. Install the app
@@ -95,14 +95,14 @@ Optionally install the crash-recovery guard:
 If ufw is active, allow Sunshine ports:
 
 ```bash
-sudo install -m 0755 scripts/ipad-bridge-firewall /usr/local/sbin/ipad-bridge-firewall
-sudo /usr/local/sbin/ipad-bridge-firewall
+sudo install -m 0755 scripts/sunbeam-firewall /usr/local/sbin/sunbeam-firewall
+sudo /usr/local/sbin/sunbeam-firewall
 ```
 
 Also install the NetworkManager hook so rules persist across network changes:
 
 ```bash
-sudo install -m 0755 scripts/90-ipad-bridge-firewall /etc/NetworkManager/dispatcher.d/90-ipad-bridge-firewall
+sudo install -m 0755 scripts/90-sunbeam-firewall /etc/NetworkManager/dispatcher.d/90-sunbeam-firewall
 ```
 
 #### 5. Set up display switching privilege (required for solo mode)
@@ -110,8 +110,8 @@ sudo install -m 0755 scripts/90-ipad-bridge-firewall /etc/NetworkManager/dispatc
 The privileged display helper must exist and be callable via sudo:
 
 ```bash
-sudo mkdir -p /usr/local/lib/ipad-bridge
-sudo install -m 0755 packaging/display-priv /usr/local/lib/ipad-bridge/display-priv
+sudo mkdir -p /usr/local/lib/sunbeam
+sudo install -m 0755 packaging/display-priv /usr/local/lib/sunbeam/display-priv
 ```
 
 Enumerate the display connectors on this machine:
@@ -126,15 +126,15 @@ for status in /sys/class/drm/card*-*/status; do
 done | sort -u
 ```
 
-Create a sudoers grant with the exact command line for each connector. Write to `/etc/sudoers.d/ipad-bridge-display`:
+Create a sudoers grant with the exact command line for each connector. Write to `/etc/sudoers.d/sunbeam-display`:
 
 ```
-<user> ALL=(root) NOPASSWD: /usr/local/lib/ipad-bridge/display-priv connector <connector1> on, \
-    /usr/local/lib/ipad-bridge/display-priv connector <connector1> off, \
-    /usr/local/lib/ipad-bridge/display-priv connector <connector2> on, \
-    /usr/local/lib/ipad-bridge/display-priv connector <connector2> off, \
-    /usr/local/lib/ipad-bridge/display-priv backlight 0, \
-    /usr/local/lib/ipad-bridge/display-priv backlight 4
+<user> ALL=(root) NOPASSWD: /usr/local/lib/sunbeam/display-priv connector <connector1> on, \
+    /usr/local/lib/sunbeam/display-priv connector <connector1> off, \
+    /usr/local/lib/sunbeam/display-priv connector <connector2> on, \
+    /usr/local/lib/sunbeam/display-priv connector <connector2> off, \
+    /usr/local/lib/sunbeam/display-priv backlight 0, \
+    /usr/local/lib/sunbeam/display-priv backlight 4
 ```
 
 (Backlight rules only apply if `/sys/class/backlight/intel_backlight` exists; adjust accordingly.)
@@ -142,18 +142,18 @@ Create a sudoers grant with the exact command line for each connector. Write to 
 Verify the sudoers file with:
 
 ```bash
-sudo visudo -cf /etc/sudoers.d/ipad-bridge-display
+sudo visudo -cf /etc/sudoers.d/sunbeam-display
 ```
 
 #### 6. Create a launcher script (optional)
 
-Create `~/.local/bin/ipad-bridge`:
+Create `~/.local/bin/sunbeam`:
 
 ```bash
 #!/bin/bash
-APP_DIR="${HOME}/.local/share/ipad-bridge"
+APP_DIR="${HOME}/.local/share/sunbeam"
 VENV_DIR="${APP_DIR}/venv"
-ENTRY="${VENV_DIR}/bin/ipad-bridge"
+ENTRY="${VENV_DIR}/bin/sunbeam"
 if [[ -x "${ENTRY}" ]]; then
     exec "${ENTRY}" "$@"
 elif [[ -f "${VENV_DIR}/bin/activate" ]]; then
@@ -167,21 +167,21 @@ fi
 Then:
 
 ```bash
-chmod +x ~/.local/bin/ipad-bridge
+chmod +x ~/.local/bin/sunbeam
 ```
 
 #### 7. Set up autostart (optional)
 
-Create `~/.config/systemd/user/ipad-bridge.service`:
+Create `~/.config/systemd/user/sunbeam.service`:
 
 ```ini
 [Unit]
-Description=iPad Bridge
+Description=Sunbeam
 After=network.target
 
 [Service]
 Type=simple
-ExecStart=~/.local/share/ipad-bridge/venv/bin/python -m app.main
+ExecStart=~/.local/share/sunbeam/venv/bin/python -m app.main
 Restart=on-failure
 RestartSec=10
 
@@ -193,25 +193,25 @@ Then:
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now ipad-bridge.service
+systemctl --user enable --now sunbeam.service
 ```
 
 ## What Each Component Does
 
 | Component | Location | Purpose |
 |-----------|----------|---------|
-| Virtual environment | `~/.local/share/ipad-bridge/venv` | Isolated Python installation with all dependencies |
-| App package | Inside venv | iPad Bridge application code and QML interface |
+| Virtual environment | `~/.local/share/sunbeam/venv` | Isolated Python installation with all dependencies |
+| App package | Inside venv | Sunbeam application code and QML interface |
 | vdisplay | `~/.local/bin/vdisplay` | Control the virtual display (resolution, layout, solo mode) |
-| Guard timer | `~/.config/systemd/user/ipad-bridge-guard.timer` | Recover from crashes and reboots (optional) |
-| Guard service | `~/.config/systemd/user/ipad-bridge-guard.service` | Executed by the guard timer |
-| Display helper | `/usr/local/lib/ipad-bridge/display-priv` | Privileged connector control (needs sudo) |
-| Sudoers grant | `/etc/sudoers.d/ipad-bridge-display` | Allows display-priv to run without a password prompt |
-| Firewall script | `/usr/local/sbin/ipad-bridge-firewall` | Opens Sunshine ports in ufw |
-| Firewall hook | `/etc/NetworkManager/dispatcher.d/90-ipad-bridge-firewall` | Re-applies firewall rules on network changes |
-| Launcher | `~/.local/bin/ipad-bridge` | Shell wrapper to activate the venv and run the app |
-| Desktop entry | `~/.local/share/applications/ipad-bridge.desktop` | Menu shortcut for the application |
-| Systemd unit | `~/.config/systemd/user/ipad-bridge.service` | Autostart service (optional) |
+| Guard timer | `~/.config/systemd/user/sunbeam-guard.timer` | Recover from crashes and reboots (optional) |
+| Guard service | `~/.config/systemd/user/sunbeam-guard.service` | Executed by the guard timer |
+| Display helper | `/usr/local/lib/sunbeam/display-priv` | Privileged connector control (needs sudo) |
+| Sudoers grant | `/etc/sudoers.d/sunbeam-display` | Allows display-priv to run without a password prompt |
+| Firewall script | `/usr/local/sbin/sunbeam-firewall` | Opens Sunshine ports in ufw |
+| Firewall hook | `/etc/NetworkManager/dispatcher.d/90-sunbeam-firewall` | Re-applies firewall rules on network changes |
+| Launcher | `~/.local/bin/sunbeam` | Shell wrapper to activate the venv and run the app |
+| Desktop entry | `~/.local/share/applications/sunbeam.desktop` | Menu shortcut for the application |
+| Systemd unit | `~/.config/systemd/user/sunbeam.service` | Autostart service (optional) |
 
 ## Uninstalling
 
@@ -221,7 +221,7 @@ systemctl --user enable --now ipad-bridge.service
 bash packaging/install.sh uninstall
 ```
 
-This removes all application files, the helper, firewall rules, and the systemd unit. User configuration in `~/.config/ipad-bridge` and `~/.cache/ipad-bridge` are preserved by default. To remove them too:
+This removes all application files, the helper, firewall rules, and the systemd unit. User configuration in `~/.config/sunbeam` and `~/.cache/sunbeam` are preserved by default. To remove them too:
 
 ```bash
 bash packaging/uninstall.sh --purge
@@ -232,26 +232,26 @@ bash packaging/uninstall.sh --purge
 Remove the app directory:
 
 ```bash
-rm -rf ~/.local/share/ipad-bridge ~/.local/bin/ipad-bridge ~/.local/bin/vdisplay
-rm -rf ~/.local/share/applications/ipad-bridge.desktop
-rm -rf ~/.config/systemd/user/ipad-bridge.service
-systemctl --user disable --now ipad-bridge.service 2>/dev/null
-systemctl --user disable --now ipad-bridge-guard.timer 2>/dev/null
+rm -rf ~/.local/share/sunbeam ~/.local/bin/sunbeam ~/.local/bin/vdisplay
+rm -rf ~/.local/share/applications/sunbeam.desktop
+rm -rf ~/.config/systemd/user/sunbeam.service
+systemctl --user disable --now sunbeam.service 2>/dev/null
+systemctl --user disable --now sunbeam-guard.timer 2>/dev/null
 ```
 
 Remove system files (requires sudo):
 
 ```bash
-sudo rm -rf /etc/sudoers.d/ipad-bridge-display
-sudo rm -rf /usr/local/lib/ipad-bridge
-sudo rm -f /usr/local/sbin/ipad-bridge-firewall
-sudo rm -f /etc/NetworkManager/dispatcher.d/90-ipad-bridge-firewall
+sudo rm -rf /etc/sudoers.d/sunbeam-display
+sudo rm -rf /usr/local/lib/sunbeam
+sudo rm -f /usr/local/sbin/sunbeam-firewall
+sudo rm -f /etc/NetworkManager/dispatcher.d/90-sunbeam-firewall
 ```
 
 Optionally remove configuration:
 
 ```bash
-rm -rf ~/.config/ipad-bridge ~/.cache/ipad-bridge
+rm -rf ~/.config/sunbeam ~/.cache/sunbeam
 ```
 
 ## Verification
@@ -259,7 +259,7 @@ rm -rf ~/.config/ipad-bridge ~/.cache/ipad-bridge
 ### Check the installation
 
 ```bash
-systemctl --user status ipad-bridge.service
+systemctl --user status sunbeam.service
 ```
 
 Expected output: `active (running)` or `inactive (dead)` (if autostart was not enabled).
@@ -267,7 +267,7 @@ Expected output: `active (running)` or `inactive (dead)` (if autostart was not e
 ### Launch the app
 
 ```bash
-~/.local/bin/ipad-bridge
+~/.local/bin/sunbeam
 ```
 
 The desktop application should open. If it does not, check the terminal output for errors.
@@ -326,7 +326,7 @@ python3 --version
 If using a system that ships Python 3.8 or 3.9 by default, install a newer version and use it explicitly:
 
 ```bash
-python3.11 -m venv ~/.local/share/ipad-bridge/venv
+python3.11 -m venv ~/.local/share/sunbeam/venv
 ```
 
 ### "ensurepip missing" or "venv module not found"
@@ -357,7 +357,7 @@ Should print `wayland`, not `x11`.
 The display helper must be installed and callable via sudo without a password:
 
 ```bash
-sudo -n /usr/local/lib/ipad-bridge/display-priv connector eDP-1 off
+sudo -n /usr/local/lib/sunbeam/display-priv connector eDP-1 off
 ```
 
 If this succeeds silently, the helper is working. If it asks for a password or says "command not found", review the sudoers setup above.

@@ -11,7 +11,7 @@ ApplicationWindow {
     minimumWidth: 980
     minimumHeight: 640
     visible: true
-    title: "iPad Bridge"
+    title: "Sunbeam"
     color: controller.theme.bg
 
     property int page: controller.startPage

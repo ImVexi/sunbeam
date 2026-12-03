@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# iPad Bridge Installer - Non-Arch Manual venv Installation
-# Installs app into ~/.local/share/ipad-bridge/ with desktop entry
+# Sunbeam Installer - Non-Arch Manual venv Installation
+# Installs app into ~/.local/share/sunbeam/ with desktop entry
 # Usage: bash install.sh [install|uninstall] [--autostart]
 
 set -o pipefail
@@ -10,7 +10,7 @@ readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The source tree sits one level above packaging/. Detection and staging must use the
 # repo root, not the directory this script happens to live in.
 readonly SOURCE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-readonly APP_NAME="ipad-bridge"
+readonly APP_NAME="sunbeam"
 readonly APP_DIR="${HOME}/.local/share/${APP_NAME}"
 readonly VENV_DIR="${APP_DIR}/venv"
 readonly BIN_DIR="${HOME}/.local/bin"
@@ -18,7 +18,7 @@ readonly DESKTOP_DIR="${HOME}/.local/share/applications"
 readonly DESKTOP_FILE="${DESKTOP_DIR}/${APP_NAME}.desktop"
 readonly PYTHON_MIN_VERSION="3.8"
 readonly SYSTEMD_USER_UNIT_DIR="${HOME}/.config/systemd/user"
-readonly SYSTEMD_UNIT_FILE="${SYSTEMD_USER_UNIT_DIR}/ipad-bridge.service"
+readonly SYSTEMD_UNIT_FILE="${SYSTEMD_USER_UNIT_DIR}/sunbeam.service"
 
 # Install flags
 AUTOSTART_MODE=false
@@ -217,7 +217,7 @@ upgrade_pip() {
 
 # Install the application from current directory or PyPI
 install_app() {
-    log_info "Installing iPad Bridge application..."
+    log_info "Installing Sunbeam application..."
     
     # shellcheck disable=SC1091
     if ! source "${VENV_DIR}/bin/activate" 2>/dev/null; then
@@ -250,18 +250,18 @@ install_app() {
     else
         # Otherwise try to install from PyPI
         log_info "Installing from PyPI..."
-        if ! pip install --no-cache-dir ipad-bridge 2>/dev/null; then
+        if ! pip install --no-cache-dir sunbeam 2>/dev/null; then
             # Say it plainly. The previous version warned and then reported success,
             # which is how a machine ended up with a venv and no application in it.
-            log_error "No installable package: no pyproject.toml/setup.py here and 'ipad-bridge' is not on PyPI"
+            log_error "No installable package: no pyproject.toml/setup.py here and 'sunbeam' is not on PyPI"
             deactivate 2>/dev/null || true
             return 1
         fi
     fi
 
     # Prove the entry point exists before reporting success.
-    if [[ ! -x "${VENV_DIR}/bin/ipad-bridge" ]]; then
-        log_error "Install finished but ${VENV_DIR}/bin/ipad-bridge is missing"
+    if [[ ! -x "${VENV_DIR}/bin/sunbeam" ]]; then
+        log_error "Install finished but ${VENV_DIR}/bin/sunbeam is missing"
         deactivate 2>/dev/null || true
         return 1
     fi
@@ -284,7 +284,7 @@ install_vdisplay() {
     # survive a crash or a reboot. Installing the script without them leaves a session
     # that only ends cleanly when it ends politely.
     if "${BIN_DIR}/vdisplay" install >/dev/null 2>&1; then
-        log_info "Crash-recovery guard installed (ipad-bridge-guard.timer)"
+        log_info "Crash-recovery guard installed (sunbeam-guard.timer)"
     else
         log_warn "Could not install the crash-recovery guard"
     fi
@@ -297,14 +297,14 @@ create_desktop_entry() {
     local wrapper_script="${BIN_DIR}/${APP_NAME}"
     
     # Create wrapper script for launching from desktop.
-    # Call the venv's entry point by absolute path: `ipad-bridge` after activation
+    # Call the venv's entry point by absolute path: `sunbeam` after activation
     # resolves to this wrapper first (BIN_DIR is already on PATH), so a bare name
     # re-executes the wrapper and recurses until bash refuses.
     if ! cat > "${wrapper_script}" << 'EOF'
 #!/bin/bash
-APP_DIR="${HOME}/.local/share/ipad-bridge"
+APP_DIR="${HOME}/.local/share/sunbeam"
 VENV_DIR="${APP_DIR}/venv"
-ENTRY="${VENV_DIR}/bin/ipad-bridge"
+ENTRY="${VENV_DIR}/bin/sunbeam"
 if [[ -x "${ENTRY}" ]]; then
     exec "${ENTRY}" "$@"
 elif [[ -f "${VENV_DIR}/bin/activate" ]]; then
@@ -330,7 +330,7 @@ EOF
     if ! cat > "${DESKTOP_FILE}" << EOF
 [Desktop Entry]
 Type=Application
-Name=iPad Bridge
+Name=Sunbeam
 Comment=Connect and control devices via iPad
 Exec=${wrapper_script}
 Icon=applications-internet
@@ -356,8 +356,8 @@ EOF
 # must be reachable on the panel and Sunshine ports, and the rules must survive a
 # cable being moved to another port.
 install_firewall_rules() {
-    local script_src="${SOURCE_ROOT}/scripts/ipad-bridge-firewall"
-    local hook_src="${SOURCE_ROOT}/scripts/90-ipad-bridge-firewall"
+    local script_src="${SOURCE_ROOT}/scripts/sunbeam-firewall"
+    local hook_src="${SOURCE_ROOT}/scripts/90-sunbeam-firewall"
 
     if ! command -v ufw >/dev/null 2>&1; then
         log_warn "ufw not found; skipping firewall rules (Sunshine and the panel may be unreachable over the cable)"
@@ -369,10 +369,10 @@ install_firewall_rules() {
     fi
 
     log_info "Installing firewall rules (needs sudo)..."
-    sudo install -m 0755 "${script_src}" /usr/local/sbin/ipad-bridge-firewall || return 1
+    sudo install -m 0755 "${script_src}" /usr/local/sbin/sunbeam-firewall || return 1
     sudo install -m 0755 -o root -g root "${hook_src}" \
-        /etc/NetworkManager/dispatcher.d/90-ipad-bridge-firewall || return 1
-    sudo /usr/local/sbin/ipad-bridge-firewall || log_warn "firewall script reported an error"
+        /etc/NetworkManager/dispatcher.d/90-sunbeam-firewall || return 1
+    sudo /usr/local/sbin/sunbeam-firewall || log_warn "firewall script reported an error"
 
     log_info "Firewall rules installed; they reassert themselves on every link change"
 }
@@ -384,9 +384,9 @@ install_firewall_rules() {
 # helper is the sole escalation path: it accepts one connector name already present
 # under /sys/class/drm and one of on|off, or backlight 0|4.
 install_display_privilege() {
-    local helper_dir="/usr/local/lib/ipad-bridge"
+    local helper_dir="/usr/local/lib/sunbeam"
     local helper="${helper_dir}/display-priv"
-    local sudoers="/etc/sudoers.d/ipad-bridge-display"
+    local sudoers="/etc/sudoers.d/sunbeam-display"
     local source_helper="${SCRIPT_DIR}/display-priv"
 
     if [[ ! -f "${source_helper}" ]]; then
@@ -445,7 +445,7 @@ install_display_privilege() {
     fi
 
     rule=$(cat <<EOF
-# ipad-bridge: switch one display connector on or off, and the intel backlight.
+# sunbeam: switch one display connector on or off, and the intel backlight.
 # Generated for this machine on $(date +%Y-%m-%d) by packaging/install.sh.
 ${SUDO_USER:-$USER} ALL=(root) NOPASSWD: ${lines}    ${backlight}
 EOF
@@ -478,7 +478,7 @@ install_systemd_user_unit() {
     
     if ! cat > "${SYSTEMD_UNIT_FILE}" << EOF
 [Unit]
-Description=iPad Bridge
+Description=Sunbeam
 After=network.target
 
 [Service]
@@ -500,12 +500,12 @@ EOF
         log_warn "Failed to reload systemd user daemon"
     fi
     
-    if ! systemctl --user enable ipad-bridge.service 2>/dev/null; then
-        log_warn "Failed to enable ipad-bridge.service (may not support user units)"
+    if ! systemctl --user enable sunbeam.service 2>/dev/null; then
+        log_warn "Failed to enable sunbeam.service (may not support user units)"
     fi
     
     log_info "Systemd user unit installed at ${SYSTEMD_UNIT_FILE}"
-    log_info "To disable autostart: systemctl --user disable ipad-bridge.service"
+    log_info "To disable autostart: systemctl --user disable sunbeam.service"
     return 0
 }
 
@@ -532,7 +532,7 @@ run_self_check() {
 
 # Perform installation
 do_install() {
-    log_info "Starting iPad Bridge installation..."
+    log_info "Starting Sunbeam installation..."
     
     if ! check_python; then
         return 1
@@ -601,7 +601,7 @@ do_install() {
     log_info "Desktop entry created at: ${DESKTOP_FILE}"
     
     if [[ "${AUTOSTART_MODE}" == true ]]; then
-        log_info "Autostart enabled. To disable: systemctl --user disable ipad-bridge.service"
+        log_info "Autostart enabled. To disable: systemctl --user disable sunbeam.service"
     fi
     
     log_info "To uninstall, run: bash install.sh uninstall"
@@ -629,13 +629,13 @@ do_uninstall() {
 # Display usage information
 show_usage() {
     cat << EOF
-iPad Bridge Installer (Non-Arch Manual venv Installation)
+Sunbeam Installer (Non-Arch Manual venv Installation)
 
 Usage: bash install.sh [COMMAND] [--autostart]
 
 Commands:
-  install     Install iPad Bridge to ~/.local/share/ipad-bridge/ (default)
-  uninstall   Remove iPad Bridge and all associated files
+  install     Install Sunbeam to ~/.local/share/sunbeam/ (default)
+  uninstall   Remove Sunbeam and all associated files
   help        Show this message
 
 Options:

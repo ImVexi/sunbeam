@@ -1,4 +1,4 @@
-"""UI Controller for iPad Bridge application."""
+"""UI Controller for Sunbeam application."""
 
 import subprocess
 from dataclasses import dataclass, field
@@ -12,7 +12,7 @@ from app.core.display import DisplayMode
 @dataclass
 class UIController:
     """
-    Main UI controller for the iPad Bridge application.
+    Main UI controller for the Sunbeam application.
     
     Manages connection selection, display mode, sunshine status,
     and provides methods to refresh available connections.

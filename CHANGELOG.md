@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the bottom edge (home, app switcher, dock, expose), the top edge, and both top corners.
   A binding placed there never arrives, so the editor refuses it and says which iOS
   gesture owns the area. Three-finger horizontal swipes are refused for the same reason
-  (undo/redo). Bindings and their commands are stored in `~/.config/ipad-bridge/gestures.json`.
+  (undo/redo). Bindings and their commands are stored in `~/.config/sunbeam/gestures.json`.
 - **Telemetry dashboard.** Per-metric rows with health and a plain-English reason, CSV
   export, and a redaction pass for MAC addresses, IP addresses, SSIDs and usernames.
 - **Hotspot configuration.** Band, channel, width, mode, security and TX power offered
@@ -73,7 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list.
 - **Solo mode hardcoded the internal panel.** `disable_targets()` now enumerates real
   connected outputs, the UI offers a picker (internal panel first), and the choice persists
-  in `~/.config/ipad-bridge/display.conf`.
+  in `~/.config/sunbeam/display.conf`.
 - **`Virtual-Monitor` was not recognised as the stream output.** Only the portal's
   `Virtual-virtual-xdp-kde-` prefix matched, so with krfb's virtual monitor live the app
   saw no stream and planned nothing for any mode. `Virtual-<n>` (vkms) is still excluded.
@@ -129,4 +129,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Metrics telemetry pipeline for performance analytics
 - Seamless device input routing
 
-[0.1.0]: https://github.com/example/ipad-bridge/releases/tag/v0.1.0
+[0.1.0]: https://github.com/example/sunbeam/releases/tag/v0.1.0

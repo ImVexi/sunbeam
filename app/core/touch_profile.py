@@ -104,7 +104,7 @@ class TouchProfile:
     def __init__(self, data_dir: Optional[Path] = None,
                  runner: Optional[Callable[[List[str]], tuple]] = None):
         self._dir = Path(data_dir or os.environ.get(
-            "IPAD_BRIDGE_DATA", os.path.expanduser("~/.local/share/ipad-bridge")))
+            "SUNBEAM_DATA", os.path.expanduser("~/.local/share/sunbeam")))
         self._state_path = self._dir / "touch-profile.json"
         # Pristine values, written once and never overwritten: adding two points to
         # whatever is currently set compounds on every apply that never got restored.
@@ -618,7 +618,7 @@ class TouchProfile:
         qdbus6 and kscreen-doctor.
         """
         lines = ["#!/bin/sh",
-                 "# Restores the KDE settings changed by iPad Bridge's touch profile.",
+                 "# Restores the KDE settings changed by Sunbeam's touch profile.",
                  "# Safe to run after the app has been removed; it needs only kwriteconfig6.",
                  "set -e"]
         for row in saved:

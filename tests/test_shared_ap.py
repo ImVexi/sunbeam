@@ -65,14 +65,14 @@ def test_dfs_classification(channel, expected):
 def test_dfs_uplink_is_refused_with_a_reason():
     runner = FakeRunner(channel_output=INFO_5GHZ_DFS)
     with pytest.raises(SharedApError) as error:
-        SharedAp(runner=runner).start("iPad Bridge", "correct-horse")
+        SharedAp(runner=runner).start("Sunbeam", "correct-horse")
     assert "radar-protected" in str(error.value)
     assert not any("hostapd" in " ".join(call) for call in runner.calls)
 
 
 def test_start_creates_ap_interface_and_configures_hostapd():
     runner = FakeRunner()
-    status = SharedAp(runner=runner).start("iPad Bridge", "correct-horse")
+    status = SharedAp(runner=runner).start("Sunbeam", "correct-horse")
 
     joined = [" ".join(call) for call in runner.calls]
     assert any("iw dev wlan0 interface add ap0 type __ap" in c for c in joined)
@@ -92,7 +92,7 @@ def test_hostapd_config_pins_the_uplink_channel(monkeypatch):
     runner = FakeRunner(channel_output=INFO_24GHZ)
     captured = {}
     monkeypatch.setattr(SharedAp, "_write", lambda self, path, content: captured.setdefault(path, content))
-    SharedAp(runner=runner).start("iPad Bridge", "correct-horse")
+    SharedAp(runner=runner).start("Sunbeam", "correct-horse")
     config = captured[shared_ap.CONFIG_PATH]
     assert "channel=6" in config
     assert "hw_mode=g" in config
@@ -102,7 +102,7 @@ def test_hostapd_config_pins_the_uplink_channel(monkeypatch):
 
 def test_start_refuses_short_password():
     with pytest.raises(SharedApError):
-        SharedAp(runner=FakeRunner()).start("iPad Bridge", "short")
+        SharedAp(runner=FakeRunner()).start("Sunbeam", "short")
 
 
 def test_start_refuses_empty_ssid():
@@ -113,7 +113,7 @@ def test_start_refuses_empty_ssid():
 def test_start_reports_hostapd_failure():
     runner = FakeRunner(fail_on=("hostapd",))
     with pytest.raises(SharedApError):
-        SharedAp(runner=runner).start("iPad Bridge", "correct-horse")
+        SharedAp(runner=runner).start("Sunbeam", "correct-horse")
 
 
 # -- stop ---------------------------------------------------------------------
@@ -122,7 +122,7 @@ def test_start_reports_hostapd_failure():
 def test_stop_removes_rules_and_interface():
     runner = FakeRunner()
     runtime = SharedAp(runner=runner)
-    runtime.start("iPad Bridge", "correct-horse")
+    runtime.start("Sunbeam", "correct-horse")
     runtime.stop()
 
     joined = [" ".join(call) for call in runner.calls]

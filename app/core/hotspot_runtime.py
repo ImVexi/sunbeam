@@ -15,7 +15,7 @@ import subprocess
 from dataclasses import dataclass, asdict, field
 from typing import List, Optional, Sequence, Dict
 
-CONNECTION_NAME = "ipad-bridge-hotspot"
+CONNECTION_NAME = "sunbeam-hotspot"
 
 
 # ============================================================================
@@ -33,7 +33,7 @@ SECURITY_CHOICES = {
 class HotspotConfig:
     """User-requested hotspot configuration."""
     mode: str = "off"  # "off" | "shared" | "dedicated"
-    ssid: str = "iPad Bridge"
+    ssid: str = "Sunbeam"
     password: str = ""
     security: str = "wpa2wpa3"
     band: str = "auto"  # "auto" | "2.4" | "5" | "6"
@@ -336,7 +336,7 @@ class HotspotRuntime:
         rescan()
         return wait_for_results()
 
-    AUTO_FILE = os.path.join(os.path.expanduser("~/.config/ipad-bridge"), "hotspot-auto.json")
+    AUTO_FILE = os.path.join(os.path.expanduser("~/.config/sunbeam"), "hotspot-auto.json")
 
     def auto_choice(self) -> dict:
         """The last automatic decision, surviving a restart of the app."""
@@ -392,7 +392,7 @@ class HotspotRuntime:
         `settings` carries ssid, password, band ("2.4GHz"/"5GHz"/"6GHz"), channel and
         width in MHz. Channel 0 means "pick one", which is left to NetworkManager.
         """
-        ssid = (settings.get("ssid") or "iPad Bridge").strip()
+        ssid = (settings.get("ssid") or "Sunbeam").strip()
         password = settings.get("password") or ""
         if not password:
             # A keyless AP is not something NetworkManager will activate, and an open

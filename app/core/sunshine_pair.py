@@ -32,7 +32,7 @@ class SunshinePairing:
     def __init__(self, config_dir: Optional[Path] = None,
                  log_path: Optional[Path] = None,
                  base_url: str = "https://127.0.0.1:47990"):
-        self._dir = Path(config_dir or os.path.expanduser("~/.config/ipad-bridge"))
+        self._dir = Path(config_dir or os.path.expanduser("~/.config/sunbeam"))
         self._creds_path = self._dir / "sunshine-web.json"
         self._log_path = Path(log_path or os.path.expanduser("~/.config/sunshine/sunshine.log"))
         self._state_path = Path(os.path.expanduser("~/.config/sunshine/sunshine_state.json"))

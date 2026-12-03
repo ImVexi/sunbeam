@@ -1,10 +1,10 @@
 # Maintainer: Vex
-pkgname=ipad-bridge
+pkgname=sunbeam
 pkgver=1.0.0
 pkgrel=1
-pkgdesc="iPad Bridge - Display an iPad as a secondary screen on KDE Plasma"
+pkgdesc="Sunbeam - Display an iPad as a secondary screen on KDE Plasma"
 arch=('x86_64')
-url="https://github.com/vex/ipad-bridge"
+url="https://github.com/vex/sunbeam"
 license=('GPL3')
 depends=('python>=3.11' 'pyside6' 'kscreen' 'kdeplasma-addons' 'kwin' 'ufw')
 makedepends=('git' 'python-build' 'python-installer' 'python-wheel')
@@ -36,24 +36,24 @@ check() {
 
 package() {
     # Create application directory
-    mkdir -p "${pkgdir}/usr/lib/ipad-bridge"
+    mkdir -p "${pkgdir}/usr/lib/sunbeam"
     
     # Install application files
     # Assuming source tree has app files in src/ directory
     if [ -d "src" ]; then
-        cp -r src/* "${pkgdir}/usr/lib/ipad-bridge/" || true
+        cp -r src/* "${pkgdir}/usr/lib/sunbeam/" || true
     fi
     
     # Install launcher script
     mkdir -p "${pkgdir}/usr/bin"
-    install -Dm755 /dev/stdin "${pkgdir}/usr/bin/ipad-bridge" << 'EOF'
+    install -Dm755 /dev/stdin "${pkgdir}/usr/bin/sunbeam" << 'EOF'
 #!/usr/bin/env python3
-"""iPad Bridge launcher"""
+"""Sunbeam launcher"""
 import sys
 import os
 
 # Add the app library to the path
-sys.path.insert(0, '/usr/lib/ipad-bridge')
+sys.path.insert(0, '/usr/lib/sunbeam')
 
 # Import and run the main application
 from main import main
@@ -67,18 +67,18 @@ EOF
     # which connectors exist on the target, so it ships the helper and a post-install
     # step writes the rule.
     install -Dm755 "${srcdir}/${pkgname}/packaging/display-priv" \
-        "${pkgdir}/usr/local/lib/ipad-bridge/display-priv"
+        "${pkgdir}/usr/local/lib/sunbeam/display-priv"
 
     # Install desktop file
     mkdir -p "${pkgdir}/usr/share/applications"
-    install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/ipad-bridge.desktop" << 'EOF'
+    install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/sunbeam.desktop" << 'EOF'
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=iPad Bridge
+Name=Sunbeam
 Comment=Display iPad as secondary screen on KDE Plasma
 Icon=screen-layout
-Exec=ipad-bridge
+Exec=sunbeam
 Terminal=false
 Categories=Utility;KDE;
 Keywords=iPad;screen;display;mirror;

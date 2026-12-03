@@ -122,7 +122,7 @@ Item {
                         heading: "About"
                         FormRow {
                             label: "Application"
-                            Text { text: "iPad Bridge"; color: controller.theme.text; font.pixelSize: 13 }
+                            Text { text: "Sunbeam"; color: controller.theme.text; font.pixelSize: 13 }
                         }
                         FormRow {
                             label: "Role"

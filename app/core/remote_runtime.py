@@ -27,13 +27,13 @@ def mdns_name() -> str:
     """The name this machine advertises on the LAN.
 
     It used to be a constant, so every install pointed at whoever built it. A value set
-    in IPAD_BRIDGE_MDNS_NAME wins (existing installs keep their bookmark); otherwise the
+    in SUNBEAM_MDNS_NAME wins (existing installs keep their bookmark); otherwise the
     machine's own hostname is used.
     """
-    configured = os.environ.get("IPAD_BRIDGE_MDNS_NAME", "").strip()
+    configured = os.environ.get("SUNBEAM_MDNS_NAME", "").strip()
     if configured:
         return configured
-    host = socket.gethostname().split(".")[0] or "ipad-bridge"
+    host = socket.gethostname().split(".")[0] or "sunbeam"
     return f"{host}.local"
 
 

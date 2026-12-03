@@ -311,7 +311,7 @@ def _mode_service(mode="dedicated", shared_ok=True):
     service.network_state = lambda: {"hotspot": {"running": True}}
     service._save_network_config = lambda: None
     service._invalidate_network = lambda: None
-    service._network_config = HotspotConfig(mode=mode, ssid="iPad Bridge", password="longenough")
+    service._network_config = HotspotConfig(mode=mode, ssid="Sunbeam", password="longenough")
     return service, calls
 
 
@@ -326,7 +326,7 @@ def test_hotspot_mode_shared_starts_the_shared_ap_not_the_nm_one():
     """Selecting Shared used to only rewrite a JSON field and leave the same AP running."""
     service, calls = _mode_service(mode="dedicated")
     service._network_hotspot_mode({"mode": "shared"})
-    assert ("shared.start", "iPad Bridge") in calls
+    assert ("shared.start", "Sunbeam") in calls
     assert ("nm.start",) not in calls
     assert service._network_config.mode == "shared"
 
@@ -594,7 +594,7 @@ def test_one_broken_section_does_not_blank_the_state():
         logger.removeHandler(handler)
 
     assert state["speed"] == {}
-    assert state["app"]["name"] == "iPad Bridge"
+    assert state["app"]["name"] == "Sunbeam"
     assert state["connections"] is not None
     assert "network" in state
     failures = [r for r in records if "speed" in r.getMessage() and r.levelno >= logging.WARNING]

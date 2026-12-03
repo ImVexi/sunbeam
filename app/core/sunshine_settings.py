@@ -198,8 +198,8 @@ class SunshineSettings:
                 lines[-1] += "\n"
             if lines and lines[-1].strip():
                 lines.append("\n")
-            if not any("added by iPad Bridge" in line for line in lines):
-                lines.append("# Added by iPad Bridge\n")
+            if not any("added by Sunbeam" in line for line in lines):
+                lines.append("# Added by Sunbeam\n")
             lines.append(f"{field.key} = {clean}\n")
         os.makedirs(os.path.dirname(self.config_path), exist_ok=True)
         with open(self.config_path, "w", encoding="utf-8") as handle:

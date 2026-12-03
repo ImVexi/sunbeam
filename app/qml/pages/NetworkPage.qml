@@ -117,7 +117,7 @@ Item {
                     AppButton {
                         text: "Start alongside"
                         onClicked: {
-                            page.sharedError = controller.startSharedHotspot("iPad Bridge", "")
+                            page.sharedError = controller.startSharedHotspot("Sunbeam", "")
                         }
                     }
                     AppButton {
@@ -190,7 +190,7 @@ Item {
                         primary: !page.hotspotState.active
                         onClicked: {
                             page.lastError = controller.enableHotspot(
-                                "iPad Bridge", page.selectedBand,
+                                "Sunbeam", page.selectedBand,
                                 page.selectedChannel, page.selectedWidth, "")
                         }
                     }

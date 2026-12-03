@@ -12,13 +12,13 @@ class StubService:
 
 def test_url_uses_the_mdns_name(monkeypatch):
     # The name is configuration now, not a constant in the source.
-    monkeypatch.setenv("IPAD_BRIDGE_MDNS_NAME", "vexbridge.local")
+    monkeypatch.setenv("SUNBEAM_MDNS_NAME", "vexbridge.local")
     runtime = remote_runtime.RemoteRuntime(StubService(), port=8787)
     assert runtime.url == "http://vexbridge.local:8787/"
 
 
 def test_url_keeps_the_configured_port(monkeypatch):
-    monkeypatch.setenv("IPAD_BRIDGE_MDNS_NAME", "vexbridge.local")
+    monkeypatch.setenv("SUNBEAM_MDNS_NAME", "vexbridge.local")
     runtime = remote_runtime.RemoteRuntime(StubService(), port=9100)
     assert runtime.url == "http://vexbridge.local:9100/"
 
@@ -74,9 +74,9 @@ def test_local_addresses_skips_tunnels_and_bridges(monkeypatch):
 def test_mdns_name_is_not_baked_into_the_build(monkeypatch):
     import app.core.remote_runtime as rr
 
-    monkeypatch.delenv("IPAD_BRIDGE_MDNS_NAME", raising=False)
+    monkeypatch.delenv("SUNBEAM_MDNS_NAME", raising=False)
     monkeypatch.setattr(rr.socket, "gethostname", lambda: "someone-else")
     assert rr.mdns_name() == "someone-else.local"
 
-    monkeypatch.setenv("IPAD_BRIDGE_MDNS_NAME", "vexbridge.local")
+    monkeypatch.setenv("SUNBEAM_MDNS_NAME", "vexbridge.local")
     assert rr.mdns_name() == "vexbridge.local"

@@ -3,7 +3,7 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ipad-bridge"
+name = "sunbeam"
 version = "0.2.0"
 description = "Connect an iPad to a Linux desktop as a display, with a working solo mode"
 readme = "README.md"
@@ -18,7 +18,7 @@ dependencies = [
 test = ["pytest>=7.0.0"]
 
 [project.scripts]
-ipad-bridge = "app.main:main"
+sunbeam = "app.main:main"
 
 [tool.setuptools]
 # The application is a flat package tree under app/; QML is data, not source, so it

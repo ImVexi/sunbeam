@@ -26,7 +26,7 @@ PREFERRED_WIDTHS = {20: 20, 40: 40, 80: 80, 160: 160, 320: 320}
 @dataclass
 class HotspotConfig:
     mode: str = "off"               # off | shared | dedicated
-    ssid: str = "iPad Bridge"
+    ssid: str = "Sunbeam"
     password: str = ""
     security: str = "wpa2wpa3"
     band: str = "auto"              # auto | 2.4 | 5 | 6

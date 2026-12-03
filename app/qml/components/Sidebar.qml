@@ -26,7 +26,7 @@ Rectangle {
         Item { implicitHeight: 8 }
 
         Text {
-            text: "iPad Bridge"
+            text: "Sunbeam"
             color: controller.theme.text
             font.pixelSize: 16
             font.bold: true

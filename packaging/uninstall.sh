@@ -1,7 +1,7 @@
 #!/bin/bash
 
 #######################################
-# iPad Bridge - Uninstall Script
+# Sunbeam - Uninstall Script
 # Reverses the installation and cleans up all related files, configs, and system state
 # Usage: ./packaging/uninstall.sh [--purge]
 #   --purge: Also remove user configs and cache (default: keep configs)
@@ -79,50 +79,50 @@ run_command() {
 }
 
 echo -e "${YELLOW}=====================================${NC}"
-echo -e "${YELLOW}iPad Bridge - Uninstall${NC}"
+echo -e "${YELLOW}Sunbeam - Uninstall${NC}"
 echo -e "${YELLOW}=====================================${NC}"
 
 # Phase 1: Stop running processes and services
 echo ""
 echo "Phase 1: Stopping processes and services..."
-run_command "  Stopping ipad-bridge process" killall ipad-bridge || true
-run_command "  Stopping ipad-bridge systemd user service" systemctl --user stop ipad-bridge.service || true
-run_command "  Disabling ipad-bridge systemd user service" systemctl --user disable ipad-bridge.service || true
+run_command "  Stopping sunbeam process" killall sunbeam || true
+run_command "  Stopping sunbeam systemd user service" systemctl --user stop sunbeam.service || true
+run_command "  Disabling sunbeam systemd user service" systemctl --user disable sunbeam.service || true
 run_command "  Stopping Sunshine service" systemctl --user stop sunshine.service || true
 
 # Phase 2: Remove system-level files (requires sudo)
 echo ""
 echo "Phase 2: Removing system-level files..."
-remove_path "/etc/sudoers.d/ipad-bridge-display" "Display helper sudoers grant"
-remove_path "/usr/local/lib/ipad-bridge" "Display helper"
-remove_path "/usr/local/sbin/ipad-bridge-firewall" "Firewall rule script"
-remove_path "/etc/NetworkManager/dispatcher.d/90-ipad-bridge-firewall" "Firewall link hook"
+remove_path "/etc/sudoers.d/sunbeam-display" "Display helper sudoers grant"
+remove_path "/usr/local/lib/sunbeam" "Display helper"
+remove_path "/usr/local/sbin/sunbeam-firewall" "Firewall rule script"
+remove_path "/etc/NetworkManager/dispatcher.d/90-sunbeam-firewall" "Firewall link hook"
 
 # Phase 2b: Remove systemd user unit
 echo ""
 echo "Phase 2b: Removing systemd user unit..."
-remove_path "${HOME}/.config/systemd/user/ipad-bridge.service" "Systemd user unit"
+remove_path "${HOME}/.config/systemd/user/sunbeam.service" "Systemd user unit"
 # The crash-recovery guard must go too: left enabled it would keep reconciling state
 # for an app that no longer exists.
-systemctl --user disable --now ipad-bridge-guard.timer 2>/dev/null || true
-remove_path "${HOME}/.config/systemd/user/ipad-bridge-guard.timer" "Virtual display guard timer"
-remove_path "${HOME}/.config/systemd/user/ipad-bridge-guard.service" "Virtual display guard service"
-remove_path "${HOME}/.config/systemd/user/sunshine.service.d/ipad-bridge-recover.conf" "Sunshine recovery hook"
+systemctl --user disable --now sunbeam-guard.timer 2>/dev/null || true
+remove_path "${HOME}/.config/systemd/user/sunbeam-guard.timer" "Virtual display guard timer"
+remove_path "${HOME}/.config/systemd/user/sunbeam-guard.service" "Virtual display guard service"
+remove_path "${HOME}/.config/systemd/user/sunshine.service.d/sunbeam-recover.conf" "Sunshine recovery hook"
 
 # Phase 3: Remove application files
 echo ""
 echo "Phase 3: Removing application files..."
 # The installer has written this file under two names; remove whichever exists.
-remove_path "${HOME}/.local/share/applications/ipad-bridge.desktop" "Desktop entry"
-remove_path "${HOME}/.local/share/applications/org.ipadbridge.desktop" "Desktop entry (legacy)"
-remove_path "${HOME}/.local/bin/ipad-bridge" "Launcher"
+remove_path "${HOME}/.local/share/applications/sunbeam.desktop" "Desktop entry"
+remove_path "${HOME}/.local/share/applications/org.sunbeam.desktop" "Desktop entry (legacy)"
+remove_path "${HOME}/.local/bin/sunbeam" "Launcher"
 remove_path "${HOME}/.local/bin/vdisplay" "Virtual display helper"
 
 # The virtual monitor is a transient: if a previous version enabled it for autostart it
 # would keep starting a phantom output after the app is gone.
 systemctl --user disable --now krfb-virtualmonitor.service 2>/dev/null || true
 remove_path "${HOME}/.config/systemd/user/krfb-virtualmonitor.service" "Virtual monitor unit"
-remove_path "${HOME}/.local/share/ipad-bridge" "User app data"
+remove_path "${HOME}/.local/share/sunbeam" "User app data"
 
 # Phase 4: Remove virtual environment (if present)
 echo ""
@@ -138,20 +138,20 @@ fi
 echo ""
 if [[ "$PURGE_MODE" == true ]]; then
   echo "Phase 5: Purging user configuration and cache (--purge mode)..."
-  remove_path "${HOME}/.config/ipad-bridge" "Configuration directory"
-  remove_path "${HOME}/.cache/ipad-bridge" "Cache directory"
+  remove_path "${HOME}/.config/sunbeam" "Configuration directory"
+  remove_path "${HOME}/.cache/sunbeam" "Cache directory"
 else
   echo "Phase 5: Skipping user configuration (use --purge to remove)"
-  echo "  Configuration directory: ${HOME}/.config/ipad-bridge"
-  echo "  Cache directory: ${HOME}/.cache/ipad-bridge"
+  echo "  Configuration directory: ${HOME}/.config/sunbeam"
+  echo "  Cache directory: ${HOME}/.cache/sunbeam"
 fi
 
 # Phase 6: Optional cleanup - NetworkManager profiles
 echo ""
 echo "Phase 6: Cleaning up network profiles (optional)..."
 echo "  To remove NetworkManager profiles created by the app, run:"
-echo "    nmcli connection delete ipad-bridge-usb-ncm"
-echo "    nmcli connection delete ipad-bridge-hotspot"
+echo "    nmcli connection delete sunbeam-usb-ncm"
+echo "    nmcli connection delete sunbeam-hotspot"
 
 # Phase 7: Optional cleanup - Firewall rules
 echo ""

@@ -50,7 +50,7 @@ def test_set_preserves_comments_and_unrelated_keys(settings):
 def test_set_appends_missing_key_under_header(settings):
     settings.set("native_pen_touch", "true")
     text = open(settings.config_path).read()
-    assert "# Added by iPad Bridge" in text
+    assert "# Added by Sunbeam" in text
     assert "native_pen_touch = true" in text
 
 

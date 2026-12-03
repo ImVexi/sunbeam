@@ -12,7 +12,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-APP_NAME = "iPad Bridge"
+APP_NAME = "Sunbeam"
 
 # Only events a person can act on. Telemetry numbers do not belong here: alerting on
 # values trains people to ignore alerts.

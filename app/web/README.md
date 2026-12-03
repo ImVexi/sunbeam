@@ -1,6 +1,6 @@
-# iPad Bridge Web Client
+# Sunbeam Web Client
 
-A responsive, touch-first single-page web application for controlling the iPad Bridge desktop application. No build tools, no frameworks — vanilla JavaScript ES2020 with CSS custom properties for theming.
+A responsive, touch-first single-page web application for controlling the Sunbeam desktop application. No build tools, no frameworks — vanilla JavaScript ES2020 with CSS custom properties for theming.
 
 ## Files
 

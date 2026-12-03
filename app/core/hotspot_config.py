@@ -63,7 +63,7 @@ class HealthScore:
 @dataclass(frozen=True)
 class HotspotConfig:
     """Hotspot configuration with user-selected settings."""
-    ssid: str = "iPad Bridge"
+    ssid: str = "Sunbeam"
     band: Band = Band.BAND_2GHZ
     channel: int = 6
     width: ChannelWidth = ChannelWidth.WIDTH_20

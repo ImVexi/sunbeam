@@ -136,7 +136,7 @@ def to_argv(binding: GestureBinding) -> List[str]:
 
 def _config_path() -> str:
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "ipad-bridge", "gestures.json")
+    return os.path.join(base, "sunbeam", "gestures.json")
 
 
 def load_bindings(path: Optional[str] = None) -> List[GestureBinding]:

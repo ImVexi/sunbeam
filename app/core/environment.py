@@ -207,7 +207,7 @@ def render_text_report(report: EnvironmentReport) -> str:
     """
     lines = []
     lines.append("=" * 60)
-    lines.append("iPad Bridge Environment Report")
+    lines.append("Sunbeam Environment Report")
     lines.append("=" * 60)
     lines.append("")
     
@@ -381,7 +381,7 @@ def should_reprobe(cached: Optional[EnvironmentReport], current_key_facts: dict)
 
 def get_cache_path() -> Path:
     """Get the cache file path for environment data."""
-    cache_dir = Path.home() / ".cache" / "ipad-bridge"
+    cache_dir = Path.home() / ".cache" / "sunbeam"
     cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir / "environment.json"
 

@@ -334,7 +334,7 @@ async def test_state_with_bearer_token(remote_server):
             state = await resp.json()
             assert "app" in state
             assert "status" in state
-            assert state["app"]["name"] == "iPad Bridge"
+            assert state["app"]["name"] == "Sunbeam"
 
 
 @pytest.mark.asyncio
@@ -606,7 +606,7 @@ async def test_websocket_hello(remote_server):
             msg = await ws.receive_json()
             assert msg["event"] == "hello"
             assert "state" in msg
-            assert msg["state"]["app"]["name"] == "iPad Bridge"
+            assert msg["state"]["app"]["name"] == "Sunbeam"
 
 
 @pytest.mark.asyncio

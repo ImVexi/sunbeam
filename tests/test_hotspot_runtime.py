@@ -22,7 +22,7 @@ class FakeNM:
             if needle in joined:
                 return 4, "", f"Error: {needle} failed"
         if "NAME" in argv and "NAME,DEVICE,TYPE,STATE" not in argv:
-            return 0, ("ipad-bridge-hotspot\n" if self.exists else "Vextroboomin\n"), ""
+            return 0, ("sunbeam-hotspot\n" if self.exists else "Vextroboomin\n"), ""
         if argv[:2] == ["nmcli", "-t"]:
             return 0, self.active, ""
         if argv[:3] == ["nmcli", "connection", "add"]:
@@ -32,16 +32,16 @@ class FakeNM:
             self.exists = False
             return 0, "", ""
         if argv[:2] == ["iw", "dev"]:
-            return 0, "Interface wlan0\n\tssid iPad Bridge\n\tchannel 44 (5220 MHz), width: 80 MHz\n", ""
+            return 0, "Interface wlan0\n\tssid Sunbeam\n\tchannel 44 (5220 MHz), width: 80 MHz\n", ""
         return 0, "", ""
 
 
 def test_status_reports_active_hotspot():
-    nm = FakeNM(active="ipad-bridge-hotspot:wlan0:wifi:activated\nVextroboomin:wlan0:wifi:activated")
+    nm = FakeNM(active="sunbeam-hotspot:wlan0:wifi:activated\nVextroboomin:wlan0:wifi:activated")
     status = HotspotRuntime(runner=nm).status()
     assert status.active is True
     assert status.interface == "wlan0"
-    assert status.ssid == "iPad Bridge"
+    assert status.ssid == "Sunbeam"
     assert status.channel == 44
     assert status.band == "5GHz"
 
@@ -55,7 +55,7 @@ def test_status_reports_idle_when_no_hotspot():
 
 def test_enable_creates_connection_with_band_and_width():
     nm = FakeNM()
-    HotspotRuntime(runner=nm).enable({"ssid": "iPad Bridge", "password": "correct-horse",
+    HotspotRuntime(runner=nm).enable({"ssid": "Sunbeam", "password": "correct-horse",
                                       "band": "5GHz", "channel": 44, "width": 80})
     add = next(call for call in nm.calls if call[:3] == ["nmcli", "connection", "add"])
     joined = " ".join(add)
@@ -69,7 +69,7 @@ def test_enable_creates_connection_with_band_and_width():
 
 def test_enable_uses_bg_band_for_2ghz():
     nm = FakeNM()
-    HotspotRuntime(runner=nm).enable({"ssid": "iPad Bridge", "band": "2.4GHz",
+    HotspotRuntime(runner=nm).enable({"ssid": "Sunbeam", "band": "2.4GHz",
                                       "channel": 6, "width": 20})
     add = next(call for call in nm.calls if call[:3] == ["nmcli", "connection", "add"])
     assert "802-11-wireless.band bg" in " ".join(add)
@@ -78,7 +78,7 @@ def test_enable_uses_bg_band_for_2ghz():
 def test_enable_resolves_an_automatic_channel():
     """"Automatic" is a decision, not an omission: 5 GHz lands on 36 at 80 MHz."""
     nm = FakeNM()
-    HotspotRuntime(runner=nm).enable({"ssid": "iPad Bridge", "band": "5GHz", "channel": 0})
+    HotspotRuntime(runner=nm).enable({"ssid": "Sunbeam", "band": "5GHz", "channel": 0})
     add = next(call for call in nm.calls if call[:3] == ["nmcli", "connection", "add"])
     assert add[add.index("802-11-wireless.channel") + 1] == "36"
     assert add[add.index("802-11-wireless.channel-width") + 1] == "80"
@@ -91,7 +91,7 @@ def test_enable_rejects_short_password():
 
 def test_enable_replaces_an_existing_connection():
     nm = FakeNM(exists=True)
-    HotspotRuntime(runner=nm).enable({"ssid": "iPad Bridge"})
+    HotspotRuntime(runner=nm).enable({"ssid": "Sunbeam"})
     verbs = [call[:3] for call in nm.calls if call[:2] == ["nmcli", "connection"]]
     assert ["nmcli", "connection", "delete"] in verbs
 
@@ -99,13 +99,13 @@ def test_enable_replaces_an_existing_connection():
 def test_enable_raises_when_nmcli_refuses():
     nm = FakeNM(fail_on=("connection up",))
     with pytest.raises(HotspotError):
-        HotspotRuntime(runner=nm).enable({"ssid": "iPad Bridge"})
+        HotspotRuntime(runner=nm).enable({"ssid": "Sunbeam"})
 
 
 def test_disable_drops_the_connection():
     nm = FakeNM(exists=True)
     HotspotRuntime(runner=nm).disable()
-    assert ["nmcli", "connection", "down", "ipad-bridge-hotspot"] in nm.calls
+    assert ["nmcli", "connection", "down", "sunbeam-hotspot"] in nm.calls
 
 
 def test_restore_uplink_returns_false_without_a_name():
@@ -127,7 +127,7 @@ def test_parse_iw_info_reads_ssid_and_channel():
 def test_auto_channel_resolves_instead_of_dropping_the_width():
     """Omitting the width left NetworkManager to choose, and it chose 20 MHz."""
     nm = FakeNM()
-    HotspotRuntime(runner=nm).enable({"ssid": "iPad Bridge", "band": "5GHz", "channel": 0,
+    HotspotRuntime(runner=nm).enable({"ssid": "Sunbeam", "band": "5GHz", "channel": 0,
                                       "width": 80})
     add = next(call for call in nm.calls if call[:3] == ["nmcli", "connection", "add"])
     assert "802-11-wireless.channel" in add
@@ -137,7 +137,7 @@ def test_auto_channel_resolves_instead_of_dropping_the_width():
 
 def test_fixed_channel_carries_its_width():
     nm = FakeNM()
-    HotspotRuntime(runner=nm).enable({"ssid": "iPad Bridge", "band": "2.4GHz", "channel": 6,
+    HotspotRuntime(runner=nm).enable({"ssid": "Sunbeam", "band": "2.4GHz", "channel": 6,
                                       "width": 20})
     add = next(call for call in nm.calls if call[:3] == ["nmcli", "connection", "add"])
     assert "802-11-wireless.channel" in add and "802-11-wireless.channel-width" in add
@@ -153,7 +153,7 @@ def test_privilege_refusal_is_retried_through_sudo():
         return 0, "Connection 'x' successfully added.", ""
 
     runtime = HotspotRuntime(runner=runner)
-    runtime.enable({"ssid": "iPad Bridge", "password": "correct-horse"})
+    runtime.enable({"ssid": "Sunbeam", "password": "correct-horse"})
     # Channel scanning may run first, so match the retried pair by content, not position.
     pairs = [(a, b) for a, b in zip(calls, calls[1:]) if b[:2] == ["sudo", "-n"]]
     assert any(["sudo", "-n"] + a == b for a, b in pairs)
@@ -165,7 +165,7 @@ def test_hard_failure_still_raises():
         return 4, "", "Error: device busy"
 
     with pytest.raises(HotspotError):
-        HotspotRuntime(runner=runner).enable({"ssid": "iPad Bridge", "password": "correct-horse"})
+        HotspotRuntime(runner=runner).enable({"ssid": "Sunbeam", "password": "correct-horse"})
 
 
 def test_polkit_denial_on_activation_is_retried():
@@ -177,7 +177,7 @@ def test_polkit_denial_on_activation_is_retried():
             return 4, "", "Error: Connection activation failed: Not authorized to control networking."
         return 0, "Connection successfully activated.", ""
 
-    HotspotRuntime(runner=runner).enable({"ssid": "iPad Bridge", "password": "correct-horse"})
+    HotspotRuntime(runner=runner).enable({"ssid": "Sunbeam", "password": "correct-horse"})
     assert any(call[:3] == ["sudo", "-n", "nmcli"] for call in calls)
 
 

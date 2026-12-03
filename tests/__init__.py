@@ -1,1 +1,1 @@
-"""Unit tests for iPad Bridge core modules."""
+"""Unit tests for Sunbeam core modules."""

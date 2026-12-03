@@ -13,7 +13,7 @@ dist/
 htmlcov/
 
 # Local machine state: these hold this machine's network names, addresses and tokens.
-# They live in ~/.config/ipad-bridge and never belong in the repository.
+# They live in ~/.config/sunbeam and never belong in the repository.
 *.local.json
 hotspot-auto.json
 remote-clients.json

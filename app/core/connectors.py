@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Iterable, List, Optional, Sequence
 
 # Installed by packaging/install.sh; the only path sudoers grants the user.
-CONNECTOR_HELPER = "/usr/local/lib/ipad-bridge/display-priv"
+CONNECTOR_HELPER = "/usr/local/lib/sunbeam/display-priv"
 
 INTERNAL_PREFIXES = ("eDP", "LVDS", "DSI")
 VIRTUAL_MARKERS = ("Virtual", "virtual")

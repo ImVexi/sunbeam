@@ -26,7 +26,7 @@ LINK_LOCAL="fe80::/10"
 # Names that encode a physical route. wlan0 is left alone: it is stable hardware.
 VOLATILE='on (enp0s|usb[0-9])'
 
-exec 9>/run/ipad-bridge-firewall.lock
+exec 9>/run/sunbeam-firewall.lock
 flock -n 9 || exit 0
 
 ufw status >/dev/null 2>&1 || exit 0
@@ -75,10 +75,10 @@ add_udp "$LINK_LOCAL" "47998:48010"
 printf '%s\n' "$current" | grep -qE "^67/udp[[:space:]]+ALLOW" || ufw allow 67/udp >/dev/null 2>&1
 
 # Whoever administers this machine should survive a ruleset rewrite. The address is
-# not baked in: set SSH_ALLOW in /etc/ipad-bridge/firewall.conf (one address or CIDR
+# not baked in: set SSH_ALLOW in /etc/sunbeam/firewall.conf (one address or CIDR
 # per line, keyed "SSH_ALLOW=10.0.0.117"), or leave it unset and manage SSH yourself.
-if [ -r /etc/ipad-bridge/firewall.conf ]; then
-    . /etc/ipad-bridge/firewall.conf
+if [ -r /etc/sunbeam/firewall.conf ]; then
+    . /etc/sunbeam/firewall.conf
 fi
 for admin in ${SSH_ALLOW:-}; do
     printf '%s\n' "$current" | grep -q "22/tcp.*$admin" \

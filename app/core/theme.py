@@ -1,4 +1,4 @@
-"""Theme management for the iPad Bridge desktop app.
+"""Theme management for the Sunbeam desktop app.
 
 Themes are plain JSON documents. A theme can be built in, or dropped into the user theme
 directory by hand or through the app's import action. Every colour the interface uses comes
@@ -140,7 +140,7 @@ class ThemeManager:
 
     def __init__(self, theme_dir: Optional[str] = None, state_path: Optional[str] = None,
                  preferred_scheme: str = "dark"):
-        root = os.path.expanduser("~/.config/ipad-bridge")
+        root = os.path.expanduser("~/.config/sunbeam")
         self.theme_dir = theme_dir or os.path.join(root, "themes")
         self.state_path = state_path or os.path.join(root, "theme.conf")
         self.preferred_scheme = preferred_scheme  # used when selection is 'system'

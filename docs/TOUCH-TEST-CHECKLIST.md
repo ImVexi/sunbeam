@@ -194,13 +194,13 @@
 
 ---
 
-## Display Mode Tests (If iPad Bridge Supports Multiple Modes)
+## Display Mode Tests (If Sunbeam Supports Multiple Modes)
 
 ### Extended Mode (Laptop + iPad)
 
 | Step | Action | Expected Result | Actual Result | PASS/FAIL |
 |---|---|---|---|---|
-| 1 | In iPad Bridge app, switch to Extended display mode | Linux laptop screen visible on laptop + virtual iPad display on iPad | ___________________ | [ ] PASS / [ ] FAIL |
+| 1 | In Sunbeam app, switch to Extended display mode | Linux laptop screen visible on laptop + virtual iPad display on iPad | ___________________ | [ ] PASS / [ ] FAIL |
 | 2 | Test touch on iPad → Linux virtual display | Touch reaches the virtual display | ___________________ | [ ] PASS / [ ] FAIL |
 
 **Expected:** Extended mode shows dual displays. ✓ PASS if both displays active.
@@ -270,7 +270,7 @@ If any tests FAIL unexpectedly, note them here:
 - **iPad model:** _______________
 - **iPadOS version:** _______________
 - **Moonlight version:** _______________
-- **Linux host (from iPad Bridge):** _______________
+- **Linux host (from Sunbeam):** _______________
 - **Connection type (Wi-Fi / USB-C / Ethernet):** _______________
 - **Network latency (Moonlight app shows this):** ___________ ms
 - **Bitrate:** ___________ Mbps
@@ -337,7 +337,7 @@ journalctl --user-unit=sunshine.service -n 50
 
 ## References
 
-- **iPad Bridge Main README:** See root directory for Linux host configuration
+- **Sunbeam Main README:** See root directory for Linux host configuration
 - **iPad Setup Guide:** docs/IPAD-SETUP.md
 - **iPadOS Gesture Conflicts:** research/IPADOS-GESTURES.md
 - **Moonlight-iOS GitHub:** https://github.com/MoonLight-Stream/Moonlight-iOS

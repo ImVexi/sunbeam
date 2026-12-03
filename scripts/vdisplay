@@ -247,7 +247,7 @@ write_unit() {
     mkdir -p "$SYSTEMD_DIR"
     cat > "$UNIT" <<UNIT
 [Unit]
-Description=Virtual monitor for iPad Bridge (KWin virtual output)
+Description=Virtual monitor for Sunbeam (KWin virtual output)
 After=graphical-session.target
 PartOf=graphical-session.target
 
@@ -835,9 +835,9 @@ case "$cmd" in
         # Without these, a kill -9 or a reboot leaves the solo look applied for good.
         UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
         mkdir -p "$UNIT_DIR/sunshine.service.d"
-        cat > "$UNIT_DIR/ipad-bridge-guard.service" <<UNIT2
+        cat > "$UNIT_DIR/sunbeam-guard.service" <<UNIT2
 [Unit]
-Description=iPad Bridge virtual-display guard (crash recovery)
+Description=Sunbeam virtual-display guard (crash recovery)
 After=graphical-session.target
 
 [Service]
@@ -846,30 +846,30 @@ ExecStart=%h/.local/bin/vdisplay reconcile
 TimeoutStartSec=30
 Nice=10
 UNIT2
-        cat > "$UNIT_DIR/ipad-bridge-guard.timer" <<UNIT2
+        cat > "$UNIT_DIR/sunbeam-guard.timer" <<UNIT2
 [Unit]
-Description=Reconcile leftover iPad Bridge session state
+Description=Reconcile leftover Sunbeam session state
 
 [Timer]
 OnBootSec=20s
 OnUnitActiveSec=5s
 AccuracySec=1s
-Unit=ipad-bridge-guard.service
+Unit=sunbeam-guard.service
 
 [Install]
 WantedBy=timers.target
 UNIT2
-        cat > "$UNIT_DIR/sunshine.service.d/ipad-bridge-recover.conf" <<UNIT2
+        cat > "$UNIT_DIR/sunshine.service.d/sunbeam-recover.conf" <<UNIT2
 # A session that ends without Sunshine's undo command (crash, kill -9, OOM) must still
 # put the panel and the desktop look back. ExecStopPost runs whenever the unit stops.
 [Service]
 ExecStopPost=-%h/.local/bin/vdisplay reconcile
 UNIT2
         systemctl --user daemon-reload
-        systemctl --user enable --now ipad-bridge-guard.timer >/dev/null 2>&1 || true
+        systemctl --user enable --now sunbeam-guard.timer >/dev/null 2>&1 || true
         # Reconcile once now, so an install repairs whatever is already stuck.
         reconcile >/dev/null 2>&1 || true
-        echo "guard installed: ipad-bridge-guard.timer (10s) + sunshine ExecStopPost"
+        echo "guard installed: sunbeam-guard.timer (10s) + sunshine ExecStopPost"
         ;;
     reconcile)
         # Idempotent, non-blocking recovery for the guard timer and ExecStopPost.
