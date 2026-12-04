@@ -509,8 +509,8 @@ def test_odd_interface_names_are_classified(tmp_path, monkeypatch):
     )
     kinds = {item["name"]: item["type"] for item in get_check(report, "interfaces")["data"]["interfaces"]}
     assert kinds["wlp0s20f3"] == "wifi"
-    assert kinds["wlx001122334455"] == "wifi"
-    assert kinds["enx0a1b2c3d4e5f"] == "usb"
+    assert kinds["wlx<mac>"] == "wifi"
+    assert kinds["enx<mac>"] == "usb"
 
 
 def test_ethernet_only(tmp_path, monkeypatch):
@@ -538,7 +538,7 @@ def test_usb_tethering_is_client_link(tmp_path, monkeypatch):
     usb = next(item for item in check["data"]["interfaces"] if item["name"].startswith("enx"))
     assert usb["type"] == "usb"
     assert usb["ipv4"] == ["10.42.1.1/24"]
-    assert "enx0a1b2c3d4e5f" in check["data"]["client_links"]
+    assert "enx<mac>" in check["data"]["client_links"]
     assert check["status"] == "ok"
 
 
@@ -575,7 +575,7 @@ def test_ipv6_only_client_link_warns(tmp_path, monkeypatch):
     )
     check = get_check(report, "interfaces")
     assert check["status"] == "warn"
-    assert check["data"]["ipv6_only"] == ["enx0a1b2c3d4e5f"]
+    assert check["data"]["ipv6_only"] == ["enx<mac>"]
 
 
 def test_subnet_conflict_with_client_range_warns(tmp_path, monkeypatch):
@@ -912,3 +912,29 @@ def test_missing_runner_binary_is_not_an_exception(tmp_path, monkeypatch):
     )
     assert len(report["checks"]) == len(doctor.CHECKS)
     assert report["summary"]["status"] in ("warn", "fail")
+
+
+def _redact(text, env=None):
+    from app.core import doctor
+    return doctor._Redactor(env or {"HOME": "/home/zed", "USER": "zed1", "HOSTNAME": "box"}).text(text)
+
+
+def test_redacts_hyphenated_mac():
+    assert "aa-bb-cc-dd-ee-ff" not in _redact("link aa-bb-cc-dd-ee-ff up")
+
+
+def test_redacts_mac_embedded_in_interface_names():
+    out = _redact("enx0a1b2c3d4e5f wlx001122334455")
+    assert "0a1b2c3d4e5f" not in out and "001122334455" not in out
+    assert "enx<mac>" in out and "wlx<mac>" in out
+
+
+def test_redacts_ssid_equals_form():
+    out = _redact("SSID=HomeNet5G\nssid: Other Net")
+    assert "HomeNet5G" not in out and "Other Net" not in out
+
+
+def test_short_user_and_host_literals_are_redacted():
+    out = _redact("login zed1 on box", {"USER": "zed1", "HOSTNAME": "box"})
+    assert "zed1" not in out and "box" not in out
+    assert _redact("toolbox", {"HOSTNAME": "box"}) == "toolbox"

@@ -911,9 +911,11 @@ def _check_firewall(p: Probe) -> Check:
 # Redaction
 # ---------------------------------------------------------------------------
 
-MAC_RE = re.compile(r"\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\b")
+MAC_RE = re.compile(r"\b[0-9A-Fa-f]{2}(?:([:-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4})\b")
+# udev names USB/Wi-Fi NICs enx<mac>/wlx<mac>: the interface name carries the MAC.
+IFACE_MAC_RE = re.compile(r"(?i)\b(enx|wlx)[0-9a-f]{12}\b")
 SERIAL_RE = re.compile(r"(?i)\b(serial(?:\s*(?:number|no\.?))?)\s*[:=]?\s*([A-Za-z0-9][A-Za-z0-9._-]{3,})\b")
-SSID_RE = re.compile(r"(?im)\b(ssid)\s*[:=]?\s+(.+?)\s*$")
+SSID_RE = re.compile(r"(?im)\b(ssid)(?:\s*[:=]\s*|\s+)(?!<ssid>)(.+?)\s*$")
 TOKEN_RE = re.compile(r"(?i)\b(token|password|passwd|secret|api[_-]?key|pin)\b\s*[:=]\s*\S+")
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 IPV6_RE = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){3,7}[0-9A-Fa-f]{0,4}(?![\w:])")
@@ -967,7 +969,7 @@ class _Redactor:
         if host and len(host) > 2:
             literals.append((host, "<host>"))
         user = env.get("USER") or env.get("LOGNAME") or ""
-        if user and user not in ("root", "user") and len(user) > 2:
+        if user and len(user) > 2:
             literals.append((user, "<user>"))
         self.literals = sorted(literals, key=lambda pair: len(pair[0]), reverse=True)
 
@@ -980,12 +982,17 @@ class _Redactor:
     def text(self, value: str) -> str:
         if not value:
             return value
-        result = self._sub(MAC_RE, lambda _m: "<mac>", value)
+        result = self._sub(IFACE_MAC_RE, lambda m: f"{m.group(1).lower()}<mac>", value)
+        result = self._sub(MAC_RE, lambda _m: "<mac>", result)
         result = self._sub(SERIAL_RE, lambda m: f"{m.group(1)} <serial>", result)
         result = self._sub(SSID_RE, lambda m: f"{m.group(1)} <ssid>", result)
         result = self._sub(TOKEN_RE, lambda m: f"{m.group(1)}=<redacted>", result)
         for literal, replacement in self.literals:
-            if literal in result:
+            if len(literal) <= 4:
+                # Short names must not rewrite the inside of longer words.
+                pattern = re.compile(rf"(?<![\w-]){re.escape(literal)}(?![\w-])")
+                result = self._sub(pattern, lambda _m, r=replacement: r, result)
+            elif literal in result:
                 self.count += result.count(literal)
                 result = result.replace(literal, replacement)
         result = self._sub(HOME_RE, lambda _m: "~", result)
