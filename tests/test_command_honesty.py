@@ -1,6 +1,5 @@
 """Commands must not claim success, or change displayed state, when the work failed."""
 
-from types import SimpleNamespace
 
 import pytest
 
