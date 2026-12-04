@@ -70,11 +70,12 @@ async def body_limit_middleware(request, handler):
             content_length = 0
         if content_length > limit:
             log.info("%s %s -> 413 (body %d > %d)",
-                     request.remote, request.rel_url.path_qs, content_length, limit)
+                     request.remote, request.rel_url.path, content_length, limit)
             return aiohttp.web.json_response({"error": "request body too large"}, status=413)
 
     response = await handler(request)
-    log.info("%s %s -> %s %.0fms", request.remote, request.rel_url.path_qs,
+    # path only: /ws?token=... would put bearer tokens in the journal
+    log.info("%s %s -> %s %.0fms", request.remote, request.rel_url.path,
              response.status, (time.monotonic() - started) * 1000)
     return response
 
@@ -661,13 +662,27 @@ class RemoteServer:
 
     def _pair_failures_for(self, peer: str) -> list:
         now = time.time()
-        recent = [when for when in self._pair_failures.get(peer, [])
-                  if now - when < self.PAIR_WINDOW_SECONDS]
+        for other in list(self._pair_failures):
+            kept = [w for w in self._pair_failures[other] if now - w < self.PAIR_WINDOW_SECONDS]
+            if kept:
+                self._pair_failures[other] = kept
+            else:
+                del self._pair_failures[other]
+        recent = self._pair_failures.get(peer, [])
         self._pair_failures[peer] = recent
         return recent
 
+    PAIR_GLOBAL_MAX_FAILURES = 15
+
+    _pair_global_failures = 0
+
     def _note_pair_failure(self, peer: str) -> None:
         self._pair_failures.setdefault(peer, []).append(time.time())
+        # Many addresses guessing together: retire the code so brute force restarts.
+        self._pair_global_failures += 1
+        if self._pair_global_failures >= self.PAIR_GLOBAL_MAX_FAILURES:
+            self._pair_global_failures = 0
+            self._rotate_pairing_code()
 
     async def _handle_pair(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """POST /api/pair -> authenticate with pairing code."""
@@ -684,7 +699,7 @@ class RemoteServer:
             )
 
         code = data.get("code", "")
-        name = data.get("name", "iPad")
+        name = str(data.get("name") or "iPad").strip()[:40] or "iPad"
 
         # Validate code
         if (not code or not hmac.compare_digest(str(code), str(self.pairing_code or ""))

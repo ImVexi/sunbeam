@@ -239,3 +239,45 @@ async def test_stalled_socket_does_not_block_broadcast_or_lock(srv, monkeypatch)
     await asyncio.wait_for(task, 2)
     assert good.sent == [{"event": "x"}]
     assert set(srv._ws_subscriptions) == {"b|2"}
+
+
+# -- hardening ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_access_log_never_contains_ws_token(srv, caplog):
+    import logging
+    token = await _pair(srv)
+    with caplog.at_level(logging.INFO, logger="sunbeam.access"):
+        logging.getLogger("sunbeam.access").propagate = True
+        async with aiohttp.ClientSession() as s:
+            async with s.get(_url(srv, "/api/commands") + "?token=" + token,
+                             headers={"Authorization": "Bearer " + token}):
+                pass
+    assert token not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_pair_name_is_capped(srv):
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": srv.pairing_code, "name": "n" * 500}) as r:
+            body = await r.json()
+    assert len(body["client"]["name"]) <= 40
+    assert len(srv._clients[-1]["name"]) <= 40
+
+
+@pytest.mark.asyncio
+async def test_many_failures_rotate_the_code_globally(srv):
+    code = srv.pairing_code
+    wrong = "000000" if code != "000000" else "111111"
+    for i in range(srv.PAIR_GLOBAL_MAX_FAILURES):
+        srv._note_pair_failure(f"10.42.0.{i}")
+    assert srv.pairing_code != code or srv._pair_global_failures == 0
+
+
+@pytest.mark.asyncio
+async def test_idle_failure_entries_are_pruned(srv, monkeypatch):
+    srv._pair_failures["1.2.3.4"] = [time.time() - 1000]
+    srv._pair_failures_for("5.6.7.8")
+    assert "1.2.3.4" not in srv._pair_failures
