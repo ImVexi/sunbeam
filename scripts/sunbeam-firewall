@@ -2,55 +2,99 @@
 # Keep the iPad bridge reachable over any cable, hub, port or function.
 #
 # The iPad's interface name is derived from its route through the machine
-# (enp0s20f0u3c5i2, usb0, enp0s13f0u1c5i2, ...) and changes whenever the cable is
+# (enp0s20f0u3c5i2, usb0, enp0s13f0u5i2, ...) and changes whenever the cable is
 # re-plugged, a hub is inserted, or a port is swapped. Any ufw rule scoped to an
 # interface name therefore dies silently on the next physical change: mDNS, DNS,
 # the panel and Sunshine all stop at once.
 #
-# What is stable is the address: NetworkManager's shared profile always hands the
-# tethered client 10.42.1.0/24, the hotspot is always 10.42.0.0/24, and link-local
-# IPv6 is always fe80::/10 on a directly attached link.
+# What is stable is the address: NetworkManager's shared profile hands the tethered
+# client 10.42.1.0/24, the hotspot uses 10.42.0.0/24, and link-local IPv6 is always
+# fe80::/10 on a directly attached link.
 #
-# Two rules for this script's own behaviour:
-#   1. Never make ufw apply more than the minimum. `ufw` reloads the whole ruleset
+# Rules for this script's own behaviour:
+#   1. Every rule it creates is tagged with the comment 'sunbeam'. `--remove` deletes
+#      exactly those tagged rules and never the administrator's own rules.
+#   2. Never make ufw apply more than the minimum. `ufw` reloads the whole ruleset
 #      on every invocation, and NetworkManager waits for dispatcher hooks, so a
 #      hook that fires twenty ufw calls can hold a link's activation hostage.
-#   2. Be cheap in the common case: one `ufw status` read, then only add what is
+#   3. Be cheap in the common case: one `ufw status` read, then only add what is
 #      actually missing.
+#
+# Usage: sunbeam-firewall [--remove]
 set -u
 
 USB_NET="10.42.1.0/24"
 HOTSPOT_NET="10.42.0.0/24"
 LINK_LOCAL="fe80::/10"
+TAG="sunbeam"
 
-# Names that encode a physical route. wlan0 is left alone: it is stable hardware.
-VOLATILE='on (enp0s|usb[0-9])'
+MODE="apply"
+case "${1:-}" in
+    ""|apply)   MODE="apply" ;;
+    --remove|remove) MODE="remove" ;;
+    *)
+        echo "usage: $0 [--remove]" >&2
+        exit 2
+        ;;
+esac
 
-exec 9>/run/sunbeam-firewall.lock
-flock -n 9 || exit 0
+if ! command -v ufw >/dev/null 2>&1; then
+    if command -v firewall-cmd >/dev/null 2>&1; then
+        echo "sunbeam-firewall: firewalld is in use; Sunbeam does not manage firewalld rules." >&2
+        echo "Allow TCP 8787, 53 and 47984:48010 and UDP 53, 5353, 5355 and 47998:48010" >&2
+        echo "from 10.42.0.0/24 and 10.42.1.0/24 manually." >&2
+    else
+        echo "sunbeam-firewall: ufw not found; no firewall changes made." >&2
+    fi
+    # Missing firewall manager is not an install failure: the app still works on a
+    # host whose firewall is managed elsewhere.
+    exit 0
+fi
 
 ufw status >/dev/null 2>&1 || exit 0
 current=$(ufw status 2>/dev/null)
 
-purge_volatile() {
-    local numbers
-    numbers=$(printf '%s\n' "$current" | grep -E "$VOLATILE" \
-              | sed -n 's/^\[ *\([0-9]\+\)\].*/\1/p' | sort -rn)
+# Serialize the dispatcher and the installer. The lock path is overridable only so
+# the test suite can run without touching /run.
+LOCK_FILE="${SUNBEAM_FW_LOCK:-/run/sunbeam-firewall.lock}"
+if ! mkdir -p "$(dirname "${LOCK_FILE}")" 2>/dev/null; then
+    exit 0
+fi
+exec 9>"${LOCK_FILE}" || exit 0
+flock -n 9 || exit 0
+
+present() {  # port/proto  source
+    local port="$1" source="$2"
+    printf '%s\n' "$current" | grep -qE \
+        "^${port}[[:space:]]+ALLOW( IN)?[[:space:]]+${source}([[:space:]]+#.*)?$"
+}
+
+add_tcp() {  # source  port
+    present "$2/tcp" "$1" || \
+        ufw allow from "$1" to any port "$2" proto tcp comment "$TAG" >/dev/null 2>&1
+}
+add_udp() {  # source  port
+    present "$2/udp" "$1" || \
+        ufw allow from "$1" to any port "$2" proto udp comment "$TAG" >/dev/null 2>&1
+}
+
+remove_tagged() {
+    local numbered numbers number
+    numbered=$(ufw status numbered 2>/dev/null) || return 0
+    numbers=$(printf '%s\n' "$numbered" \
+        | grep -F "# ${TAG}" \
+        | sed -n 's/^\[ *\([0-9]\+\)\].*/\1/p' \
+        | sort -rn)
     [ -z "$numbers" ] && return 0
-    ufw status numbered >/dev/null 2>&1 || return 0
     for number in $numbers; do
-        ufw --force delete "$number" >/dev/null 2>&1
+        ufw --force delete "$number" >/dev/null 2>&1 || true
     done
-    current=$(ufw status 2>/dev/null)
 }
 
-present() {  # port/proto  spec  source
-    printf '%s\n' "$current" | grep -qE "^$1[[:space:]]+ALLOW[[:space:]]+$3[[:space:]]*$"
-}
-add_tcp() { present "$2/tcp" tcp "$1" || ufw allow from "$1" to any port "$2" proto tcp >/dev/null 2>&1; }
-add_udp() { present "$2/udp" udp "$1" || ufw allow from "$1" to any port "$2" proto udp >/dev/null 2>&1; }
-
-purge_volatile
+if [ "$MODE" = "remove" ]; then
+    remove_tagged
+    exit 0
+fi
 
 for net in "$USB_NET" "$HOTSPOT_NET"; do
     add_tcp "$net" 8787
@@ -61,28 +105,50 @@ for net in "$USB_NET" "$HOTSPOT_NET"; do
     add_tcp "$net" 53
     add_tcp "$net" "47984:48010"
     add_udp "$net" "47998:48010"
-    printf '%s\n' "$current" | grep -q "ALLOW FWD.*$net" || ufw route allow from "$net" >/dev/null 2>&1
+    printf '%s\n' "$current" | grep -qE "^ALLOW[[:space:]]+FWD.*${net}" \
+        || ufw route allow from "$net" comment "$TAG" >/dev/null 2>&1
 done
 
-# iOS reaches for the link-local IPv6 address first whenever one exists.
+# iOS reaches for the link-local IPv6 address first whenever one exists. Keep only
+# the panel and Sunshine ports here: DNS/mDNS/LLMNR are deliberately scoped to the
+# two client subnets, not opened to every link-local neighbour on every interface.
 add_tcp "$LINK_LOCAL" 8787
-add_udp "$LINK_LOCAL" 5353
-add_udp "$LINK_LOCAL" 5355
 add_tcp "$LINK_LOCAL" "47984:48010"
 add_udp "$LINK_LOCAL" "47998:48010"
 
 # DHCP requests are broadcasts from 0.0.0.0 and cannot be matched by subnet.
-printf '%s\n' "$current" | grep -qE "^67/udp[[:space:]]+ALLOW" || ufw allow 67/udp >/dev/null 2>&1
+printf '%s\n' "$current" | grep -qE "^67/udp[[:space:]]+ALLOW" \
+    || ufw allow 67/udp comment "$TAG" >/dev/null 2>&1
 
 # Whoever administers this machine should survive a ruleset rewrite. The address is
-# not baked in: set SSH_ALLOW in /etc/sunbeam/firewall.conf (one address or CIDR
-# per line, keyed "SSH_ALLOW=10.0.0.117"), or leave it unset and manage SSH yourself.
-if [ -r /etc/sunbeam/firewall.conf ]; then
-    . /etc/sunbeam/firewall.conf
+# not baked in: set SSH_ALLOW in /etc/sunbeam/firewall.conf (one address or CIDR per
+# line, keyed "SSH_ALLOW=10.0.0.117"), or leave it unset and manage SSH yourself.
+#
+# The file is parsed as data, never sourced: sourcing root-owned shell from a path
+# whose ownership was never checked was a privilege-escalation waiting to happen.
+FIREWALL_CONF="${SUNBEAM_FW_CONF:-/etc/sunbeam/firewall.conf}"
+if [ -r "$FIREWALL_CONF" ]; then
+    if [ "$(stat -c '%u' "$FIREWALL_CONF" 2>/dev/null)" = "0" ] \
+        && [ -z "$(find "$FIREWALL_CONF" -maxdepth 0 -perm /022 -print 2>/dev/null)" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+                SSH_ALLOW=*)
+                    admins="${line#SSH_ALLOW=}"
+                    for admin in $admins; do
+                        # Only addresses/CIDRs, so a value can never become an
+                        # extra ufw argument.
+                        if [[ "$admin" =~ ^[0-9a-fA-F:.]+(/[0-9]{1,3})?$ ]]; then
+                            printf '%s\n' "$current" | grep -q "22/tcp.*${admin}" \
+                                || ufw allow from "$admin" to any port 22 proto tcp \
+                                       comment 'admin access' >/dev/null 2>&1
+                        fi
+                    done
+                    ;;
+            esac
+        done < "$FIREWALL_CONF"
+    else
+        echo "sunbeam-firewall: ignoring ${FIREWALL_CONF}: not root-owned or group/world-writable" >&2
+    fi
 fi
-for admin in ${SSH_ALLOW:-}; do
-    printf '%s\n' "$current" | grep -q "22/tcp.*$admin" \
-        || ufw allow from "$admin" to any port 22 proto tcp comment 'admin access' >/dev/null 2>&1
-done
 
 exit 0
