@@ -1,320 +1,154 @@
 # Contributing to Sunbeam
 
-Sunbeam is a Python 3 + PySide6 application for streaming a Linux desktop to an iPad as a secondary display. Read this before opening a pull request.
+Sunbeam is a Python 3 + PySide6 application for using an iPad as a display on KDE
+Plasma 6 Wayland. The default branch is `host-app`; branch from it and open pull
+requests against it.
 
-## Table of Contents
+## Development setup
 
-- [Development Environment Setup](#development-environment-setup)
-- [Running Tests](#running-tests)
-- [Code Style](#code-style)
-- [Commit Conventions](#commit-conventions)
-- [Pull Request Process](#pull-request-process)
-- [Architecture and Decisions](#architecture-and-decisions)
-
-## Development Environment Setup
-
-### Prerequisites
-
-- Python 3.8 or later
-- Git
-- pip and venv
-
-### Initial Setup
-
-Clone the repository and set up the virtual environment:
+You need Python 3.10–3.13, Git, and the system libraries Qt needs. On Debian/Ubuntu:
 
 ```bash
-git clone https://github.com/vex/sunbeam.git
+sudo apt install libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3 libfontconfig1
+```
+
+Clone and create an environment:
+
+```bash
+git clone https://github.com/ImVexi/sunbeam
 cd sunbeam
+git checkout host-app
 python3 -m venv .venv
 source .venv/bin/activate
-pip install --upgrade pip
+python -m pip install --upgrade pip
+pip install -e ".[test]"
 ```
 
-### Install Dependencies
+`pip install -e ".[test]"` installs PySide6, aiohttp, pytest, pytest-asyncio, and
+pytest-timeout. The `sunbeam` console script points at `app.main:main`.
 
-Install the core application dependencies (PySide6):
+You do not need Sunshine, NetworkManager, or a compositor to run the test suite.
+Tests that need PySide6 run with the offscreen platform; tests that call system tools
+inject the output.
+
+## Tests
+
+Run the full suite the way CI does:
 
 ```bash
-pip install PySide6
+QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q -p no:cacheprovider --timeout=60 -o addopts=''
 ```
 
-Install development and test dependencies:
+`pytest.ini` adds `-v --tb=short`; `-o addopts=''` removes it for a compact run. A
+single file or test:
 
 ```bash
-pip install -r requirements-test.txt
+QT_QPA_PLATFORM=offscreen python -m pytest tests/test_remote_security.py -q
+QT_QPA_PLATFORM=offscreen python -m pytest tests/test_vdisplay.py -k panel -q
 ```
 
-The project uses pytest for testing and optionally linting tools for code quality.
-
-### Verify Setup
-
-Verify your setup by running the test suite:
+The web client has a separate jsdom test. It resolves jsdom from
+`/tmp/domtest/node_modules`, so install it there once:
 
 ```bash
-.venv/bin/python -m pytest tests/ -q
+mkdir -p /tmp/domtest
+npm install --prefix /tmp/domtest jsdom
+node tests/web/client.test.mjs
 ```
 
-You should see all tests pass. Currently there are 198 tests.
+It prints `ok`/`FAIL` per check and exits non-zero on failure.
 
-## Running Tests
+Tests live in `tests/`; fixtures from real command output are in `tests/fixtures/`.
+Add a fixture when you fix a parser: a synthetic string proves the code matches your
+assumption, real output proves it matches the machine.
 
-### Run All Tests
+## What to test
 
-```bash
-.venv/bin/python -m pytest tests/ -q
-```
+- Parsers: feed real output and check the fields the UI depends on.
+- Display and network changes: assert the planned argv or sysfs writes, not the
+  machine's current state.
+- HTTP: use `aiohttp.test_utils`; the security middleware (Host, Origin, body limit,
+  auth) has its own tests.
+- Shell helpers: `scripts/vdisplay` is covered through `tests/test_vdisplay.py` with a
+  stub runner. Keep the script's output stable; the app parses it.
 
-For verbose output:
+## Style
 
-```bash
-.venv/bin/python -m pytest tests/ -v
-```
+- Python 3.10+ syntax, type hints on public functions, dataclasses for data.
+- Module and function docstrings that say why the code exists, not what the syntax
+  does. Comments explain a non-obvious decision or a past failure.
+- No formatter is enforced. Match the file you are editing: four spaces, double
+  quotes, lines kept readable.
+- Imports: standard library, third-party, then `app`.
+- QML: keep controls at least 44 px tall; the accessibility tests check this.
+- Do not add a dependency without a reason recorded in the pull request. The runtime
+  dependencies are PySide6 and aiohttp only.
 
-### Run Specific Test File
-
-```bash
-.venv/bin/python -m pytest tests/test_telemetry_collectors.py -v
-```
-
-### Run Tests Matching a Pattern
-
-```bash
-.venv/bin/python -m pytest tests/ -k "pattern" -v
-```
-
-### Test Configuration
-
-Test settings are in `pytest.ini`:
-- Tests are discovered in the `tests/` directory
-- Test files follow the `test_*.py` naming convention
-- Test classes follow the `Test*` naming convention
-- Test functions follow the `test_*` naming convention
-
-## Code Style
-
-### Guidelines
-
-- **Type Hints**: Use type hints for function parameters and return types. This improves code clarity and enables static type checking.
-
-```python
-def process_config(config: Dict[str, Any]) -> Optional[str]:
-    """Process configuration and return result."""
-    ...
-```
-
-- **Docstrings**: Include module-level and function-level docstrings. Use the Google/NumPy style format.
-
-```python
-"""Network management: NetworkManager profiles and firewall rules."""
-
-def get_profile(name: str) -> Optional[NetworkProfile]:
-    """Retrieve a network profile by name.
-    
-    Args:
-        name: The connection profile name.
-        
-    Returns:
-        The NetworkProfile if found, None otherwise.
-    """
-    ...
-```
-
-- **Dataclasses**: Use `@dataclass` for structured data. This is preferred over plain classes for data containers.
-
-```python
-from dataclasses import dataclass
-
-@dataclass
-class NetworkProfile:
-    """NetworkManager connection profile."""
-    name: str
-    interface: str
-    type: str
-    uuid: Optional[str] = None
-```
-
-- **Line Length**: Keep lines reasonably readable. While there's no strict hard limit, prefer clarity.
-
-- **Imports**: Organize imports in this order:
-  1. Standard library
-  2. Third-party packages (PySide6, etc.)
-  3. Local application imports
-
-- **Naming**: 
-  - Classes: `PascalCase`
-  - Functions and variables: `snake_case`
-  - Constants: `UPPER_SNAKE_CASE`
-
-### Code Quality
-
-While the project does not mandate specific linters, we recommend:
-
-- Using an IDE with Python language server support (VSCode with Pylance, PyCharm)
-- Running mypy for type checking: `mypy app/`
-- Using black for formatting consistency (optional): `black app/ tests/`
-
-## Commit Conventions
-
-We follow a simple, semantic commit message convention to keep history clear and meaningful.
-
-### Format
+## Commit messages
 
 ```
 <type>: <subject>
 
 <body>
-
-<references>
 ```
 
-### Type
+Types: `feat`, `fix`, `test`, `docs`, `refactor`, `perf`, `chore`. Imperative mood,
+lowercase subject, no trailing period, about 50 characters. The body explains what
+changed and why; wrap at 72 characters.
 
-Use one of:
-
-- **feat**: A new feature or capability
-- **fix**: A bug fix
-- **test**: Adding or updating tests
-- **docs**: Documentation changes (including docstrings, README, CONTRIBUTING)
-- **refactor**: Code refactoring without feature changes
-- **perf**: Performance improvements
-- **chore**: Build, tooling, dependency updates (no code/test changes)
-
-### Subject
-
-- Imperative mood ("add" not "added" or "adds")
-- Do not capitalize first letter
-- Do not end with a period
-- Maximum 50 characters
-- Specific and descriptive
-
-### Body (Optional)
-
-- Explain **what** and **why**, not how
-- Wrap at 72 characters
-- Use imperative mood
-- Reference related issues or discussions
-
-### References (Optional)
-
-- Mention issue numbers: `Fixes #123` or `Related to #456`
-- Include any context needed for understanding
-
-### Examples
+Examples:
 
 ```
-feat: add telemetry collectors for latency and traffic
+fix: keep ufw port ranges when parsing status
 
-Implement latency and traffic collectors that measure
-network conditions during streaming. Latency uses ICMP
-ping, traffic uses iptables counters. Both follow the
-measurement patterns in D6 (telemetry honesty).
-
-Fixes #42
+The parser matched a single port and dropped 47998:48000/udp, so the
+firewall card reported a closed port that was open.
 ```
 
 ```
-fix: strip ANSI escape codes from kscreen output
-
-The parser was failing on systems with colorized kscreen
-output. Add regex stripping in the display module.
+docs: document the panel restore order
 ```
 
+## Pull requests
+
+1. Branch from `host-app`:
+
+```bash
+git checkout host-app
+git pull
+git checkout -b fix/short-description
 ```
-test: add comprehensive connection probe tests
 
-Add fixtures for device status parsing and test all
-candidate detection paths from real hardware output.
+2. Keep the change to one concern. Separate a refactor from a behaviour change.
+3. Run the Python suite and, if you touched `app/web/`, the jsdom test.
+4. Open the pull request against `host-app` with:
+   - what the change does;
+   - how it was tested (command output or the test name);
+   - anything not verified on real hardware.
+5. Do not force-push a branch someone else is reviewing, and do not rewrite
+   `host-app`.
+
+CI runs on `host-app` for pushes and pull requests, on Python 3.10, 3.11, 3.12, and
+3.13. It installs `.[test]` and runs the same pytest command.
+
+## Design notes
+
+Architectural decisions and their rationale are in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DESIGN.md](docs/DESIGN.md).
+Read them before changing display or network behaviour. If a change contradicts a
+documented rule, say so in the pull request instead of silently working around it.
+
+Hardware claims belong in [docs/SUPPORTED-HARDWARE.md](docs/SUPPORTED-HARDWARE.md)
+and must distinguish "run on this machine" from "covered by a fixture".
+
+## Questions
+
+Open an issue for a bug or a proposed feature. Include the output of:
+
+```bash
+~/.local/bin/sunbeam --self-check
+~/.local/bin/vdisplay status
 ```
 
-## Pull Request Process
-
-### Before You Start
-
-1. **Create a branch** from `master`:
-   ```bash
-   git checkout master
-   git pull origin master
-   git checkout -b feature/your-feature-name
-   ```
-
-2. **Keep branches focused**: Each branch should address a single concern (feature, fix, or refactor).
-
-3. **Consult DECISIONS.md**: Before making architectural decisions, review `DECISIONS.md` to understand the existing decisions (D1–D9) that guide this project. If your work challenges a decision, discuss it first.
-
-### During Development
-
-1. **Write tests first (or alongside)**: Follow a test-driven approach where possible.
-
-2. **Commit frequently** with semantic messages as described above.
-
-3. **Keep the branch up to date**:
-   ```bash
-   git fetch origin
-   git rebase origin/master
-   ```
-
-4. **Run tests locally** before pushing:
-   ```bash
-   .venv/bin/python -m pytest tests/ -q
-   ```
-
-### Submitting a Pull Request
-
-1. **Push your branch**:
-   ```bash
-   git push origin feature/your-feature-name
-   ```
-
-2. **Open a PR** with:
-   - Clear title summarizing the change
-   - Description explaining the motivation, design, and testing
-   - Reference to related issues
-
-3. **Enable CI**: The project may run automated tests on PR. All tests must pass.
-
-4. **Address feedback**: Respond to review comments and push fixes to the same branch (they appear in the PR automatically).
-
-5. **Merge strategy**: When merging, use `git merge --no-ff` to preserve branch history:
-   ```bash
-   git checkout master
-   git pull origin master
-   git merge --no-ff feature/your-feature-name
-   git push origin master
-   ```
-
-   If you do not have merge permissions, the maintainer will handle this.
-
-### Git Discipline (D9)
-
-**Important**: Do not use destructive git operations on `master`:
-- Never `git reset --hard` on master
-- Never `git rebase` on master
-- Never `git push --force` to master
-- Always work on a branch and merge with `--no-ff`
-
-This prevents accidental loss of committed work. See `DECISIONS.md` (D9) for the full rationale.
-
-## Architecture and Decisions
-
-The Sunbeam project is guided by explicit architectural decisions documented in `DECISIONS.md`. Key decisions include:
-
-- **D1**: Python 3 + PySide6 for native Qt/KDE Plasma integration
-- **D2**: Privilege model using polkit helpers (never password prompts in the app)
-- **D3**: Session detection via portal virtual output (not logs or sockets)
-- **D4**: Virtual output at scale 1.0 to avoid cursor offset issues
-- **D5**: Re-implement from reference projects, do not reuse their code
-- **D6**: Telemetry honesty—every metric measured or marked unavailable
-- **D7**: Information panel reuses extended KScreen layout
-- **D8**: Input isolation limitations documented (Wayland/KWin constraints)
-- **D9**: Git discipline—no destructive operations on shared branches
-
-**Before proposing changes that affect architecture or design, please read `DECISIONS.md` carefully.** If your contribution challenges a decision, open an issue or discussion first to propose a change.
-
-## Questions or Issues?
-
-- Open an issue on GitHub for bugs or feature requests
-- Review existing issues and pull requests before opening a new one
-- For design questions, start a discussion before writing code
-
-Thank you for contributing to Sunbeam!
+and the relevant part of `~/.config/sunshine/vdisplay.log`, with addresses, MACs, and
+SSIDs removed.

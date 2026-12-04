@@ -42,14 +42,15 @@ Consequences for the connection modes:
 
 - 2.4 GHz: HT20/HT40, HE (802.11ax) supported.
 - 5 GHz: HE with 80 MHz and 160/80+80 MHz capability reported.
-- 6 GHz: radio supports it, but the M1 iPad Air does not, so it is not a usable path for this project
-  and must not appear in the app's hotspot options for this hardware.
+- 6 GHz: the radio supports it, but the M1 iPad Air does not, so it is not a usable
+  path for this project. The hotspot picker is driven by the card, not the client;
+  choose 5 GHz or 2.4 GHz for this iPad.
 
 ## Measured link quality (Wi-Fi hotspot path)
 
-With the iPad associated to the laptop's 5 GHz AP (`VexStream`, channel 149, 20 MHz) and the laptop
-uplink on Ethernet: 3.17 ms average latency, 0.53 ms jitter, 0% loss, PHY 286.7 Mbit/s at −45 dBm,
-against a 39 Mbps HEVC stream. Roughly 7x headroom.
+With the iPad associated to the laptop's 5 GHz AP (channel 149, 20 MHz) and the laptop
+uplink on Ethernet: 3.17 ms average latency, 0.53 ms jitter, 0% loss, PHY 286.7 Mbit/s
+at −45 dBm, against a 39 Mbps HEVC stream. Roughly 7x headroom.
 
 Through the household router with the iPad on the same LAN, the same measurement was 48 ms average with
 45 ms jitter — the radio contention of two stations sharing one AP, not a codec or CPU limit.

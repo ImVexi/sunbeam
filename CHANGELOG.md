@@ -1,132 +1,117 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Consolidates the audit work: cleanup, CI, security, display recovery, networking,
+UI, performance, and documentation.
+
 ### Added
 
-- **Resolution picker.** The virtual output's size is chosen in the UI and written to
-  `vdisplay.conf`; "Match this device" hands sizing back to the connecting client. The
-  extended-layout offset now follows the panel's reported width instead of the constant
-  `2360`, which was wrong on any panel that was not the iPad's width.
-- **Gesture editor.** Bindings are validated against the zones iPadOS keeps for itself —
-  the bottom edge (home, app switcher, dock, expose), the top edge, and both top corners.
-  A binding placed there never arrives, so the editor refuses it and says which iOS
-  gesture owns the area. Three-finger horizontal swipes are refused for the same reason
-  (undo/redo). Bindings and their commands are stored in `~/.config/sunbeam/gestures.json`.
-- **Telemetry dashboard.** Per-metric rows with health and a plain-English reason, CSV
-  export, and a redaction pass for MAC addresses, IP addresses, SSIDs and usernames.
-- **Hotspot configuration.** Band, channel, width, mode, security and TX power offered
-  strictly from the capability matrix read off the adapter, with a reason for every
-  refusal (DFS, no-IR, indoor-only, firmware-disabled), an `nmcli` argv preview, and a
-  0-100 channel health score. Settings are saved; nothing is applied without the user
-  pressing the button, because replacing the client connection can cut the session.
-- **Floating control strip** (opt-in): desktop, keyboard, next workspace, exit.
+- **Virtual display helper.** `scripts/vdisplay` creates and removes the KWin
+  `Virtual-Monitor` output, applies position/scale/priority, saves the chosen size,
+  and installs a guard timer plus a Sunshine `ExecStopPost` drop-in.
+- **Crash recovery.** `vdisplay reconcile` restores a panel and removes a leftover
+  output after a crash, kill, or reboot. Guard state is kept in
+  `~/.config/sunshine/`; prep, stop, and reconcile are serialised with `flock`.
+- **Display target picker.** Solo mode no longer assumes the internal panel; the
+  connector is chosen in the UI and saved to `~/.config/sunbeam/display.conf`.
+- **Connector helper.** `packaging/display-priv` changes one DRM connector, or the
+  backlight, and nothing else. The installer enumerates the machine's connectors and
+  writes an exact-command sudoers rule, validated with `visudo -cf`.
+- **Hotspot capability model.** Bands, channels, widths, DFS and regulatory limits
+  are read from the adapter and explained in the UI; automatic channel selection
+  records its reason in `hotspot-auto.json`.
+- **Shared access point** on the uplink radio, with persisted state so a crashed
+  process can be undone at the next start.
+- **Web panel.** Touch-first control panel at port 8787 with pairing, live state
+  over a websocket, telemetry, speed test, and an audit log.
+- **Telemetry dashboard** with per-metric health and reasons, CSV export, and
+  redaction of MAC addresses, IP addresses, SSIDs, and usernames.
+- **Environment self-check** (`sunbeam --self-check`) with per-tool install hints.
+- **Documentation:** install, configuration, troubleshooting, recovery, supported
+  hardware, architecture, tablet setup, Wi-Fi capabilities, design rules, glossary.
+
+### Security
+
+- Web panel rejects foreign `Host` headers and cross-origin state changes, which
+  closes the DNS-rebinding path to the local API.
+- Pairing codes are six digits, valid for ten minutes, rotated on use, and rate
+  limited per peer and globally. Tokens are stored as SHA-256 hashes; the registry is
+  written atomically with mode 0600.
+- Request bodies are capped at 64 KiB (32 MiB for upload speed tests); non-JSON
+  bodies are rejected.
+- The access log records the path without the query string, so bearer tokens in
+  `/ws?token=...` do not reach the journal.
+- Shared access points validate the SSID and passphrase before they reach hostapd,
+  and stage root-owned configuration with mode 0600.
+- The privileged helper accepts only a connector name present under `/sys/class/drm`
+  and `on|off`, or `backlight 0|4`.
+
+### Changed
+
+- Solo mode switches the connector off at DRM level instead of calling
+  `kscreen-doctor output.<name>.disable`, which KWin accepts and ignores for the last
+  physical output.
+- Extended mode places the virtual output at the panel's reported width instead of a
+  fixed offset; the panel stays primary at the origin.
+- The virtual output is held at scale 1 so Sunshine's absolute pointer coordinates
+  line up. Comfort scaling applies to the physical panel.
+- A session start claims the desktop (`vd-guard-hold`), and a late undo cannot remove
+  an output created seconds earlier.
+- `uninstall.sh` removes the helper, sudoers rule, firewall hook, guard units, and
+  Sunshine drop-in.
+- CI runs on `host-app` for Python 3.10–3.13 and installs dependencies from
+  `pyproject.toml`.
 
 ### Fixed
 
-- **Extended mode tried to move the internal panel.** The planner asked for
-  `output.eDP-1.position.2360,0` and priority 2. KWin pins the panel at `0,0` and drops the
-  request, leaving both outputs stacked at the origin. The panel now stays primary at the
-  origin and the virtual output is placed at the panel's own width.
-- **Solo mode asserted the origin before freeing it.** With the panel still on the bus at
-  `0,0`, the position command was refused and the virtual output stayed at `1920,0` —
-  primary, but with the desktop origin off the streamed area. The connector is switched
-  off first, then the position is set, with one retry.
-- **Every successful solo switch exited non-zero.** A disabled connector disappears from
-  `kscreen-doctor -o` entirely; the verifier read that as "panel still enabled".
-- **Unavailable telemetry read as healthy.** A metric that could not be collected was
-  reported `ok`, which is how a dashboard lies. It is now `warn` with its reason.
-- **Telemetry thresholds never fired.** They were keyed on `cpu_usage_pct`/`memory_usage_pct`
-  while the collectors emit `cpu_load_percent`/`ram_used_percent`.
-- **Redaction missed SSIDs and ate the label.** The IPv6 pattern matched any
-  colon-terminated word, so `SSID:` became `SSI[REDACTED_IPV6]:` and the SSID rule never
-  matched. Usernames are now redacted when labelled.
-- **Hotspot suggestions were invented.** `health()` ranked hardcoded channel tables
-  (`1/6/11`, the UNII list) instead of the adapter's legal channels, and TX power was
-  capped by `max(20, 30)` — a constant, not regulation. Both now come from the matrix.
-- **The SSID leaked in git history.** `git filter-repo` on the repository replaced it in
-  every revision; no remote existed, so nothing was published.
-- Inert switches removed from the ergonomics card: a toggle with nothing behind it is
-  worse than an absent feature.
+- A failed or crashed solo session could leave the panel dark with no way back; the
+  panel record is written first and the guard retries until the panel reads back on.
+- `Virtual-Monitor` was not recognised as the streamed output, so no layout was
+  planned when krfb's virtual monitor was live.
+- The web panel served a stale state snapshot after a command; state is now built off
+  the event loop, cached briefly, and invalidated by a generation counter.
+- Websocket broadcasts could block on one slow client; sends have a timeout and
+  failing sockets are dropped.
+- Polling continued at full rate on hidden pages and after errors; polling pauses
+  when hidden and backs off to 30 seconds.
+- QML controls had targets below 44 px and were not fully keyboard reachable.
+- Dark and light themes were below WCAG AA contrast.
+- Missing tools were reported as raw failures; they are now warnings that name the
+  feature and the package to install.
+- Network path selection could flap between transports; it now requires the
+  alternative to stay healthy before switching.
+
+### Removed
+
+- Unused helper scripts, the probe page, the 1024 px icon, and stale research and
+  specification documents that described behaviour the code did not have.
+- Inert UI switches with nothing behind them.
+- The second, partial uninstaller; `install.sh uninstall` delegates to
+  `packaging/uninstall.sh`.
 
 ### Notes
 
-- Gesture bindings are stored and validated; the host-side touch listener that would fire
-  them is not implemented, and nothing here pretends otherwise. See TODO.
-- Multi-device (two clients at once) still needs a second Sunshine instance and its own
-  virtual output; documented in `docs/VOIDLINK-EVALUATION.md`, not implemented.
-
-
-- **Solo mode never switched the internal display off.** It called `kscreen-doctor
-  output.<panel>.disable`, which KWin accepts, exits 0 for, and ignores — the panel stayed
-  lit holding priority 1. Display switching now writes the DRM connector's `status`
-  attribute through a narrow privileged helper (`packaging/display-priv`), which removes
-  the output below the compositor. Reads the result back instead of trusting exit codes.
-- **The iPad never became the primary display.** With the panel still on the bus at `0,0`
-  holding priority 1, no priority change for the virtual output could apply. The connector
-  is switched off first, then the layout is planned a second time against the new output
-  list.
-- **Solo mode hardcoded the internal panel.** `disable_targets()` now enumerates real
-  connected outputs, the UI offers a picker (internal panel first), and the choice persists
-  in `~/.config/sunbeam/display.conf`.
-- **`Virtual-Monitor` was not recognised as the stream output.** Only the portal's
-  `Virtual-virtual-xdp-kde-` prefix matched, so with krfb's virtual monitor live the app
-  saw no stream and planned nothing for any mode. `Virtual-<n>` (vkms) is still excluded.
-
-### Added
-
-- `app/core/connectors.py`: DRM connector scanning, target selection, and verified state
-  changes.
-- `packaging/display-priv`: root helper limited to one connector name and `on|off`, or
-  `backlight 0|4`; installed with an enumerated sudoers grant.
-- **Documentation:** Comprehensive iPadOS gesture conflict analysis (research/IPADOS-GESTURES.md) detailing 22 system gestures, 9 non-disableable edge-based controls, and recommended Linux-side gesture bindings
-- **Documentation:** iPad setup guide (docs/TABLET-SETUP.md) with Moonlight configuration, Settings optimization to disable interfering gestures, and troubleshooting steps
-- **Documentation:** Touch test checklist (docs/TOUCH-TEST-CHECKLIST.md) for 5-minute hands-on validation of touch input, edge gestures, and display modes
+- Gesture bindings are stored and validated, including iPadOS edge conflicts, but no
+  host-side touch listener fires them yet.
+- Multi-client streaming is not implemented: it needs a second Sunshine instance and
+  a second virtual output.
+- Shared access point mode needs passwordless sudo for `iw`, `ip`, `hostapd`,
+  `dnsmasq`, `sysctl`, and `iptables`. The installer does not grant these.
+- The audit's installer rewrite (refuse root, staging venv, rollback, generic
+  backlight, `--purge`, `sunbeam-firewall --remove`) and `sunbeam doctor` are on
+  unmerged branches and are not in this release.
 
 ## [0.1.0] - 2026-11-30
 
 ### Added
 
-#### Connection Detection
-- USB-C connection detection and status monitoring
-- Ethernet connection detection and status monitoring
-- Wi-Fi connection detection and status monitoring
-- Automatic connection state tracking and reporting
-
-#### Display Mode Management
-- Idle mode support for power-saving display states
-- Extended mode for multi-display configurations
-- Display-only mode for dedicated display output
-- Seamless mode switching based on user input and connection state
-
-#### Sunshine Server Control
-- Start/stop Sunshine streaming server on demand
-- Automatic server lifecycle management
-- Server status monitoring and health checks
-- Integration with system streaming infrastructure
-
-#### Telemetry Collectors
-- Link quality metrics collection and reporting
-- Network traffic monitoring and analytics
-- Latency measurement and tracking
-- Laptop system metrics collection
-- Stream performance metrics collection
-
-#### Input Support
-- Touch input handling and gesture recognition
-- Keyboard shortcuts for common operations
-- Multi-modal input coordination
-
-### Initial Release Features
-- Full system integration with remote streaming workflows
-- Real-time connection status monitoring
-- Privileged action execution via polkit integration
-- Metrics telemetry pipeline for performance analytics
-- Seamless device input routing
-
-[0.1.0]: https://github.com/example/sunbeam/releases/tag/v0.1.0
+- Connection detection for USB-C NCM, Ethernet, Wi-Fi, and hotspot.
+- Display modes: idle, extended, and iPad-only.
+- Sunshine start, stop, restart, status, and PIN handling.
+- Telemetry collectors for link, traffic, latency, laptop, and stream metrics.
+- Touch input profile, keyboard shortcuts, and a Qt Quick interface.
