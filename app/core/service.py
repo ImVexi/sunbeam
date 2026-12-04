@@ -2069,19 +2069,26 @@ class AppService:
         self.controller.refresh()
         return None
 
+    def _failed(self, what):
+        detail = getattr(self.controller, "last_error", "") or "see the log"
+        return ServiceError(f"{what} failed: {detail}")
+
     def _stream_start(self, payload):
-        self.controller.start_stream()
+        if self.controller.start_stream() is False:
+            raise self._failed("starting the stream")
         return None
 
     def _stream_stop(self, payload):
-        self.controller.stop_stream()
+        if self.controller.stop_stream() is False:
+            raise self._failed("stopping the stream")
         return None
 
     def _display_mode(self, payload):
         mode = str(payload.get("mode", ""))
         if mode not in ("only", "extended", "idle"):
             raise ServiceError("mode must be 'only', 'extended' or 'idle'")
-        self.controller.set_display_mode(mode)
+        if self.controller.set_display_mode(mode) is False:
+            raise self._failed(f"switching display mode to {mode}")
         return mode
 
     def _display_target(self, payload):

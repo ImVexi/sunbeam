@@ -27,6 +27,17 @@ def _run_quiet(argv, timeout=5):
     return result.stdout if result.returncode == 0 else ""
 
 
+def _run_ok(argv, timeout=10):
+    """True only when the command ran and exited 0 (empty output is not failure)."""
+    import subprocess
+
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                              check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 # ---- display target selection ------------------------------------------------
 #
 # The output to switch off in solo mode is a user choice, not a constant. It is
@@ -824,14 +835,16 @@ class Controller:
         The privileged writes have to land before `kscreen-doctor` runs. A panel that
         still holds priority 1 makes the compositor refuse the virtual output's
         priority change, which is how solo ended up looking like it did nothing.
+
+        Returns True only when every step succeeded; display_mode changes only then.
         """
         if name not in ("extended", "only", "idle"):
             self.last_error = f"Invalid display mode: {name}"
-            return
-        self.display_mode = name
+            return False
         if self.runner:
+            self.display_mode = name
             self.runner("set_display_mode", name)
-            return
+            return True
 
         from app.core.display import DisplayManager, DisplayMode
 
@@ -840,10 +853,10 @@ class Controller:
             plan = manager.plan_mode(DisplayMode(name), target=self._display_target or None)
         except Exception as exc:
             self.last_error = f"mode change failed: {exc}"
-            return
+            return False
 
         if not self._apply_panel_ops(plan.panel_ops):
-            return
+            return False
 
         if plan.panel_ops:
             # The connector list changed, so re-read it: a panel that just came back
@@ -853,11 +866,14 @@ class Controller:
                 plan = manager.plan_mode(DisplayMode(name), target=self._display_target or None)
             except Exception as exc:
                 self.last_error = f"layout after display change failed: {exc}"
-                return
+                return False
 
-        if plan.argv:
-            _run_quiet(plan.argv)
+        if plan.argv and not _run_ok(plan.argv):
+            self.last_error = f"layout change failed: {' '.join(plan.argv[:1])} reported an error"
+            return False
+        self.display_mode = name
         self.last_error = ""
+        return True
 
     def _apply_panel_ops(self, ops):
         """Run privileged connector ops with an undo record behind them.
@@ -927,9 +943,13 @@ class Controller:
         try:
             from app.core.sunshine import SunshineManager
 
-            SunshineManager().start()
+            if not SunshineManager().start():
+                self.last_error = "start failed: systemctl did not start sunshine"
+                return False
         except Exception as exc:
             self.last_error = f"start failed: {exc}"
+            return False
+        return True
 
     def stop_stream(self):
         if self.runner:
@@ -938,14 +958,19 @@ class Controller:
         try:
             from app.core.sunshine import SunshineManager
 
-            SunshineManager().stop()
+            if not SunshineManager().stop():
+                # Still running: re-laying-out the desktop under a live stream is worse
+                # than reporting that nothing stopped.
+                self.last_error = "stop failed: systemctl did not stop sunshine"
+                return False
         except Exception as exc:
             self.last_error = f"stop failed: {exc}"
-            return
+            return False
         # Stopping the stream ends the portal session and the virtual output goes with
         # it. If the panel was switched off the bus for the stream, nothing else was
         # going to bring it back: the laptop screen stayed black with the backlight off.
         self._restore_local_display()
+        return True
 
     def _restore_local_display(self):
         """Put the laptop back to a normal single-screen layout after a stream."""
