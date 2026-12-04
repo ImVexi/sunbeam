@@ -9,13 +9,16 @@
   --border: #d0d0d0;
   --border-strong: #999999;
   --text: #000000;
-  --text-dim: #666666;
-  --text-faint: #999999;
+  --text-dim: #5b6472;
+  --text-faint: #5f6875;
   --accent: #0066cc;
   --accent-text: #ffffff;
-  --good: #4caf50;
-  --warn: #ff9800;
-  --bad: #f44336;
+  --good: #1e7f4f;
+  --warn: #9a6b12;
+  --bad: #b3261e;
+  --good-text: #ffffff;
+  --warn-text: #ffffff;
+  --bad-text: #ffffff;
   --shadow: rgba(0, 0, 0, 0.1);
 
   /* Respects prefers-color-scheme before theme is loaded */
@@ -32,9 +35,15 @@
     --border-strong: #666666;
     --text: #ffffff;
     --text-dim: #b0b0b0;
-    --text-faint: #808080;
+    --text-faint: #a3a3a3;
     --accent: #4da6ff;
     --accent-text: #000000;
+    --good: #7ee2a8;
+    --warn: #e0af68;
+    --bad: #e08a9a;
+    --good-text: #0f1115;
+    --warn-text: #0f1115;
+    --bad-text: #0f1115;
     --shadow: rgba(0, 0, 0, 0.3);
     color-scheme: dark;
   }
@@ -192,12 +201,13 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   font-size: 0.75rem;
   font-weight: 600;
   background-color: var(--good);
-  color: white;
+  color: var(--good-text);
   white-space: nowrap;
 }
 
 .connection-pill.reconnecting {
   background-color: var(--warn);
+  color: var(--warn-text);
   animation: pulse 1s infinite;
 }
 
@@ -534,7 +544,7 @@ select {
 
 .btn-warn {
   background-color: var(--warn);
-  color: white;
+  color: var(--warn-text);
 }
 
 .btn-warn:hover {
@@ -543,7 +553,7 @@ select {
 
 .btn-danger {
   background-color: var(--bad);
-  color: white;
+  color: var(--bad-text);
 }
 
 .btn-danger:hover {
@@ -1798,7 +1808,7 @@ table tbody tr:hover {
 /* `display: flex` on the banner beats the hidden attribute; put it back. */
 .touch-banner[hidden] { display: none !important; }
 
-.text-warn { color: #e0a33a; }
+.text-warn { color: var(--warn); }
 
 .inline-field { display: flex; gap: 0.5rem; align-items: center; }
 .inline-field .text-input { flex: 1; }

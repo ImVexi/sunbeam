@@ -57,7 +57,7 @@ const STATE = {
     active: {
       id: "graphite", name: "Graphite", radius: 12, dark: true, bg: "#14161a", surface: "#1b1e24",
       surfaceAlt: "#22262e", surfaceHover: "#282d36", border: "#2c313a", borderStrong: "#3a414d",
-      text: "#e8edf5", textDim: "#98a1b0", textFaint: "#6b7484", accent: "#7aa2f7",
+      text: "#e8edf5", textDim: "#98a1b0", textFaint: "#858f9e", accent: "#7aa2f7",
       accentText: "#0f1115", good: "#7ee2a8", warn: "#e0af68", bad: "#e08a9a", shadow: "#0b0d10",
     },
     available: [{ id: "graphite", name: "Graphite", builtin: true }, { id: "paper", name: "Paper", builtin: true }],
@@ -187,6 +187,9 @@ async function run() {
     const rootBg = window.getComputedStyle(doc.documentElement).getPropertyValue("--bg").trim();
     check("theme variables applied", rootBg === "#14161a", `--bg was "${rootBg}"`);
     check("theme-color meta follows accent", doc.getElementById("theme-color-meta")?.getAttribute("content") === "#7aa2f7");
+    const goodText = doc.documentElement.style.getPropertyValue("--good-text").trim();
+    check("filled status colour gets a readable foreground", goodText === "#0f1115",
+      `--good-text was "${goodText}"`);
 
     // Streaming page shows Sunshine settings.
     const sunSelects = doc.querySelectorAll("select");
