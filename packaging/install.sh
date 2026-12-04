@@ -866,23 +866,49 @@ EOF
     return 0
 }
 
-# Run environment self-check
+# Run environment self-check.
+#
+# Uses the venv interpreter by absolute path from a neutral directory (a bare `python`
+# after `activate` resolves via PATH, and running from the repo lets the source tree
+# satisfy imports the installed venv cannot), then runs the installed launcher. Missing
+# desktop tools are advisory (the report says which); a launcher that cannot start or
+# an application that cannot import is an install failure.
 run_self_check() {
     log_info "Running environment self-check..."
     echo ""
 
-    # shellcheck disable=SC1091
-    if ! source "${VENV_DIR}/bin/activate" 2>/dev/null; then
-        log_warn "Could not run self-check (failed to activate venv)"
-        return 0
+    local launcher="${BIN_DIR}/${APP_NAME}" out rc
+
+    if ! ( cd / && QT_QPA_PLATFORM=offscreen PYTHONSAFEPATH=1 "${VENV_DIR}/bin/python" -I -c 'import app.main' ) 2>/dev/null; then
+        log_error "Self-check failed: ${VENV_DIR}/bin/python cannot import app.main"
+        return 1
     fi
 
-    if ! QT_QPA_PLATFORM=offscreen python -m app.main --self-check 2>&1; then
-        log_warn "Some required tools are missing. The app will have limited functionality."
-        log_warn "See the report above for details on how to install missing tools."
+    if [[ ! -x "${launcher}" ]]; then
+        log_error "Self-check failed: launcher ${launcher} is missing or not executable"
+        return 1
     fi
 
-    deactivate 2>/dev/null || true
+    out=$( cd / && QT_QPA_PLATFORM=offscreen PYTHONSAFEPATH=1 timeout 120 "${launcher}" --self-check 2>&1 )
+    rc=$?
+    printf '%s\n' "${out}"
+    case "${rc}" in
+        0) ;;
+        126|127)
+            log_error "Self-check failed: launcher ${launcher} could not be executed (rc=${rc})"
+            return 1
+            ;;
+        *)
+            if grep -qE 'Traceback|Self-check failed|No module named|ModuleNotFoundError' <<< "${out}" \
+                    || ! grep -q 'Missing required tools' <<< "${out}"; then
+                log_error "Self-check failed: launcher exited with rc=${rc}"
+                return 1
+            fi
+            log_warn "Some required tools are missing. The app will have limited functionality."
+            log_warn "See the report above for details on how to install missing tools."
+            ;;
+    esac
+
     echo ""
     return 0
 }
@@ -957,8 +983,11 @@ do_install() {
     write_install_manifest
     end_system_phase
 
-    # Run self-check
-    run_self_check
+    # Run self-check; a launcher that cannot start is a failed install.
+    if ! run_self_check; then
+        log_error "Installation failed the post-install self-check; Sunbeam will not start."
+        return 1
+    fi
 
     # The new venv has imported successfully and the entry point exists; the old one
     # is no longer needed.

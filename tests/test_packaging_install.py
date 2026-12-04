@@ -806,3 +806,47 @@ def test_verify_venv_rejects_relocated_venv(tmp_path: Path) -> None:
     other.rename(venv)
     result = _source(INSTALL, "verify_venv", _base_env(tmp_path, bin_dir, home))
     assert result.returncode != 0
+
+
+# ---------------------------------------------------------------------------
+# Post-install self-check
+# ---------------------------------------------------------------------------
+
+def _selfcheck_env(tmp_path: Path, launcher_body: str | None) -> tuple[dict, Path]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    venv = _fake_venv_install(home)
+    if launcher_body is not None:
+        (home / ".local/bin").mkdir(parents=True, exist_ok=True)
+        _write(home / ".local/bin/sunbeam", launcher_body)
+    return _base_env(tmp_path, bin_dir, home), venv
+
+
+def test_self_check_uses_venv_python_and_launcher_not_path_python() -> None:
+    body = INSTALL.read_text(encoding="utf-8").split("run_self_check() {", 1)[1].split("\n}\n", 1)[0]
+    assert '"${VENV_DIR}/bin/python"' in body
+    assert "source " not in body
+    assert not re.search(r"^\s*(QT_QPA_PLATFORM=\S+ )?python ", body, re.M)
+
+
+def test_self_check_passes_with_working_launcher(tmp_path: Path) -> None:
+    env, _ = _selfcheck_env(tmp_path, "#!/bin/sh\necho report\necho 'Missing required tools: x' >&2\nexit 1\n")
+    result = _source(INSTALL, "run_self_check", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("body", [None, "#!/nonexistent/python\n", "#!/bin/sh\necho Traceback >&2\nexit 1\n"])
+def test_self_check_failure_fails(tmp_path: Path, body) -> None:
+    env, _ = _selfcheck_env(tmp_path, body)
+    result = _source(INSTALL, "run_self_check", env)
+    assert result.returncode != 0
+    assert "Self-check failed" in result.stdout + result.stderr
+
+
+def test_self_check_fails_when_app_not_importable(tmp_path: Path) -> None:
+    env, venv = _selfcheck_env(tmp_path, "#!/bin/sh\nexit 0\n")
+    shutil.rmtree(next((venv / "lib").glob("python*/site-packages/app")))
+    result = _source(INSTALL, "run_self_check", env)
+    assert result.returncode != 0
