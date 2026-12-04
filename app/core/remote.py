@@ -138,7 +138,8 @@ async def host_origin_middleware(request, handler):
     """
     host = request.headers.get("Host", "")
     if not _host_allowed(host):
-        return aiohttp.web.json_response({"error": "forbidden host"}, status=403)
+        return aiohttp.web.json_response({"error": f"Host not allowed ({host or 'missing'}): add it to SUNBEAM_ALLOWED_HOSTS"},
+            status=403)
 
     origin = request.headers.get("Origin")
     guarded = request.method in ("POST", "PUT", "PATCH", "DELETE") or (
@@ -151,7 +152,9 @@ async def host_origin_middleware(request, handler):
         except ValueError:
             origin_netloc = ""
         if origin_netloc != host.strip().lower():
-            return aiohttp.web.json_response({"error": "cross-origin request refused"}, status=403)
+            return aiohttp.web.json_response({"error": f"Origin not allowed ({origin}): it does not match Host {host}; "
+                           "open the panel at the address it is served from"},
+                status=403)
     return await handler(request)
 
 

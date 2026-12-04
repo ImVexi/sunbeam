@@ -320,3 +320,23 @@ def test_safe_state_writes_are_guarded_by_lock(srv):
         srv._state_lock.release()
     t.join(2)
     assert done.is_set() and srv._last_state
+
+
+@pytest.mark.asyncio
+async def test_reject_bodies_say_how_to_fix(srv):
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/pair/code"), headers={"Host": "evil.example.com"}) as r:
+            assert r.status == 403
+            assert "SUNBEAM_ALLOWED_HOSTS" in (await r.json())["error"]
+        async with s.post(_url(srv, "/api/pair/code"), json={},
+                          headers={"Origin": "http://evil.example.com"}) as r:
+            assert r.status == 403
+            assert "Origin" in (await r.json())["error"]
+
+
+@pytest.mark.asyncio
+async def test_configured_mdns_name_is_an_allowed_host(srv, monkeypatch):
+    monkeypatch.setenv("SUNBEAM_MDNS_NAME", "panel.example.local")
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/"), headers={"Host": "panel.example.local:8787"}) as r:
+            assert r.status == 200
