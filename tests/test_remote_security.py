@@ -205,3 +205,37 @@ async def test_clients_file_is_0600_and_atomic(srv):
     assert not [f for f in os.listdir(srv.config_dir) if f.endswith(".tmp")]
 
 
+# -- websocket broadcast ------------------------------------------------------
+
+
+class SlowWs:
+    def __init__(self, delay):
+        self.delay = delay
+        self.sent = []
+
+    async def send_json(self, msg):
+        await asyncio.sleep(self.delay)
+        self.sent.append(msg)
+
+
+class DeadWs:
+    async def send_json(self, msg):
+        raise ConnectionResetError()
+
+
+@pytest.mark.asyncio
+async def test_stalled_socket_does_not_block_broadcast_or_lock(srv, monkeypatch):
+    srv.WS_SEND_TIMEOUT = 0.2
+    good = SlowWs(0)
+    stalled = SlowWs(30)
+    srv._ws_subscriptions["a|1"] = (stalled, "a")
+    srv._ws_subscriptions["b|2"] = (good, "b")
+    srv._ws_subscriptions["c|3"] = (DeadWs(), "c")
+    task = asyncio.create_task(srv._broadcast_event({"event": "x"}))
+    await asyncio.sleep(0.05)
+    # lock must be free while the stalled send is still pending
+    await asyncio.wait_for(srv._ws_lock.acquire(), 0.5)
+    srv._ws_lock.release()
+    await asyncio.wait_for(task, 2)
+    assert good.sent == [{"event": "x"}]
+    assert set(srv._ws_subscriptions) == {"b|2"}

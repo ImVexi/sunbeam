@@ -654,6 +654,7 @@ class RemoteServer:
     WS_HEARTBEAT_SECONDS = 30.0
     WS_MAX_TOTAL = 32
     WS_MAX_PER_CLIENT = 8
+    WS_SEND_TIMEOUT = 5.0
 
     PAIR_MAX_FAILURES = 5
     PAIR_WINDOW_SECONDS = 60.0
@@ -990,18 +991,33 @@ class RemoteServer:
         else:
             msg = event
 
-        # Broadcast to all subscribers
-        to_remove = []
+        # Snapshot under the lock, send outside it: one stalled client must not hold
+        # the lock (and with it every other client and every new connection).
         async with self._ws_lock:
-            for ws_id, (ws, _client_name) in list(self._ws_subscriptions.items()):
-                try:
-                    await ws.send_json(msg)
-                except Exception:
-                    # Connection probably closed
-                    to_remove.append(ws_id)
+            targets = list(self._ws_subscriptions.items())
 
+        async def send(ws_id, ws):
+            try:
+                await asyncio.wait_for(ws.send_json(msg), self.WS_SEND_TIMEOUT)
+                return None
+            except Exception:  # noqa: BLE001 - closed, reset, or too slow
+                return ws_id
+
+        failed = await asyncio.gather(*(send(i, entry[0]) for i, entry in targets))
+        to_remove = [i for i in failed if i]
+        if to_remove:
+            async with self._ws_lock:
+                for ws_id in to_remove:
+                    self._ws_subscriptions.pop(ws_id, None)
+                    self._ws_client_ids.pop(ws_id, None)
             for ws_id in to_remove:
-                del self._ws_subscriptions[ws_id]
+                ws = dict(targets).get(ws_id, (None,))[0]
+                close = getattr(ws, "close", None)
+                if close:
+                    try:
+                        await asyncio.wait_for(close(), 1.0)
+                    except Exception:  # noqa: BLE001
+                        pass
 
     # -- lifecycle ---------------------------------------------------------------
 
