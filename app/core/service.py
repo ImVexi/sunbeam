@@ -513,7 +513,7 @@ class AppService:
         except Exception:
             pass
         profile = self.touch_profile()
-        reconcile = getattr(profile, "reconcile", None)
+        reconcile = getattr(profile, "reconcile", None) or getattr(profile, "restore_if_stale", None)
         if reconcile is None:
             # touch_profile.reconcile() was lost in a refactor. Saying so beats a silent
             # `except: pass` that made the recovery look like it ran for weeks.
