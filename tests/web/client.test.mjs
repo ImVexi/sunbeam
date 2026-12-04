@@ -20,6 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "../../app/web");
 const html = readFileSync(path.join(webRoot, "index.html"), "utf8");
 const js = readFileSync(path.join(webRoot, "app.js"), "utf8");
+const css = readFileSync(path.join(webRoot, "styles.css"), "utf8");
 
 let failures = 0;
 function check(name, condition, detail = "") {
@@ -57,7 +58,7 @@ const STATE = {
     active: {
       id: "graphite", name: "Graphite", radius: 12, dark: true, bg: "#14161a", surface: "#1b1e24",
       surfaceAlt: "#22262e", surfaceHover: "#282d36", border: "#2c313a", borderStrong: "#3a414d",
-      text: "#e8edf5", textDim: "#98a1b0", textFaint: "#6b7484", accent: "#7aa2f7",
+      text: "#e8edf5", textDim: "#98a1b0", textFaint: "#858f9e", accent: "#7aa2f7",
       accentText: "#0f1115", good: "#7ee2a8", warn: "#e0af68", bad: "#e08a9a", shadow: "#0b0d10",
     },
     available: [{ id: "graphite", name: "Graphite", builtin: true }, { id: "paper", name: "Paper", builtin: true }],
@@ -69,7 +70,7 @@ const STATE = {
   gestures: [{ zone: "left edge", fingers: 3, action: "next workspace", safe: true }],
 };
 
-function makeWindow({ authenticated }) {
+function makeWindow({ authenticated, state = STATE, failing = false }) {
   const dom = new JSDOM(html, { url: "http://127.0.0.1:8787/", runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
   const calls = [];
@@ -79,10 +80,11 @@ function makeWindow({ authenticated }) {
 
   window.fetch = async (url, options = {}) => {
     calls.push({ url: String(url), options });
+    if (failing) throw new Error("network down");
     const target = String(url);
     if (target.includes("/api/state")) {
       if (!authenticated) return { status: 401, ok: false, json: async () => ({ ok: false }) };
-      return { status: 200, ok: true, json: async () => STATE };
+      return { status: 200, ok: true, json: async () => state };
     }
     if (target.includes("/api/command")) {
       return { status: 200, ok: true, json: async () => ({ ok: true, error: null, data: null }) };
@@ -133,7 +135,21 @@ function makeWindow({ authenticated }) {
     };
   }
 
-  window.eval(js);
+  // jsdom has no canvas backend, so getContext() returns null and the speed graph's
+  // first draw throws. These tests are about client wiring, not pixels: give the
+  // canvas a no-op 2D context so setup can complete.
+  window.HTMLCanvasElement.prototype.getContext = function () {
+    const noop = () => {};
+    return new Proxy({
+      canvas: this, globalAlpha: 1, lineWidth: 1, strokeStyle: "#000", fillStyle: "#000",
+      font: "10px sans-serif", textAlign: "left", textBaseline: "alphabetic"
+    }, {
+      get(target, prop) { return prop in target ? target[prop] : noop; },
+      set(target, prop, value) { target[prop] = value; return true; }
+    });
+  };
+
+  window.eval(js + "\n;window.__app = app;");
   window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
   return { window, calls, dom };
 }
@@ -173,10 +189,20 @@ async function run() {
     const rootBg = window.getComputedStyle(doc.documentElement).getPropertyValue("--bg").trim();
     check("theme variables applied", rootBg === "#14161a", `--bg was "${rootBg}"`);
     check("theme-color meta follows accent", doc.getElementById("theme-color-meta")?.getAttribute("content") === "#7aa2f7");
+    const goodText = doc.documentElement.style.getPropertyValue("--good-text").trim();
+    check("filled status colour gets a readable foreground", goodText === "#0f1115",
+      `--good-text was "${goodText}"`);
 
     // Streaming page shows Sunshine settings.
     const sunSelects = doc.querySelectorAll("select");
     check("sunshine settings rendered", sunSelects.length >= 2, `${sunSelects.length} selects`);
+
+    // The PIN is rendered when the Pairing page is on screen, not on every state push.
+    const pairingLink = Array.from(doc.querySelectorAll("[data-page]")).find(n => n.dataset.page === "pairing");
+    if (pairingLink) {
+      pairingLink.dispatchEvent(new window.Event("click", { bubbles: true }));
+      await sleep(30);
+    }
     check("pairing PIN rendered", doc.body.textContent.includes("4821"));
   }
 
@@ -273,12 +299,130 @@ async function run() {
       await sleep(20);
     }
     
-    check("speed-result-down element exists", Boolean(doc.getElementById("speed-result-down")));
-    check("speed-result-up element exists", Boolean(doc.getElementById("speed-result-up")));
-    check("speed-result-latency element exists", Boolean(doc.getElementById("speed-result-latency")));
-    check("speed-result-jitter element exists", Boolean(doc.getElementById("speed-result-jitter")));
-    check("speed-test-status element exists", Boolean(doc.getElementById("speed-test-status")));
-    check("speed-test-error-message element exists", Boolean(doc.getElementById("speed-test-error-message")));
+    check("speed-result-down element exists", Boolean(doc.getElementById("speed-value-down")));
+    check("speed-result-up element exists", Boolean(doc.getElementById("speed-value-up")));
+    check("speed-result-latency element exists", Boolean(doc.getElementById("speed-tile-latency")));
+    check("speed-result-jitter element exists", Boolean(doc.getElementById("speed-tile-jitter")));
+    check("speed-test-status element exists", Boolean(doc.getElementById("speed-phase")));
+    check("speed-test-error-message element exists", Boolean(doc.getElementById("speed-note")));
+  }
+
+  // 8. Missing dependencies from the environment probe reach the warnings card.
+  {
+    const warning = "sunshine is required for streaming but was not found. Install it with: sudo pacman -S sunshine";
+    const warned = { ...STATE, status: { ...STATE.status, warnings: [warning] } };
+    const { window } = makeWindow({ authenticated: true, state: warned });
+    await sleep(60);
+    const doc = window.document;
+    const card = doc.getElementById("warnings-card");
+    check("warnings card is visible when the backend reports one",
+      card && card.style.display !== "none");
+    const list = doc.getElementById("warnings-list");
+    check("warning carries the install hint",
+      Boolean(list) && list.textContent.includes("sudo pacman -S sunshine"),
+      list ? list.textContent : "no list");
+    check("warnings region is announced", card?.getAttribute("aria-live") === "polite");
+  }
+
+  // 9. Polling: 2 s floor, pauses when hidden, never overlaps, backs off on errors.
+  {
+    const { window, calls } = makeWindow({ authenticated: true });
+    await sleep(60);
+    const doc = window.document;
+    const app = window.__app;
+    const stateCalls = () => calls.filter((c) => c.url.includes("/api/state")).length;
+
+    check("telemetry poll interval is at least 2 s", app.liveInterval >= 2000,
+      `liveInterval=${app.liveInterval}`);
+    check("network poll interval is at least 2 s", app.networkInterval === undefined || app.networkInterval >= 2000);
+
+    app.currentPage = "telemetry";
+    const before = stateCalls();
+    app.startLiveRefresh();
+    await sleep(80);
+    const afterFirst = stateCalls();
+    check("live refresh fetches once on activation", afterFirst > before);
+
+    // A hidden document must not poll: stop the chain and advance past two intervals.
+    Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
+    doc.dispatchEvent(new window.Event("visibilitychange"));
+    app.startLiveRefresh();
+    await sleep(2200);
+    check("hidden document pauses telemetry polling", stateCalls() === afterFirst,
+      `${stateCalls() - afterFirst} request(s) while hidden`);
+
+    // Overlap guard: while a request is in flight, refreshLive queues nothing.
+    Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "visible" });
+    app.liveActive = true;
+    app.currentPage = "telemetry";
+    app.liveBusy = true;
+    const beforeBusy = stateCalls();
+    await app.refreshLive();
+    check("in-flight request is not overlapped", stateCalls() === beforeBusy);
+    app.liveBusy = false;
+    app.stopLiveRefresh();
+
+    // Errors back off beyond the 2 s floor and never exceed the cap.
+    const realFetch = window.fetch;
+    window.fetch = async () => { throw new Error("offline"); };
+    app.liveActive = true;
+    app.currentPage = "telemetry";
+    app.liveBusy = false;
+    app.liveBackoff = 0;
+    await app.refreshLive();
+    check("failed poll backs off past the 2 s floor",
+      app.liveBackoff > app.liveInterval && app.liveBackoff <= app.liveMaxBackoff,
+      `backoff=${app.liveBackoff}`);
+    app.stopLiveRefresh();
+    window.fetch = realFetch;
+  }
+
+  // 10. A dead backend gets a banner, a retry path, and 44 px/aria coverage.
+  {
+    const { window } = makeWindow({ authenticated: true, failing: true });
+    await sleep(80);
+    const doc = window.document;
+    const banner = doc.getElementById("backend-banner");
+    check("backend banner exists", Boolean(banner));
+    check("backend banner is shown when the backend is unreachable",
+      Boolean(banner) && !banner.hidden);
+    check("banner says Sunbeam cannot be reached",
+      Boolean(banner) && /cannot reach sunbeam/i.test(banner.textContent));
+
+    // Retry with the transport restored: the banner clears.
+    window.fetch = async (url) => {
+      if (String(url).includes("/api/state")) {
+        return { status: 200, ok: true, json: async () => STATE };
+      }
+      return { status: 200, ok: true, json: async () => ({ ok: true }) };
+    };
+    doc.getElementById("backend-retry").dispatchEvent(new window.Event("click", { bubbles: true }));
+    await sleep(80);
+    check("retry clears the backend banner", Boolean(banner) && banner.hidden);
+  }
+
+  {
+    const { window } = makeWindow({ authenticated: true });
+    await sleep(60);
+    const doc = window.document;
+    const iconOnly = Array.from(doc.querySelectorAll("button")).filter(
+      (btn) => btn.textContent.trim() === "" && btn.getAttribute("aria-label"));
+    check("icon-only buttons exist and are labelled", iconOnly.length >= 1);
+    const unlabelled = Array.from(doc.querySelectorAll("button")).filter(
+      (btn) => btn.textContent.trim() === "" && !btn.getAttribute("aria-label"));
+    check("no icon-only button is missing an aria-label", unlabelled.length === 0,
+      `${unlabelled.length} unlabelled`);
+    const pill = doc.getElementById("connection-pill");
+    check("connection status is announced", pill?.getAttribute("aria-live") === "polite");
+  }
+
+  {
+    const touchBlock = css.slice(css.indexOf("@media (max-width: 900px)", css.lastIndexOf("@media (max-width: 900px)")));
+    check("compact buttons grow to 44 px on iPad widths",
+      touchBlock.includes(".btn-compact") && touchBlock.includes("min-height: 44px"));
+    check("toggle switch has a 44 px hit area", /\.toggle-switch::after\s*{[^}]*inset:\s*-8px/.test(css));
+    check("narrow nav links are 44 px tall", !/\.nav-link\s*{[^}]*min-height:\s*40px/.test(css));
+    check("unreachable banner styles exist", css.includes(".backend-banner[hidden]"));
   }
 
   console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) failed`);

@@ -104,6 +104,7 @@ Item {
 
         Card {
             heading: "Needs attention"
+            hint: "These items stop parts of Sunbeam from working. Install the missing package, then re-check."
             visible: controller.warnings.length > 0
             Repeater {
                 model: controller.warnings
@@ -115,6 +116,10 @@ Item {
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
                 }
+            }
+            AppButton {
+                text: "Re-check environment"
+                onClicked: controller.refreshEnvironment()
             }
         }
 

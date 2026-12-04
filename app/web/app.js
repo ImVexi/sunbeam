@@ -1,3 +1,35 @@
+// WCAG 2.1 relative luminance and contrast. Filled status buttons used to hard-code white
+// text: on the dark theme's pastel warn/good/bad that is 1.6-2.5:1, unreadable. Pick the
+// foreground that actually contrasts with whatever the active theme supplies.
+function _srgbChannel(value) {
+  const c = value / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(hex) {
+  const value = String(hex || '').trim().replace('#', '');
+  if (!/^[0-9a-f]{6}$/i.test(value.slice(0, 6))) return 0;
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return 0.2126 * _srgbChannel(r) + 0.7152 * _srgbChannel(g) + 0.0722 * _srgbChannel(b);
+}
+
+function contrastRatio(a, b) {
+  const first = relativeLuminance(a);
+  const second = relativeLuminance(b);
+  const lighter = Math.max(first, second);
+  const darker = Math.min(first, second);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+// Near-black rather than pure black: it matches the theme's accentText and is still
+// >7:1 on every status colour in both built-in palettes.
+function readableOn(background) {
+  return contrastRatio(background, '#ffffff') >= contrastRatio(background, '#0f1115')
+    ? '#ffffff' : '#0f1115';
+}
+
 const app = {
   token: localStorage.getItem('ib_session') || null,
   ws: null,
@@ -9,6 +41,7 @@ const app = {
   pendingCommand: null,
   disruptiveCommands: new Set(['stream.stop', 'display.mode', 'sunshine.restart', 'revoke', 'network.hotspot_mode']),
   speedTestRunning: false,
+  backendFailures: 0,
 
   async init() {
     this.setupEventListeners();
@@ -32,9 +65,13 @@ const app = {
           if (this.currentPage === 'telemetry') {
             this.startLiveRefresh();
           }
+          if (this.currentPage === 'network') {
+            this.startNetworkLive();
+          }
         } else {
-          // Pause live refresh when tab is hidden to save bandwidth/battery
+          // Pause polling when the tab is hidden to save bandwidth and battery
           this.stopLiveRefresh();
+          this.stopNetworkLive();
         }
       });
       window.addEventListener('focus', () => this.checkForUpdates('focus'));
@@ -62,6 +99,10 @@ const app = {
       sidebar.classList.toggle('open');
       document.getElementById('nav-toggle').setAttribute('aria-expanded', !isOpen);
     });
+
+    // Backend unreachable banner
+    const retryButton = document.getElementById('backend-retry');
+    if (retryButton) retryButton.addEventListener('click', () => this.retryBackend());
 
     // Auth form
     document.getElementById('auth-form').addEventListener('submit', e => this.handleAuth(e));
@@ -395,6 +436,40 @@ const app = {
     document.getElementById('app').classList.remove('hidden');
   },
 
+  setBackendBanner(visible) {
+    const banner = document.getElementById('backend-banner');
+    if (banner) banner.hidden = !visible;
+  },
+
+  noteBackendFailure(immediate = false) {
+    this.backendFailures += 1;
+    // A single dropped poll is normal on Wi-Fi; only two in a row (or a failed load)
+    // mean the backend is actually unreachable.
+    if (immediate || this.backendFailures >= 2) this.setBackendBanner(true);
+  },
+
+  noteBackendSuccess() {
+    this.backendFailures = 0;
+    this.setBackendBanner(false);
+  },
+
+  async retryBackend() {
+    const btn = document.getElementById('backend-retry');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Retrying…';
+    }
+    this.wsReconnectAttempts = 0;
+    await this.loadState();
+    if (this.token && (!this.ws || this.ws.readyState > 1)) {
+      this.connectWebSocket();
+    }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Retry';
+    }
+  },
+
   async handleAuth(e) {
     e.preventDefault();
     const code = document.getElementById('auth-code').value.trim();
@@ -450,8 +525,10 @@ const app = {
 
   async checkForUpdates(reason) {
     if (!this.token || document.visibilityState !== 'visible') return;
+    if (this.updateCheckBusy) return;
     // A failed reload must not become a reload loop; one attempt per half minute.
     if (Date.now() - (this.lastAutoReload || 0) < 30000) return;
+    this.updateCheckBusy = true;
     try {
       const res = await fetch('/api/state', {
         headers: { 'Authorization': `Bearer ${this.token}` },
@@ -469,25 +546,58 @@ const app = {
       }
     } catch (err) {
       // Offline or mid-reconnect: the next check will try again.
+    } finally {
+      this.updateCheckBusy = false;
     }
   },
 
+  // Polling is a chain of timeouts rather than a fixed interval: a slow snapshot must not
+  // stack requests, and a failing backend should be asked less often, not twice a second.
+  // 2 s is the floor — the websocket already pushes state after commands, so this poll only
+  // covers telemetry values that change without one.
+  liveInterval: 2000,
+  liveMaxBackoff: 30000,
+  networkInterval: 2000,
+
   startLiveRefresh() {
-    if (this.liveTimer) return;
-    this.liveTimer = setInterval(() => this.refreshLive(), 500);
+    if (this.liveActive) {
+      // Returning from hidden: resume the chain without resetting the backoff.
+      if (!this.liveTimer && document.visibilityState === 'visible') {
+        this.scheduleLiveRefresh(0);
+      }
+      return;
+    }
+    this.liveActive = true;
+    this.liveBackoff = 0;
+    if (document.visibilityState === 'visible') this.scheduleLiveRefresh(0);
   },
 
   stopLiveRefresh() {
+    this.liveActive = false;
     if (this.liveTimer) {
-      clearInterval(this.liveTimer);
+      clearTimeout(this.liveTimer);
       this.liveTimer = null;
     }
   },
 
+  scheduleLiveRefresh(delay) {
+    if (!this.liveActive) return;
+    if (this.liveTimer) clearTimeout(this.liveTimer);
+    this.liveTimer = setTimeout(() => this.refreshLive(), delay);
+  },
+
   async refreshLive() {
-    if (this.currentPage !== 'telemetry' || !this.token || document.visibilityState !== 'visible') return;
-    if (this.liveBusy) return;   // never queue requests behind a slow one
+    this.liveTimer = null;
+    if (!this.liveActive || this.currentPage !== 'telemetry' || !this.token
+        || document.visibilityState !== 'visible') {
+      return;   // paused; visibilitychange starts the chain again on return
+    }
+    if (this.liveBusy) {   // never queue requests behind a slow one
+      this.scheduleLiveRefresh(this.liveInterval);
+      return;
+    }
     this.liveBusy = true;
+    let ok = false;
     try {
       const res = await fetch('/api/state', {
         headers: { 'Authorization': `Bearer ${this.token}` },
@@ -495,13 +605,25 @@ const app = {
       });
       if (res.ok) {
         this.state = await res.json();
+        ok = true;
+        this.liveBackoff = 0;
+        this.noteBackendSuccess();
         this.loadTelemetryPage();
+      } else {
+        this.noteBackendFailure();
       }
     } catch (err) {
-      // Transient failures are expected on a flaky link; the next tick retries.
+      // Transient failures are expected on a flaky link; retry with backoff below.
+      this.noteBackendFailure();
     } finally {
       this.liveBusy = false;
     }
+    if (!ok) {
+      this.liveBackoff = Math.min(
+        this.liveInterval * Math.pow(2, (this.liveBackoff ? 1 : 0) + 1),
+        this.liveMaxBackoff);
+    }
+    this.scheduleLiveRefresh(ok ? this.liveInterval : this.liveBackoff);
   },
 
   activatePage(page) {
@@ -567,10 +689,14 @@ const app = {
       }
 
       this.state = await res.json();
+      this.noteBackendSuccess();
       this.applyState();
+      return true;
     } catch (err) {
       console.error('Failed to load state:', err);
-      this.showToast('Connection error', 'error');
+      this.noteBackendFailure(true);
+      this.showToast(`Connection error: ${err.message || 'cannot reach Sunbeam'}`, 'error');
+      return false;
     }
   },
 
@@ -596,6 +722,9 @@ const app = {
         '--good': theme.good,
         '--warn': theme.warn,
         '--bad': theme.bad,
+        '--good-text': readableOn(theme.good),
+        '--warn-text': readableOn(theme.warn),
+        '--bad-text': readableOn(theme.bad),
         '--shadow': theme.shadow
       }).forEach(([key, val]) => {
         document.documentElement.style.setProperty(key, val);
@@ -1282,23 +1411,42 @@ const app = {
   },
 
   startNetworkLive() {
-    if (this.networkTimer) return;
+    if (this.networkActive) {
+      if (!this.networkTimer && document.visibilityState === 'visible') {
+        this.scheduleNetworkPoll(0);
+      }
+      return;
+    }
     // Two seconds: the card is a status readout, and a channel change made anywhere
     // else (nmcli, another tab) should show up without a manual reload.
-    this.networkTimer = setInterval(() => this.pollNetwork(), 2000);
+    this.networkActive = true;
+    this.networkBackoff = 0;
+    if (document.visibilityState === 'visible') this.scheduleNetworkPoll(0);
   },
 
   stopNetworkLive() {
+    this.networkActive = false;
     if (this.networkTimer) {
-      clearInterval(this.networkTimer);
+      clearTimeout(this.networkTimer);
       this.networkTimer = null;
     }
   },
 
+  scheduleNetworkPoll(delay) {
+    if (!this.networkActive) return;
+    if (this.networkTimer) clearTimeout(this.networkTimer);
+    this.networkTimer = setTimeout(() => this.pollNetwork(), delay);
+  },
+
   async pollNetwork() {
+    this.networkTimer = null;
     if (!this.token || document.visibilityState !== 'visible') return;
-    if (this.networkBusy) return;
+    if (this.networkBusy) {
+      this.scheduleNetworkPoll(this.networkInterval);
+      return;
+    }
     this.networkBusy = true;
+    let ok = false;
     try {
       const res = await fetch('/api/state', {
         headers: { 'Authorization': `Bearer ${this.token}` },
@@ -1306,13 +1454,24 @@ const app = {
       });
       if (res.ok) {
         this.state = await res.json();
+        ok = true;
+        this.networkBackoff = 0;
+        this.noteBackendSuccess();
         this.renderNetworkPage();
+      } else {
+        this.noteBackendFailure();
       }
     } catch (err) {
-      // Transient failures are expected; the next tick retries.
+      // Transient failures are expected; retry with backoff below.
+      this.noteBackendFailure();
     } finally {
       this.networkBusy = false;
     }
+    if (!ok) {
+      this.networkBackoff = Math.min(
+        2000 * Math.pow(2, (this.networkBackoff ? 1 : 0) + 1), 30000);
+    }
+    this.scheduleNetworkPoll(ok ? this.networkInterval : this.networkBackoff);
   },
 
   initSessionCard() {
@@ -2172,6 +2331,7 @@ const app = {
 
     this.ws.addEventListener('open', () => {
       this.wsReconnectAttempts = 0;
+      this.noteBackendSuccess();
       this.updateConnectionPill('live');
     });
 
@@ -2200,7 +2360,8 @@ const app = {
 
   scheduleReconnect() {
     if (this.wsReconnectAttempts >= this.wsReconnectMaxAttempts) {
-      this.showToast('Connection lost. Please refresh.', 'error');
+      this.setBackendBanner(true);
+      this.showToast('Cannot reach Sunbeam. Retry when the laptop is back.', 'error');
       return;
     }
 
