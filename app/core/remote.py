@@ -79,6 +79,80 @@ async def body_limit_middleware(request, handler):
     return response
 
 
+def _allowed_host_names() -> set:
+    """Names this machine legitimately answers to, besides IP literals and localhost."""
+    import socket
+
+    names = set()
+    try:
+        host = socket.gethostname().lower()
+        if host:
+            names.update({host, host + ".local"})
+    except OSError:
+        pass
+    try:
+        from app.core.remote_runtime import mdns_name
+
+        names.add(mdns_name().lower())
+    except Exception:  # noqa: BLE001 - the allowlist must not depend on optional modules
+        pass
+    extra = os.environ.get("SUNBEAM_ALLOWED_HOSTS", "")
+    names.update(n.strip().lower() for n in extra.split(",") if n.strip())
+    return names
+
+
+def _split_host(value: str) -> str:
+    """Hostname part of a Host header value, without port or IPv6 brackets."""
+    value = (value or "").strip().lower()
+    if value.startswith("["):
+        end = value.find("]")
+        return value[1:end] if end > 0 else value
+    if value.count(":") == 1:
+        return value.split(":", 1)[0]
+    return value  # bare name, or a bare IPv6 literal
+
+
+def _host_allowed(value: str) -> bool:
+    import ipaddress
+
+    name = _split_host(value).rstrip(".")
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name.split("%", 1)[0])
+        return True
+    except ValueError:
+        pass
+    return name == "localhost" or name in _allowed_host_names()
+
+
+@aiohttp.web.middleware
+async def host_origin_middleware(request, handler):
+    """Defend against DNS rebinding and cross-site requests.
+
+    The Host header must name an IP literal, localhost or this machine; a rebinding
+    attack arrives with the attacker's domain there. State-changing requests and the
+    websocket upgrade must also be same-origin whenever the browser sends an Origin.
+    """
+    host = request.headers.get("Host", "")
+    if not _host_allowed(host):
+        return aiohttp.web.json_response({"error": "forbidden host"}, status=403)
+
+    origin = request.headers.get("Origin")
+    guarded = request.method in ("POST", "PUT", "PATCH", "DELETE") or (
+        request.headers.get("Upgrade", "").lower() == "websocket")
+    if origin is not None and guarded:
+        from urllib.parse import urlsplit
+
+        try:
+            origin_netloc = urlsplit(origin).netloc.lower()
+        except ValueError:
+            origin_netloc = ""
+        if origin_netloc != host.strip().lower():
+            return aiohttp.web.json_response({"error": "cross-origin request refused"}, status=403)
+    return await handler(request)
+
+
 class RemoteServer:
     """HTTP server wrapping aiohttp.web for remote control."""
 
@@ -894,7 +968,7 @@ class RemoteServer:
         # The body limit is high enough for a speed test upload; the middleware below
         # still rejects oversized JSON payloads on every other route.
         self._app = aiohttp.web.Application(
-            middlewares=[body_limit_middleware],
+            middlewares=[host_origin_middleware, body_limit_middleware],
             client_max_size=SPEED_MAX_BYTES + 1024,
         )
 
