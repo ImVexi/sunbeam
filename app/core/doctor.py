@@ -93,9 +93,7 @@ Runner = Callable[[Sequence[str], int], Tuple[int, str, str]]
 
 def _default_runner(argv: Sequence[str], timeout: int = 5) -> Tuple[int, str, str]:
     """Run a probe command with the C locale and a hard timeout."""
-    env = dict(os.environ)
-    env["LC_ALL"] = "C"
-    env["LANG"] = "C"
+    env = kscreen.doctor_env()  # LC_ALL=C, LANG=C, rest of the environment kept
     env["LANGUAGE"] = "C"
     try:
         done = subprocess.run(
