@@ -6,7 +6,7 @@ Button {
     property bool primary: false
     property bool danger: false
 
-    implicitHeight: 36
+    implicitHeight: 44
     implicitWidth: Math.max(88, label.implicitWidth + 32)
     padding: 0
     enabled: true

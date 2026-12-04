@@ -64,7 +64,7 @@ Rectangle {
 
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: 34
+                    implicitHeight: 44
                     radius: 7
                     color: sidebar.current === index ? controller.theme.surfaceAlt : "transparent"
                     border.color: sidebar.current === index ? controller.theme.border : "transparent"
@@ -100,7 +100,7 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 34
+            implicitHeight: 44
             radius: 7
             color: sidebar.current === 7 ? controller.theme.surfaceAlt : "transparent"
             border.color: sidebar.current === 7 ? controller.theme.border : "transparent"

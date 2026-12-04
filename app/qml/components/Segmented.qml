@@ -8,7 +8,7 @@ Rectangle {
     signal picked(string value)
 
     implicitWidth: layout.implicitWidth + 8
-    implicitHeight: 34
+    implicitHeight: 48
     radius: 8
     color: controller.theme.surfaceAlt
     border.color: controller.theme.border
@@ -17,8 +17,8 @@ Rectangle {
     RowLayout {
         id: layout
         anchors.fill: parent
-        anchors.margins: 3
-        spacing: 3
+        anchors.margins: 2
+        spacing: 2
 
         Repeater {
             model: segmented.options

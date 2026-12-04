@@ -7,11 +7,13 @@ Item {
     signal toggled(bool value)
 
     implicitWidth: 44
-    implicitHeight: 24
+    implicitHeight: 44
 
     Rectangle {
         id: track
-        anchors.fill: parent
+        width: 44
+        height: 24
+        anchors.centerIn: parent
         radius: 12
         color: toggle.checked ? controller.theme.accent : controller.theme.surfaceAlt
         border.color: toggle.checked ? controller.theme.accent : controller.theme.borderStrong
