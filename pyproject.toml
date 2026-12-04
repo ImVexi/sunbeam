@@ -19,6 +19,7 @@ test = ["pytest>=7.0.0", "pytest-asyncio>=0.23", "pytest-timeout>=2.1"]
 
 [project.scripts]
 sunbeam = "app.main:main"
+sunbeam-doctor = "app.core.doctor:main"
 
 [tool.setuptools]
 # The application is a flat package tree under app/; QML is data, not source, so it

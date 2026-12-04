@@ -1598,6 +1598,13 @@ def _install_panel_safety(app):
 
 def main():
     """Main entry point for the application."""
+    # `sunbeam doctor` is deliberately handled before any Qt import: it has to work
+    # over SSH and in a TTY-less bug report, where there is no display at all.
+    if len(sys.argv) > 1 and sys.argv[1] == "doctor":
+        from app.core.doctor import main as doctor_main
+
+        sys.exit(doctor_main(sys.argv[2:]))
+
     # Handle --self-check CLI flag (no GUI needed)
     if "--self-check" in sys.argv:
         try:

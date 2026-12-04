@@ -1,0 +1,8 @@
+Output: 1 eDP-1 0e2f4d8b-4f0e-4c5a-9b7d-2d4a1c6e8f01
+	enabled
+	connected
+	priority 1
+	Modes:  1:2560x1600@60.00*!  2:2560x1600@120.00  3:1920x1200@60.00  4:1600x1200@60.00
+	Geometry: 0,0 2560x1600
+	Scale: 1
+	replication source:0

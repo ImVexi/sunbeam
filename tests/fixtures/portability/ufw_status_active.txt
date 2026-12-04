@@ -1,0 +1,14 @@
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+47984/tcp                  ALLOW IN    Anywhere
+47989/tcp                  ALLOW IN    Anywhere
+47990/tcp                  ALLOW IN    Anywhere
+48010/tcp                  ALLOW IN    Anywhere
+47998:48000/udp            ALLOW IN    Anywhere
+47984/tcp (v6)             ALLOW IN    Anywhere (v6)
+47989/tcp (v6)             ALLOW IN    Anywhere (v6)
