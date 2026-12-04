@@ -512,6 +512,14 @@ class AppService:
             self._remove_leftover_vdisplay()
         except Exception:
             pass
+        # A killed app leaves hostapd, NAT rules and ip_forward behind. The cleanup lives
+        # in shared_ap; look it up at call time so this works with or without it.
+        stale = getattr(shared_ap, "reconcile_stale", None)
+        if callable(stale):
+            try:
+                stale()
+            except Exception as exc:
+                self._audit("service", "shared_ap.reconcile_failed", {"error": str(exc)})
         profile = self.touch_profile()
         reconcile = getattr(profile, "reconcile", None) or getattr(profile, "restore_if_stale", None)
         if reconcile is None:
