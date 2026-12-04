@@ -69,7 +69,7 @@ const STATE = {
   gestures: [{ zone: "left edge", fingers: 3, action: "next workspace", safe: true }],
 };
 
-function makeWindow({ authenticated }) {
+function makeWindow({ authenticated, state = STATE }) {
   const dom = new JSDOM(html, { url: "http://127.0.0.1:8787/", runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
   const calls = [];
@@ -82,7 +82,7 @@ function makeWindow({ authenticated }) {
     const target = String(url);
     if (target.includes("/api/state")) {
       if (!authenticated) return { status: 401, ok: false, json: async () => ({ ok: false }) };
-      return { status: 200, ok: true, json: async () => STATE };
+      return { status: 200, ok: true, json: async () => state };
     }
     if (target.includes("/api/command")) {
       return { status: 200, ok: true, json: async () => ({ ok: true, error: null, data: null }) };
@@ -305,7 +305,24 @@ async function run() {
     check("speed-test-error-message element exists", Boolean(doc.getElementById("speed-note")));
   }
 
-  // 8. Polling: 2 s floor, pauses when hidden, never overlaps, backs off on errors.
+  // 8. Missing dependencies from the environment probe reach the warnings card.
+  {
+    const warning = "sunshine is required for streaming but was not found. Install it with: sudo pacman -S sunshine";
+    const warned = { ...STATE, status: { ...STATE.status, warnings: [warning] } };
+    const { window } = makeWindow({ authenticated: true, state: warned });
+    await sleep(60);
+    const doc = window.document;
+    const card = doc.getElementById("warnings-card");
+    check("warnings card is visible when the backend reports one",
+      card && card.style.display !== "none");
+    const list = doc.getElementById("warnings-list");
+    check("warning carries the install hint",
+      Boolean(list) && list.textContent.includes("sudo pacman -S sunshine"),
+      list ? list.textContent : "no list");
+    check("warnings region is announced", card?.getAttribute("aria-live") === "polite");
+  }
+
+  // 9. Polling: 2 s floor, pauses when hidden, never overlaps, backs off on errors.
   {
     const { window, calls } = makeWindow({ authenticated: true });
     await sleep(60);

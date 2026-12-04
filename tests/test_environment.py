@@ -12,6 +12,8 @@ from app.core.environment import (
     WiFiInterfaceInfo,
     EnvironmentReport,
     probe_environment,
+    build_warnings,
+    install_hint,
     required_tools_for,
     render_text_report,
     to_json,
@@ -556,3 +558,86 @@ def test_child_process_env_drops_qt_platform(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     assert "QT_QPA_PLATFORM" not in _child_env()
     assert "PATH" in _child_env() or True  # other vars survive untouched
+
+
+def _report_with_tools(available: list[str], session: str = "wayland",
+                       distro: str = "CachyOS", outputs: int = 1) -> EnvironmentReport:
+    tools = {}
+    for tool in ("kscreen-doctor", "nmcli", "iw", "ethtool", "wl-copy", "sunshine",
+                 "vainfo", "ydotool", "pactl"):
+        tools[tool] = ToolStatus(name=tool, available=tool in available,
+                                 reason="" if tool in available else "Not found in PATH")
+    return EnvironmentReport(
+        session_type=session, desktop="KDE Plasma", distro=distro, kernel="6.12.1",
+        tools=tools, gpu=GPUInfo(), display_output_count=outputs,
+    )
+
+
+def test_missing_tool_warning_names_the_package_and_install_command():
+    report = _report_with_tools(available=["kscreen-doctor", "nmcli", "iw"])
+    warnings = build_warnings(report)
+
+    sunshine = [w for w in warnings if w.startswith("sunshine ")]
+    assert sunshine, warnings
+    assert "streaming" in sunshine[0]
+    assert "sudo pacman -S sunshine" in sunshine[0]
+
+
+def test_missing_tool_is_reported_once_for_all_the_features_it_breaks():
+    report = _report_with_tools(available=["sunshine", "kscreen-doctor"])
+    warnings = [w for w in build_warnings(report) if w.startswith("nmcli ")]
+    assert len(warnings) == 1
+    assert "display control" in warnings[0] and "the hotspot" in warnings[0]
+
+
+def test_fully_equipped_wayland_machine_has_no_tool_warnings():
+    report = _report_with_tools(available=["kscreen-doctor", "nmcli", "iw", "ethtool",
+                                           "wl-copy", "sunshine", "vainfo", "ydotool", "pactl"])
+    assert build_warnings(report) == []
+
+
+def test_x11_session_is_called_out():
+    report = _report_with_tools(
+        available=["kscreen-doctor", "nmcli", "iw", "sunshine", "vainfo"], session="x11")
+    warnings = build_warnings(report)
+    assert any("Wayland" in w for w in warnings), warnings
+
+
+def test_no_outputs_is_called_out_when_kscreen_can_answer():
+    report = _report_with_tools(available=["kscreen-doctor", "nmcli", "iw"], outputs=0)
+    assert any("No display outputs" in w for w in build_warnings(report))
+
+
+@pytest.mark.parametrize("distro,expected", [
+    ("CachyOS", "sudo pacman -S sunshine"),
+    ("Ubuntu 24.04", "sudo apt install sunshine"),
+    ("Fedora 41", "sudo dnf install sunshine"),
+    ("Slackware", "install the 'sunshine' package with your package manager"),
+])
+def test_install_hint_follows_the_distro(distro, expected):
+    assert install_hint("sunshine", distro) == expected
+
+
+def test_legacy_cached_report_gets_warnings_rebuilt():
+    """Caches written before warnings existed must not stay silent forever."""
+    cached = {
+        "session_type": "wayland", "desktop": "KDE Plasma", "distro": "CachyOS",
+        "kernel": "6.12.1", "warnings": [],
+        "tools": {"sunshine": {"name": "sunshine", "available": False,
+                               "path": None, "version": None, "reason": "Not found"}},
+        "wifi_interfaces": [],
+        "gpu": {"vendor": "UNAVAILABLE", "driver": "UNAVAILABLE", "vaapi_h264": False,
+                "vaapi_hevc": False, "vaapi_av1": False, "reason": "No GPU detected"},
+        "display_outputs": [], "display_output_count": 0,
+    }
+    report = from_json(json.dumps(cached))
+    assert any("sunshine" in w and "pacman" in w for w in report.warnings)
+
+
+def test_probe_populates_warnings_when_tools_are_missing():
+    def mock_runner(cmd):
+        return ""
+
+    report = probe_environment(runner=mock_runner, read_path=lambda path: "")
+    assert report.warnings
+    assert any("sunshine" in warning for warning in report.warnings)
