@@ -1,76 +1,81 @@
 # Maintainer: Vex
 pkgname=sunbeam
-pkgver=1.0.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc="Sunbeam - Display an iPad as a secondary screen on KDE Plasma"
-arch=('x86_64')
-url="https://github.com/vex/sunbeam"
-license=('GPL3')
-depends=('python>=3.11' 'pyside6' 'kscreen' 'kdeplasma-addons' 'kwin' 'ufw')
-makedepends=('git' 'python-build' 'python-installer' 'python-wheel')
-optdepends=()
+pkgdesc="Display an iPad as a secondary screen on KDE Plasma"
+arch=('any')
+url="https://github.com/ImVexi/sunbeam"
+license=('GPL-3.0-only')
+# Runtime tools the code actually invokes:
+#   nmcli (NetworkManager), iw, kscreen-doctor (kscreen), KWin/Krfb for the virtual
+#   output, qdbus6 (qt6-tools) for gesture shortcuts, kreadconfig6 (kconfig) for
+#   touch profiles, iproute2 for `ss`/`ip`, util-linux for `flock`, sudo for the
+#   narrow display helper.
+# Sunshine is not in the Arch repositories (AUR only), and ufw/hostapd/dnsmasq are
+# optional per-feature, so they belong in optdepends rather than hard dependencies.
+depends=(
+    'python>=3.10'
+    'pyside6'
+    'python-aiohttp'
+    'networkmanager'
+    'iw'
+    'kscreen'
+    'kwin'
+    'krfb'
+    'qt6-tools'
+    'kconfig'
+    'iproute2'
+    'util-linux'
+    'sudo'
+)
+makedepends=('git' 'python-build' 'python-installer' 'python-wheel' 'python-setuptools')
+optdepends=(
+    'sunshine: Moonlight streaming server (AUR)'
+    'ufw: automatic firewall rules for the USB/hotspot client subnets'
+    'hostapd: shared access point mode'
+    'dnsmasq: DHCP/DNS for the shared access point'
+    'libva-utils: vainfo encoder diagnostics'
+    'pipewire: audio routing (pw-dump)'
+)
 provides=("${pkgname}")
 conflicts=()
 replaces=()
-backup=()
-options=()
-install=
-changelog=
 
-source=()
-noextract=()
-md5sums=()
-validpgpsigs=()
+# Build from the actual application branch. The previous PKGBUILD had an empty
+# source=(), so $srcdir was never populated and package() silently installed nothing.
+source=("git+https://github.com/ImVexi/sunbeam.git#branch=host-app")
+sha256sums=('SKIP')
 
-prepare() {
-    true
+pkgver() {
+    cd "${srcdir}/${pkgname}"
+    local base
+    base=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' pyproject.toml | head -n1)
+    printf '%s.r%s.g%s' "${base:-0}" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 build() {
-    true
+    cd "${srcdir}/${pkgname}"
+    # Build the same wheel pyproject.toml defines; its [project.scripts] entry point
+    # is what installs /usr/bin/sunbeam, so there is no hand-written launcher to get
+    # the import path wrong (the old launcher imported a module that never existed).
+    python -m build --wheel --no-isolation
 }
 
 check() {
+    # The upstream test suite needs pytest/PySide6/aiohttp and a display-capable
+    # environment; Arch's check() is not the right place to bootstrap that.
     true
 }
 
 package() {
-    # Create application directory
-    mkdir -p "${pkgdir}/usr/lib/sunbeam"
-    
-    # Install application files
-    # Assuming source tree has app files in src/ directory
-    if [ -d "src" ]; then
-        cp -r src/* "${pkgdir}/usr/lib/sunbeam/" || true
-    fi
-    
-    # Install launcher script
-    mkdir -p "${pkgdir}/usr/bin"
-    install -Dm755 /dev/stdin "${pkgdir}/usr/bin/sunbeam" << 'EOF'
-#!/usr/bin/env python3
-"""Sunbeam launcher"""
-import sys
-import os
+    cd "${srcdir}/${pkgname}"
 
-# Add the app library to the path
-sys.path.insert(0, '/usr/lib/sunbeam')
+    python -m installer --destdir="${pkgdir}" dist/*.whl
 
-# Import and run the main application
-from main import main
+    # The helper is tracked by pacman under /usr/lib (the old /usr/local/lib path was
+    # invisible to pacman -R). Its sudoers grant must name this exact path.
+    install -Dm755 packaging/display-priv "${pkgdir}/usr/lib/sunbeam/display-priv"
 
-if __name__ == '__main__':
-    sys.exit(main())
-EOF
-    
-    # Install the privileged display helper and its exact-command sudoers grant.
-    # The grant is generated per machine by packaging/install.sh; a package cannot know
-    # which connectors exist on the target, so it ships the helper and a post-install
-    # step writes the rule.
-    install -Dm755 "${srcdir}/${pkgname}/packaging/display-priv" \
-        "${pkgdir}/usr/local/lib/sunbeam/display-priv"
-
-    # Install desktop file
-    mkdir -p "${pkgdir}/usr/share/applications"
     install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/sunbeam.desktop" << 'EOF'
 [Desktop Entry]
 Version=1.0
@@ -82,6 +87,20 @@ Exec=sunbeam
 Terminal=false
 Categories=Utility;KDE;
 Keywords=iPad;screen;display;mirror;
-X-KDE-Protocols=
+EOF
+
+    # A package cannot know which connectors the target machine has, and shipping a
+    # wildcard sudoers rule would defeat the helper's whole purpose. Install an
+    # example; the administrator adds the exact connector/backlight lines after
+    # checking /sys/class/drm and /sys/class/backlight.
+    install -Dm644 /dev/stdin "${pkgdir}/usr/share/doc/sunbeam/sudoers.example" << 'EOF'
+# Example only. Replace USER and the connector/backlight names with the ones this
+# machine actually has (ls /sys/class/drm /sys/class/backlight), then:
+#   sudo visudo -cf /etc/sudoers.d/sunbeam-display
+# Exact command lines, no wildcards.
+USER ALL=(root) NOPASSWD: /usr/lib/sunbeam/display-priv connector eDP-1 on, \
+    /usr/lib/sunbeam/display-priv connector eDP-1 off, \
+    /usr/lib/sunbeam/display-priv backlight 0, \
+    /usr/lib/sunbeam/display-priv backlight 4
 EOF
 }
