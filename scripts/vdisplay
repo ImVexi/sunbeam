@@ -40,7 +40,8 @@ find_wayland_display() {
 WAYLAND_DISPLAY="$(find_wayland_display || true)"
 # Keep a value even when there is no socket yet (boot): callers test for the socket.
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
-export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+export DBUS_SESSION_BUS_ADDRESS
 
 strip() { sed 's/\x1b\[[0-9;]*m//g'; }
 kdo() { kscreen-doctor "$@" 2>/dev/null | strip; }
@@ -267,8 +268,8 @@ called_by_sunshine() {
     # Sunshine runs the prep command through a shell, so the ancestor chain is
     # bash -> sunshine -> systemd. Restarting Sunshine from inside its own prep command
     # terminates the connection that prep exists to serve.
-    local pid="$PPID" i
-    for i in 1 2 3 4; do
+    local pid="$PPID"
+    for _ in 1 2 3 4; do
         [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null || return 1
         case "$(ps -o comm= -p "$pid" 2>/dev/null)" in
             *sunshine*) return 0 ;;
@@ -540,7 +541,7 @@ kde_profile_off() {
 }
 
 apply_layout() {
-    local v p mode pw vw
+    local v p mode pw
     v="$(vname)"; p="$(panel)"
     mode="$(conf_get mode)"; mode="${mode:-extended}"
     [ -n "$v" ] || { echo "no virtual output" >&2; return 1; }
