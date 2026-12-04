@@ -173,6 +173,20 @@ fi
 echo ""
 echo "Phase 2: Removing system-level files..."
 
+# If solo mode left the laptop panel switched off, light it again while the helper and
+# its sudoers grant still exist; afterwards nothing could.
+PANEL_RECORD="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vd-panel.state"
+if [[ -f "$PANEL_RECORD" ]]; then
+  echo -ne "Restoring the laptop panel (undo record found)... "
+  if [[ -x "${HOME}/.local/bin/vdisplay" ]] && "${HOME}/.local/bin/vdisplay" panel-restore >/dev/null 2>&1; then
+    echo -e "${GREEN}✓${NC}"
+  else
+    echo -e "${RED}✗${NC}"
+    echo -e "${YELLOW}Warning: could not restore the panel; it may still be dark. Record kept at ${PANEL_RECORD}.${NC}" >&2
+    echo -e "${YELLOW}panel may still be dark: run 'vdisplay panel-restore' or reboot.${NC}" >&2
+  fi
+fi
+
 # Remove the live firewall rules before deleting the script that knows how to do it.
 if [[ -x "$FIREWALL_SCRIPT" ]]; then
   echo -ne "Removing sunbeam ufw rules... "

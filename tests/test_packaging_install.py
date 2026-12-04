@@ -598,6 +598,52 @@ def test_uninstall_reverts_everything_and_keeps_sunshine(tmp_path: Path) -> None
     assert not any("sunshine" in call for call in calls), calls
 
 
+def _fake_vdisplay(home: Path, tmp_path: Path, rc: int) -> Path:
+    vd = home / ".local/bin/vdisplay"
+    vd.parent.mkdir(parents=True, exist_ok=True)
+    # Record whether the sudoers grant still existed when it ran.
+    vd.write_text(
+        "#!/bin/sh\necho \"$@\" >> \"%s\"\n"
+        "[ -e \"%s\" ] && echo granted >> \"%s\"\nexit %d\n"
+        % (tmp_path / "vd.log", tmp_path / "system/etc/sudoers.d/sunbeam-display", tmp_path / "vd.log", rc)
+    )
+    vd.chmod(0o755)
+    return vd
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="removes a test root-owned layout")
+def test_uninstall_restores_panel_before_removing_grant(tmp_path: Path) -> None:
+    env, home, system, log = _make_uninstall_layout(tmp_path)
+    _fake_vdisplay(home, tmp_path, 0)
+    state = home / ".config/sunshine/vd-panel.state"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("drm=card0-eDP-1\n")
+    result = _run(["bash", UNINSTALL], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "vd.log").read_text().split() == ["panel-restore", "granted"]
+    assert not (system / "etc/sudoers.d/sunbeam-display").exists()
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="removes a test root-owned layout")
+def test_uninstall_warns_when_panel_restore_fails(tmp_path: Path) -> None:
+    env, home, system, log = _make_uninstall_layout(tmp_path)
+    _fake_vdisplay(home, tmp_path, 1)
+    state = home / ".config/sunshine/vd-panel.state"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("drm=card0-eDP-1\n")
+    result = _run(["bash", UNINSTALL], env)
+    assert "panel may still be dark" in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="removes a test root-owned layout")
+def test_uninstall_skips_restore_without_record(tmp_path: Path) -> None:
+    env, home, system, log = _make_uninstall_layout(tmp_path)
+    _fake_vdisplay(home, tmp_path, 0)
+    result = _run(["bash", UNINSTALL], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (tmp_path / "vd.log").exists()
+
+
 @pytest.mark.skipif(os.geteuid() != 0, reason="removes a test root-owned layout")
 def test_uninstall_uses_noninteractive_sudo_for_root_paths(tmp_path: Path) -> None:
     # Root can stat everything, so the failure mode (sudo cannot prompt, so `test -e`
