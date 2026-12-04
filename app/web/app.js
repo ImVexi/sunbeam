@@ -1213,6 +1213,7 @@ const app = {
   editHotspot(payload) {
     this.hotspotDraft = { ...(this.hotspotDraft || {}), ...payload };
     this.hotspotDirty = true;
+    this.hotspotError = null;
     this.renderHotspotApplyState();
   },
 
@@ -1222,8 +1223,14 @@ const app = {
     if (!btn || !note) return;
     const dirty = !!this.hotspotDirty;
     btn.disabled = !dirty || !!this.hotspotApplying;
+    note.classList.toggle('rejected', false);
     if (this.hotspotApplying) {
       note.textContent = 'Applying… the access point restarts.';
+    } else if (this.hotspotError) {
+      // Stays on screen until the settings change. A toast is gone in three seconds, and
+      // "it did not work" without the reason is the same as saying nothing.
+      note.textContent = `Rejected — ${this.hotspotError}`;
+      note.classList.toggle('rejected', true);
     } else if (dirty) {
       const keys = Object.keys(this.hotspotDraft || {});
       note.textContent = `Unsaved: ${keys.join(', ')}`;
@@ -1240,8 +1247,10 @@ const app = {
     this.hotspotApplying = true;
     this.renderHotspotApplyState();
 
+    this.hotspotError = null;
     const saved = await this.postCommand('network.hotspot_config', payload);
     if (saved && saved.ok === false) {
+      this.hotspotError = saved.error || 'the app refused these settings';
       this.hotspotApplying = false;
       this.renderHotspotApplyState();
       return;
@@ -1249,7 +1258,15 @@ const app = {
     // The config alone never reaches the radio: the connection has to be rebuilt for
     // SSID, channel or width to take effect.
     if (wasRunning) {
-      await this.postCommand('network.hotspot_mode', { mode: payload.mode || 'dedicated' });
+      const started = await this.postCommand('network.hotspot_mode', { mode: payload.mode || 'dedicated' });
+      if (started && started.ok === false) {
+        // The radio talks back here, not the config save: this is where a width or a
+        // channel the card will not accept is rejected.
+        this.hotspotError = started.error || 'the radio refused these settings';
+        this.hotspotApplying = false;
+        this.renderHotspotApplyState();
+        return;
+      }
     }
     this.hotspotDirty = false;
     this.hotspotDraft = {};

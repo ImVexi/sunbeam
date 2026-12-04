@@ -1564,7 +1564,10 @@ class AppService:
             message = str(error)
             if restored:
                 message += f" The previous mode ('{previous}') was restored."
-            raise RuntimeError(message) from error
+            # ServiceError, not RuntimeError: only this one keeps its text. Anything else
+            # is reported to the client as a generic failure, and "the command failed" is
+            # exactly the answer that sends someone back to the same dropdown.
+            raise ServiceError(message) from error
 
         self._network_config = hotspot_plan.HotspotConfig.from_dict(
             {**config.to_dict(), "mode": mode})

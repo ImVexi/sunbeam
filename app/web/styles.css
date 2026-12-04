@@ -1812,3 +1812,8 @@ table tbody tr:hover {
 .pair-banner { flex-direction: column; align-items: stretch; gap: 0.5rem; }
 .pair-banner .touch-banner-text { min-width: 0; }
 .pair-banner-actions { display: flex; gap: 0.5rem; align-items: center; }
+
+/* A refusal that stays put: the reason is the whole point of the message. */
+.note-line.rejected {
+  color: #ff6b6b;
+}

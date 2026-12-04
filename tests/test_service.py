@@ -340,10 +340,12 @@ def test_hotspot_mode_off_stops_everything():
 
 def test_failed_shared_mode_restores_the_previous_one():
     """A DFS refusal must not leave the machine with no access point at all."""
+    from app.core.service import ServiceError
+
     service, calls = _mode_service(mode="dedicated", shared_ok=False)
     try:
         service._network_hotspot_mode({"mode": "shared"})
-    except RuntimeError as error:
+    except ServiceError as error:
         assert "restored" in str(error)
         assert "DFS" in str(error)
     else:
