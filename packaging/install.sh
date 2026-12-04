@@ -651,21 +651,56 @@ install_firewall_rules() {
         return 0
     fi
 
+    # The firewall is optional: any failure below removes what this step created,
+    # warns, and lets the rest of the install continue.
     log_info "Installing firewall rules (needs sudo)..."
-    if [[ ! -e "${FIREWALL_SCRIPT}" ]]; then
-        CREATED_FIREWALL_SCRIPT=true
-    fi
-    sudo install -m 0755 "${script_src}" "${FIREWALL_SCRIPT}" || return 1
-    if [[ ! -e "${FIREWALL_HOOK}" ]]; then
-        CREATED_FIREWALL_HOOK=true
-    fi
-    sudo install -m 0755 -o root -g root "${hook_src}" "${FIREWALL_HOOK}" || return 1
-    sudo "${FIREWALL_SCRIPT}" || {
-        log_warn "firewall script reported an error"
-        return 1
-    }
+    local fw_dir hook_dir created_script=false created_hook=false rc=0
+    fw_dir="$(dirname "${FIREWALL_SCRIPT}")"
+    hook_dir="$(dirname "${FIREWALL_HOOK}")"
 
-    log_info "Firewall rules installed; they reassert themselves on every link change"
+    if ! sudo install -d -m 0755 "${fw_dir}"; then
+        log_warn "Could not create ${fw_dir}; skipping firewall rules"
+        return 0
+    fi
+    [[ -e "${FIREWALL_SCRIPT}" ]] || created_script=true
+    if ! sudo install -m 0755 "${script_src}" "${FIREWALL_SCRIPT}"; then
+        log_warn "Could not install ${FIREWALL_SCRIPT}; skipping firewall rules"
+        [[ "${created_script}" == true ]] && sudo rm -f "${FIREWALL_SCRIPT}" 2>/dev/null
+        return 0
+    fi
+    [[ "${created_script}" == true ]] && CREATED_FIREWALL_SCRIPT=true
+
+    # The hook only makes sense where NetworkManager's dispatcher exists.
+    if [[ -d "${hook_dir}" ]]; then
+        [[ -e "${FIREWALL_HOOK}" ]] || created_hook=true
+        if sudo install -m 0755 -o root -g root "${hook_src}" "${FIREWALL_HOOK}"; then
+            [[ "${created_hook}" == true ]] && CREATED_FIREWALL_HOOK=true
+        else
+            log_warn "Could not install ${FIREWALL_HOOK}; rules will not re-apply on link changes"
+            [[ "${created_hook}" == true ]] && sudo rm -f "${FIREWALL_HOOK}" 2>/dev/null
+        fi
+    else
+        log_warn "${hook_dir} not found (NetworkManager missing?); skipping the link-change hook"
+    fi
+
+    sudo "${FIREWALL_SCRIPT}" || rc=$?
+    case "${rc}" in
+        0)
+            log_info "Firewall rules installed"
+            ;;
+        2)
+            log_warn "Firewall rules were NOT applied (ufw unavailable or inactive); skipped"
+            ;;
+        *)
+            log_warn "Firewall script failed (rc=${rc}); continuing without firewall rules"
+            ;;
+    esac
+    if [[ "${rc}" -ne 0 && "${CREATED_FIREWALL_HOOK}" == true ]]; then
+        sudo rm -f "${FIREWALL_HOOK}" 2>/dev/null; CREATED_FIREWALL_HOOK=false
+    fi
+    if [[ "${rc}" -ne 0 && "${CREATED_FIREWALL_SCRIPT}" == true ]]; then
+        sudo rm -f "${FIREWALL_SCRIPT}" 2>/dev/null; CREATED_FIREWALL_SCRIPT=false
+    fi
     return 0
 }
 
@@ -1091,11 +1126,8 @@ _do_install() {
     # to leave ufw openings and a live dispatcher hook with no application behind them.
     begin_system_phase
 
-    if ! install_firewall_rules; then
-        log_error "Firewall installation failed"
-        rollback_system_changes
-        return 1
-    fi
+    # Optional: install_firewall_rules warns and returns 0 on any failure.
+    install_firewall_rules || log_warn "Firewall step reported an error; continuing"
 
     # Privileged helper for solo mode; without it the panel cannot be switched off.
     if ! install_display_privilege; then

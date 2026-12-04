@@ -745,7 +745,7 @@ def test_firewall_firewalld_skips_with_message(tmp_path: Path) -> None:
     env = _base_env(tmp_path, bin_dir)
     env["SUNBEAM_FW_LOCK"] = str(tmp_path / "run/lock")
     result = _run(["bash", FIREWALL], env)
-    assert result.returncode == 0
+    assert result.returncode == 2  # skipped: nothing applied
     assert "firewalld" in result.stdout + result.stderr
     assert "does not manage" in result.stdout + result.stderr
 
@@ -925,3 +925,74 @@ rollback_user_changes
 def test_do_install_wires_user_rollback() -> None:
     text = INSTALL.read_text(encoding="utf-8")
     assert "rollback_user_changes" in text.split("do_install() {", 1)[1].split("_do_install() {", 1)[0]
+
+
+# ---------------------------------------------------------------------------
+# Optional firewall step
+# ---------------------------------------------------------------------------
+
+def _fw_install_env(tmp_path: Path, ufw_rc: int | None, with_nm: bool) -> tuple[dict, Path]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _sudo_stub(bin_dir)
+    if ufw_rc is not None:
+        _write(bin_dir / "ufw", f"#!/bin/sh\n[ \"$1\" = status ] && exit {ufw_rc}\nexit 0\n")
+    home = tmp_path / "home"
+    home.mkdir()
+    system = tmp_path / "system"  # deliberately empty: no usr/local/sbin
+    system.mkdir()
+    if with_nm:
+        (system / "etc/NetworkManager/dispatcher.d").mkdir(parents=True)
+    env = _base_env(tmp_path, bin_dir, home)
+    env["SUNBEAM_SYSTEM_ROOT"] = str(system)
+    env["SUNBEAM_ALLOW_ROOT"] = "1"
+    env["SUNBEAM_FW_LOCK"] = str(tmp_path / "run/lock")
+    return env, system
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="installs root-owned files")
+def test_firewall_install_creates_sbin_and_skips_hook_without_networkmanager(tmp_path: Path) -> None:
+    env, system = _fw_install_env(tmp_path, ufw_rc=0, with_nm=False)
+    result = _source(INSTALL, "install_firewall_rules", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (system / "usr/local/sbin/sunbeam-firewall").is_file()
+    assert not (system / "etc/NetworkManager").exists()
+    assert "Firewall rules installed" in result.stdout
+    assert "skipping the link-change hook" in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="installs root-owned files")
+def test_firewall_install_installs_hook_when_networkmanager_present(tmp_path: Path) -> None:
+    env, system = _fw_install_env(tmp_path, ufw_rc=0, with_nm=True)
+    result = _source(INSTALL, "install_firewall_rules", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (system / "etc/NetworkManager/dispatcher.d/90-sunbeam-firewall").is_file()
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="installs root-owned files")
+def test_firewall_not_claimed_installed_when_ufw_unusable(tmp_path: Path) -> None:
+    env, system = _fw_install_env(tmp_path, ufw_rc=1, with_nm=True)
+    result = _source(INSTALL, "install_firewall_rules", env)
+    assert result.returncode == 0, result.stdout + result.stderr  # optional step
+    out = result.stdout + result.stderr
+    assert "Firewall rules installed" not in out
+    assert "NOT applied" in out
+    # nothing left behind by a skipped step
+    assert not (system / "usr/local/sbin/sunbeam-firewall").exists()
+    assert not (system / "etc/NetworkManager/dispatcher.d/90-sunbeam-firewall").exists()
+
+
+def test_firewall_script_exit_codes(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write(bin_dir / "ufw", "#!/bin/sh\nexit 1\n")
+    env = _base_env(tmp_path, bin_dir)
+    env["SUNBEAM_FW_LOCK"] = str(tmp_path / "run/lock")
+    assert _run(["bash", FIREWALL], env).returncode == 2
+
+
+def test_firewall_failure_never_aborts_install() -> None:
+    text = INSTALL.read_text(encoding="utf-8")
+    body = text.split("begin_system_phase\n", 2)[-1]
+    assert "Firewall installation failed" not in text
+    assert "install_firewall_rules ||" in body

@@ -21,6 +21,9 @@
 #      actually missing.
 #
 # Usage: sunbeam-firewall [--remove]
+#
+# Exit status: 0 = rules applied (or removed); 2 = skipped, nothing was applied
+# (no ufw, ufw unusable, lock unavailable); 64 = usage error.
 set -u
 
 USB_NET="10.42.1.0/24"
@@ -34,7 +37,7 @@ case "${1:-}" in
     --remove|remove) MODE="remove" ;;
     *)
         echo "usage: $0 [--remove]" >&2
-        exit 2
+        exit 64
         ;;
 esac
 
@@ -47,21 +50,25 @@ if ! command -v ufw >/dev/null 2>&1; then
         echo "sunbeam-firewall: ufw not found; no firewall changes made." >&2
     fi
     # Missing firewall manager is not an install failure: the app still works on a
-    # host whose firewall is managed elsewhere.
-    exit 0
+    # host whose firewall is managed elsewhere. Exit 2 tells the installer that
+    # nothing was applied, so it does not claim otherwise.
+    exit 2
 fi
 
-ufw status >/dev/null 2>&1 || exit 0
+if ! ufw status >/dev/null 2>&1; then
+    echo "sunbeam-firewall: ufw is not usable here; no firewall changes made." >&2
+    exit 2
+fi
 current=$(ufw status 2>/dev/null)
 
 # Serialize the dispatcher and the installer. The lock path is overridable only so
 # the test suite can run without touching /run.
 LOCK_FILE="${SUNBEAM_FW_LOCK:-/run/sunbeam-firewall.lock}"
 if ! mkdir -p "$(dirname "${LOCK_FILE}")" 2>/dev/null; then
-    exit 0
+    exit 2
 fi
-exec 9>"${LOCK_FILE}" || exit 0
-flock -w 5 9 || exit 0
+exec 9>"${LOCK_FILE}" || exit 2
+flock -w 5 9 || exit 2
 
 present() {  # port/proto  source
     local port="$1" source="$2"
