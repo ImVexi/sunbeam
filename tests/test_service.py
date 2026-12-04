@@ -703,3 +703,22 @@ def test_leftover_removal_defers_to_the_shell_guard(tmp_path, monkeypatch):
     log = tmp_path / "audit.log"
     entries = [line for line in log.read_text().splitlines() if line.strip()] if log.exists() else []
     assert not [e for e in entries if '"vdisplay.removed"' in e]
+
+
+def test_hotspot_mode_off_not_saved_while_ap_still_beaconing():
+    import pytest
+    from types import SimpleNamespace
+    from app.core.service import AppService, ServiceError
+
+    svc = AppService.__new__(AppService)
+    svc._network_config = SimpleNamespace(mode="dedicated", ssid="S", password="p+++++++",
+                                          to_dict=lambda: {"mode": "dedicated"})
+    svc.shared = SimpleNamespace(stop=lambda quiet=False: None)
+    svc._hotspot_disable = lambda payload: {"active": True}
+    saved = []
+    svc._save_network_config = lambda: saved.append(1)
+    svc._network_hotspot_start = lambda payload: None
+    with pytest.raises(ServiceError) as err:
+        svc._network_hotspot_mode({"mode": "off"})
+    assert "still broadcasting" in str(err.value)
+    assert not saved

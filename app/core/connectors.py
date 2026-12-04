@@ -22,6 +22,7 @@ the app itself never runs as root (see ``CONNECTOR_HELPER``).
 from __future__ import annotations
 
 import os
+import subprocess
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Sequence
 
@@ -194,3 +195,128 @@ def verify_state(
     if power != wanted_power:
         return False, f"{name} {connector.status} but bl_power={power}, expected {wanted_power}"
     return True, f"{name} {connector.status}, backlight bl_power={power}"
+
+
+# --- persisted undo record ---------------------------------------------------
+#
+# Switching a panel off without writing down how to put it back is how a crash leaves
+# the laptop dark. The record is the same file scripts/vdisplay uses (vd-panel.state),
+# so the guard timer, `vdisplay stop` and the app's own startup all share one source of
+# truth. It is written BEFORE the first privileged write and removed only after the
+# machine has been read back and shows the panel lit.
+
+def undo_path() -> str:
+    override = os.environ.get("SUNBEAM_PANEL_STATE")
+    if override:
+        return override
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "sunshine", "vd-panel.state")
+
+
+def first_backlight(backlight_root: str = "/sys/class/backlight") -> str:
+    try:
+        for entry in sorted(os.listdir(backlight_root)):
+            if os.path.isdir(os.path.join(backlight_root, entry)):
+                return entry
+    except OSError:
+        pass
+    return ""
+
+
+def record_undo(
+    name: str,
+    connectors: Optional[Sequence[Connector]] = None,
+    backlight_root: str = "/sys/class/backlight",
+    path: Optional[str] = None,
+) -> str:
+    """Persist what has to be put back. Raises OSError if it cannot be written."""
+    path = path or undo_path()
+    connectors = list(connectors if connectors is not None else scan_connectors())
+    target = find(connectors, name)
+    drm = os.path.basename(target.sysfs) if target is not None else f"card0-{name}"
+    lines = [f"drm={drm}"]
+    bl = first_backlight(backlight_root) if (target is None or target.is_internal) else ""
+    if bl:
+        lines.append(f"bl={bl}")
+    lines.append(f"pid={os.getpid()}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+    return path
+
+
+def read_undo(path: Optional[str] = None) -> dict:
+    record: dict = {}
+    try:
+        with open(path or undo_path(), "r", encoding="utf-8") as handle:
+            for line in handle:
+                key, sep, value = line.strip().partition("=")
+                if sep:
+                    record[key] = value
+    except OSError:
+        return {}
+    return record
+
+
+def clear_undo(path: Optional[str] = None) -> None:
+    try:
+        os.unlink(path or undo_path())
+    except OSError:
+        pass
+
+
+def run_helper(argv: Sequence[str], runner=None, timeout: int = 15, alts=()) -> bool:
+    """Run one privileged helper call, then any explicit alternates.
+
+    Only the exit status of the *attempt* is reported here; callers still read the
+    machine back, because an exit status alone proves nothing.
+    """
+    runner = runner or subprocess.run
+    candidates = [list(argv)]
+    candidates.extend(list(a) for a in alts)
+    for candidate in candidates:
+        try:
+            result = runner(candidate, capture_output=True, text=True, timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if getattr(result, "returncode", 1) == 0:
+            return True
+    return False
+
+
+def restore_panel(
+    runner=None,
+    helper: str = CONNECTOR_HELPER,
+    drm_root: str = "/sys/class/drm",
+    backlight_root: str = "/sys/class/backlight",
+    path: Optional[str] = None,
+) -> tuple[bool, str]:
+    """Undo a recorded panel-off. The record survives unless the panel is verifiably lit."""
+    runner = runner or subprocess.run
+    record = read_undo(path)
+    if not record.get("drm"):
+        return True, "nothing recorded"
+    drm = record["drm"]
+    name = drm.split("-", 1)[1] if "-" in drm else drm
+    bl = record.get("bl", "")
+    # Card-qualified name first (unambiguous on hybrid GPUs), plain name second; the
+    # read-back below is the judge.
+    run_helper(argv_set_status(drm, ON, helper), runner, alts=[argv_set_status(name, ON, helper)])
+    if bl:
+        run_helper(
+            ["sudo", "-n", helper, "backlight", bl, "0"],
+            runner,
+            alts=[["sudo", "-n", helper, "backlight", "0"]],
+        )
+    status = _read(os.path.join(drm_root, drm, "status"))
+    power = _read(os.path.join(backlight_root, bl, "bl_power")) if bl else ""
+    if status != "connected":
+        return False, f"{drm} status={status or 'unreadable'} after restore; record kept"
+    if bl and power not in ("", "0"):
+        return False, f"{bl} bl_power={power} after restore; record kept"
+    clear_undo(path)
+    return True, f"{drm} restored"
