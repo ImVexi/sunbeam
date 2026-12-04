@@ -22,10 +22,11 @@ class StubService:
     def state(self):
         import threading
         self.state_calls += 1
+        n = self.state_calls  # snapshot taken when the build starts
         self.state_threads.append(threading.current_thread())
         if self.state_delay:
             time.sleep(self.state_delay)
-        return {"n": self.state_calls}
+        return {"n": n}
 
     def describe_commands(self):
         return [{"name": "noop"}]
@@ -281,3 +282,26 @@ async def test_idle_failure_entries_are_pruned(srv, monkeypatch):
     srv._pair_failures["1.2.3.4"] = [time.time() - 1000]
     srv._pair_failures_for("5.6.7.8")
     assert "1.2.3.4" not in srv._pair_failures
+
+
+@pytest.mark.asyncio
+async def test_fresh_state_does_not_join_prebuild_started_before_command(srv, service):
+    service.state_delay = 0.3
+    old = asyncio.ensure_future(srv.state_async())
+    await asyncio.sleep(0.05)  # build in flight, started pre-command
+    service.state_delay = 0.0
+    fresh = await srv._fresh_state()
+    stale = await old
+    assert fresh["n"] > stale["n"]
+    assert (await srv.state_async())["n"] == fresh["n"]  # stale result not cached over it
+
+
+@pytest.mark.asyncio
+async def test_http_command_invalidates_state_cache(srv, service):
+    token = await _pair(srv)
+    before = await srv.state_async()
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/command"), json={"name": "noop"},
+                          headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 200
+    assert (await srv.state_async())["n"] > before["n"]

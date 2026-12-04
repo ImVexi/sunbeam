@@ -36,6 +36,7 @@ import logging
 import mimetypes
 import os
 import secrets
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -208,6 +209,7 @@ class RemoteServer:
         # single sub-builder raised.
         self._last_state: dict = {}
         self._state_cache: Optional[dict] = None
+        self._state_gen = 0
         self._state_cache_at = 0.0
         self._state_task: Optional[asyncio.Future] = None
         self._state_error: Optional[str] = None
@@ -358,20 +360,26 @@ class RemoteServer:
         if self._state_cache is not None and \
                 time.monotonic() - self._state_cache_at < self.STATE_CACHE_SECONDS:
             return self._state_cache
+        gen = self._state_gen
         task = self._state_task
-        if task is None or task.done():
-            task = asyncio.ensure_future(self._build_state())
+        if task is None or task.done() or getattr(task, "_sunbeam_gen", gen) != gen:
+            # No build, or the one in flight started before a command changed things.
+            task = asyncio.ensure_future(self._build_state(gen))
+            task._sunbeam_gen = gen  # type: ignore[attr-defined]
             self._state_task = task
         return await asyncio.shield(task)
 
-    async def _build_state(self) -> dict:
+    async def _build_state(self, gen: int) -> dict:
         try:
             state = await asyncio.to_thread(self._safe_state)
-            self._state_cache = state
-            self._state_cache_at = time.monotonic()
+            if gen == self._state_gen:  # a build older than the last command is not cached
+                self._state_cache = state
+                self._state_cache_at = time.monotonic()
             return state
         finally:
-            self._state_task = None
+            current = self._state_task
+            if current is not None and getattr(current, "_sunbeam_gen", gen) == gen:
+                self._state_task = None
 
     @staticmethod
     async def _json_object(request: aiohttp.web.Request) -> dict:
@@ -409,6 +417,7 @@ class RemoteServer:
         # tens of seconds while hostapd waits on a regulatory check; running it inline
         # froze every other request, so the page could not even ask what happened.
         result = await asyncio.to_thread(self.service.execute, name, payload, actor=client["name"])
+        self._invalidate_state()
         return aiohttp.web.json_response(result)
 
     async def _handle_commands(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
@@ -991,8 +1000,13 @@ class RemoteServer:
 
     async def _fresh_state(self) -> dict:
         """A command just changed things: drop the cache, then build off the loop."""
-        self._state_cache = None
+        self._invalidate_state()
         return await self.state_async()
+
+    def _invalidate_state(self) -> None:
+        """Drop the cache and orphan any build that started before this moment."""
+        self._state_gen += 1
+        self._state_cache = None
 
     async def _broadcast_event(self, event: dict) -> None:
         """Async helper to broadcast event to websockets."""
