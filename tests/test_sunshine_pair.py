@@ -81,3 +81,43 @@ def test_submit_asks_for_a_name_when_two_clients_are_waiting(monkeypatch):
 
     assert result["ok"] is False
     assert result["pairings"] == ["roth", "tablet"]
+
+
+def _adopt_pairer(tmp_path, monkeypatch):
+    import json as _json
+    import app.core.sunshine_pair as sp
+
+    pairer = SunshinePairing()
+    pairer._state_path = tmp_path / "sunshine_state.json"
+    pairer._state_path.write_text(_json.dumps({"root": {"named_devices": []}}))
+    monkeypatch.setattr(pairer, "_fingerprint", lambda pem: "fp1", raising=False)
+    return pairer, sp
+
+
+def test_adopt_restarts_sunshine_when_stop_times_out(tmp_path, monkeypatch):
+    import subprocess
+
+    pairer, sp = _adopt_pairer(tmp_path, monkeypatch)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv[-2])
+        if argv[-2] == "stop":
+            raise subprocess.TimeoutExpired(argv, 25)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(sp.subprocess, "run", run)
+    result = pairer.adopt([("fp2", "PEM")], "ipad")
+    assert result["ok"] is False and "stop" in result["error"]
+    assert "start" in calls
+
+
+def test_adopt_failed_write_keeps_state_and_restarts(tmp_path, monkeypatch):
+    pairer, sp = _adopt_pairer(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(sp.subprocess, "run", lambda argv, **kw: calls.append(argv[-2]) or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(sp.os, "replace", lambda a, b: (_ for _ in ()).throw(OSError("disk full")))
+    result = pairer.adopt([("fp2", "PEM")], "ipad")
+    assert result["ok"] is False
+    assert calls[-1] == "start"
+    assert '"named_devices": []' in pairer._state_path.read_text()

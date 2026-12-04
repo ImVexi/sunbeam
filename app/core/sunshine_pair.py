@@ -221,19 +221,40 @@ class SunshinePairing:
             backup.write_text(json.dumps(state, indent=4))
         except OSError:
             pass
+        def systemctl(action, timeout):
+            try:
+                subprocess.run(["systemctl", "--user", action, "sunshine"], timeout=timeout,
+                               capture_output=True)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
         # Stop first: Sunshine rewrites its state on the way out and would drop the entry.
-        subprocess.run(["systemctl", "--user", "stop", "sunshine"], timeout=25,
-                       capture_output=True)
+        # Whatever happens next - a failed write, a stop that times out - Sunshine is
+        # started again; leaving it down strands every paired client.
+        error = None
         try:
-            self._state_path.write_text(json.dumps(state, indent=4))
-        except OSError as error:
-            subprocess.run(["systemctl", "--user", "start", "sunshine"], timeout=25,
-                           capture_output=True)
-            return {"ok": False, "error": f"cannot write Sunshine state: {error}"}
-        subprocess.run(["systemctl", "--user", "reset-failed", "sunshine"], timeout=10,
-                       capture_output=True)
-        subprocess.run(["systemctl", "--user", "start", "sunshine"], timeout=25,
-                       capture_output=True)
+            try:
+                subprocess.run(["systemctl", "--user", "stop", "sunshine"], timeout=25,
+                               capture_output=True)
+            except (OSError, subprocess.SubprocessError) as exc:
+                error = f"could not stop Sunshine: {exc}"
+            if error is None:
+                tmp = self._state_path.with_suffix(".json.tmp")
+                try:
+                    tmp.write_text(json.dumps(state, indent=4))
+                    json.loads(tmp.read_text())  # a partial write must not replace the real file
+                    os.replace(tmp, self._state_path)
+                except (OSError, ValueError) as exc:
+                    error = f"cannot write Sunshine state: {exc}"
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+        finally:
+            systemctl("reset-failed", 10)
+            systemctl("start", 25)
+        if error:
+            return {"ok": False, "error": error}
         return {"ok": True, "added": added, "backup": str(backup)}
 
     # ---------------------------------------------------------------- watching
