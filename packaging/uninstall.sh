@@ -213,6 +213,8 @@ remove_path "${HOME}/.config/systemd/user/sunbeam.service" "Systemd user unit"
 remove_path "${HOME}/.config/systemd/user/sunbeam-guard.timer" "Virtual display guard timer"
 remove_path "${HOME}/.config/systemd/user/sunbeam-guard.service" "Virtual display guard service"
 remove_path "${HOME}/.config/systemd/user/sunshine.service.d/sunbeam-recover.conf" "Sunshine recovery hook"
+# Drop the drop-in directory only if it is now empty (it may hold the user's own files).
+rmdir "${HOME}/.config/systemd/user/sunshine.service.d" 2>/dev/null || true
 
 # Phase 3: Remove application files
 echo ""

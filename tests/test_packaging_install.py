@@ -996,3 +996,24 @@ def test_firewall_failure_never_aborts_install() -> None:
     body = text.split("begin_system_phase\n", 2)[-1]
     assert "Firewall installation failed" not in text
     assert "install_firewall_rules ||" in body
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="removes a test root-owned layout")
+def test_uninstall_removes_empty_sunshine_dropin_dir_but_keeps_foreign_files(tmp_path: Path) -> None:
+    env, home, system, log = _make_uninstall_layout(tmp_path)
+    dropin = home / ".config/systemd/user/sunshine.service.d"
+    dropin.mkdir()
+    (dropin / "sunbeam-recover.conf").write_text("x")
+    result = _run(["bash", UNINSTALL], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not dropin.exists()
+
+    (tmp_path / "second").mkdir()
+    env, home, system, log = _make_uninstall_layout(tmp_path / "second")
+    dropin = home / ".config/systemd/user/sunshine.service.d"
+    dropin.mkdir()
+    (dropin / "sunbeam-recover.conf").write_text("x")
+    (dropin / "mine.conf").write_text("keep")
+    result = _run(["bash", UNINSTALL], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (dropin / "mine.conf").read_text() == "keep"
