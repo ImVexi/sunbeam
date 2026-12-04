@@ -329,33 +329,77 @@ create_directories() {
     return 0
 }
 
-# Build the new virtual environment beside the live one and swap only after the
-# application imports and its entry point exists. The previous code deleted the
-# working venv first, so an offline pip run left the user with no app at all.
+# Build the virtual environment at its FINAL path. A venv is not relocatable: the
+# shebang of every venv/bin/* script and VIRTUAL_ENV in activate embed the directory
+# it was created in, so building in a staging directory and renaming it left a
+# launcher pointing at a path that no longer existed (rc=127). The previous venv is
+# moved aside first and restored if the new one fails verification.
+VENV_BACKUP=""
+
+restore_previous_venv() {
+    rm -rf "${VENV_DIR}"
+    if [[ -n "${VENV_BACKUP}" && -d "${VENV_BACKUP}" ]]; then
+        mv "${VENV_BACKUP}" "${VENV_DIR}" || log_error "Could not restore previous venv from ${VENV_BACKUP}"
+    fi
+    VENV_BACKUP=""
+}
+
+# Verify an installed venv the way a user would run it: from a neutral directory,
+# in isolated mode, so the source tree cannot satisfy `import app`.
+verify_venv() {
+    local py="${VENV_DIR}/bin/python" loc
+    if ! ( cd / && "${VENV_DIR}/bin/pip" --version >/dev/null 2>&1 ); then
+        log_error "venv console scripts cannot run (broken shebang?)"
+        return 1
+    fi
+    loc=$( cd / && QT_QPA_PLATFORM=offscreen PYTHONSAFEPATH=1 "${py}" -I -c 'import app.main, sys; print(app.main.__file__)' 2>/dev/null ) || {
+        log_error "New environment cannot import app.main"
+        return 1
+    }
+    if [[ "${loc}" != "${VENV_DIR}"/* ]]; then
+        log_error "app.main was imported from ${loc}, not from the venv"
+        return 1
+    fi
+    if [[ ! -x "${VENV_DIR}/bin/sunbeam" ]]; then
+        log_error "New environment has no sunbeam entry point"
+        return 1
+    fi
+    if ! head -n1 "${VENV_DIR}/bin/sunbeam" | grep -qF "#!${VENV_DIR}/bin/python"; then
+        log_error "sunbeam entry point shebang does not point at ${VENV_DIR}"
+        return 1
+    fi
+    return 0
+}
+
 build_venv() {
-    local stage="${APP_DIR}/venv.new.$$"
-    local old="${APP_DIR}/venv.bak"
     local staged_src="${APP_DIR}/src.new.$$"
-
-    log_info "Building a new virtual environment at ${stage}..."
-
-    rm -rf "${stage}" "${staged_src}"
-    if ! python3 -m venv "${stage}" 2>/dev/null; then
-        log_error "Failed to create the new virtual environment"
-        rm -rf "${stage}"
-        return 1
-    fi
-
-    if ! "${stage}/bin/python" -m pip install --no-cache-dir --upgrade pip setuptools wheel 2>/dev/null; then
-        log_error "Failed to upgrade pip in the new virtual environment"
-        rm -rf "${stage}" "${staged_src}"
-        return 1
-    fi
 
     if [[ ! -f "${SOURCE_ROOT}/pyproject.toml" && ! -f "${SOURCE_ROOT}/setup.py" ]]; then
         log_error "No pyproject.toml/setup.py in ${SOURCE_ROOT}; cannot install from source"
-        rm -rf "${stage}" "${staged_src}"
         return 1
+    fi
+
+    VENV_BACKUP=""
+    if [[ -e "${VENV_DIR}" ]]; then
+        VENV_BACKUP="${APP_DIR}/venv.bak.$$"
+        rm -rf "${VENV_BACKUP}"
+        if ! mv "${VENV_DIR}" "${VENV_BACKUP}"; then
+            log_error "Could not move the old virtual environment aside"
+            VENV_BACKUP=""
+            return 1
+        fi
+    fi
+
+    log_info "Building the virtual environment at ${VENV_DIR}..."
+    rm -rf "${staged_src}"
+
+    if ! python3 -m venv "${VENV_DIR}" 2>/dev/null; then
+        log_error "Failed to create the new virtual environment"
+        restore_previous_venv; return 1
+    fi
+    if ! "${VENV_DIR}/bin/python" -m pip install --no-cache-dir --upgrade pip setuptools wheel 2>/dev/null; then
+        log_error "Failed to upgrade pip in the new virtual environment"
+        restore_previous_venv; return 1
     fi
 
     log_info "Installing from local source..."
@@ -365,58 +409,30 @@ build_venv() {
             --exclude=.pytest_cache --exclude='*.pyc' \
             -C "${SOURCE_ROOT}" . | tar -xf - -C "${staged_src}"; then
         log_error "Failed to stage source into ${staged_src}"
-        rm -rf "${stage}" "${staged_src}"
-        return 1
+        rm -rf "${staged_src}"; restore_previous_venv; return 1
     fi
 
-    # A non-editable install means the venv does not depend on the staging directory
-    # surviving, so the swap below is atomic and the source tree can be discarded.
-    if ! "${stage}/bin/python" -m pip install --no-cache-dir --no-build-isolation "${staged_src}" 2>/dev/null; then
+    # Non-editable: the venv does not depend on the staging directory surviving.
+    if ! "${VENV_DIR}/bin/python" -m pip install --no-cache-dir --no-build-isolation "${staged_src}" 2>/dev/null; then
         log_error "Failed to install Sunbeam into the new virtual environment"
-        rm -rf "${stage}" "${staged_src}"
-        return 1
-    fi
-
-    # Prove the package and its console script exist before touching the live venv.
-    if ! QT_QPA_PLATFORM=offscreen "${stage}/bin/python" -c 'import app.main' 2>/dev/null; then
-        log_error "New environment cannot import app.main"
-        rm -rf "${stage}" "${staged_src}"
-        return 1
-    fi
-    if [[ ! -x "${stage}/bin/sunbeam" ]]; then
-        log_error "New environment has no sunbeam entry point"
-        rm -rf "${stage}" "${staged_src}"
-        return 1
-    fi
-
-    # Swap. Keep the old tree as venv.bak until the new one is in place; restore it
-    # if the final rename fails for any reason (ENOSPC, permissions, ...).
-    rm -rf "${old}"
-    if [[ -d "${VENV_DIR}" ]]; then
-        if ! mv "${VENV_DIR}" "${old}"; then
-            log_error "Could not move the old virtual environment aside"
-            rm -rf "${stage}" "${staged_src}"
-            return 1
-        fi
-    fi
-    if ! mv "${stage}" "${VENV_DIR}"; then
-        log_error "Could not move the new virtual environment into place"
-        [[ -d "${old}" ]] && mv "${old}" "${VENV_DIR}"
-        rm -rf "${stage}" "${staged_src}"
-        return 1
+        rm -rf "${staged_src}"; restore_previous_venv; return 1
     fi
     rm -rf "${staged_src}"
 
-    log_info "Virtual environment updated; previous copy kept at ${old} until self-check"
+    if ! verify_venv; then
+        restore_previous_venv; return 1
+    fi
+
+    log_info "Virtual environment ready; previous copy kept until the install completes"
     return 0
 }
 
-# Drop the previous venv only once the whole install (including the self-check) has
-# succeeded. On a failed run it stays behind as venv.bak for manual recovery.
+# Drop the previous venv only once the whole install has succeeded.
 finalize_venv() {
-    if [[ -d "${APP_DIR}/venv.bak" ]]; then
-        rm -rf "${APP_DIR}/venv.bak"
+    if [[ -n "${VENV_BACKUP}" && -d "${VENV_BACKUP}" ]]; then
+        rm -rf "${VENV_BACKUP}"
     fi
+    VENV_BACKUP=""
 }
 
 # Install the vdisplay helper. The crash-recovery guard is a systemd timer, i.e. an

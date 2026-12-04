@@ -11,6 +11,7 @@ import importlib.machinery
 import importlib.util
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -747,3 +748,61 @@ def test_firewall_firewalld_skips_with_message(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert "firewalld" in result.stdout + result.stderr
     assert "does not manage" in result.stdout + result.stderr
+
+
+# ---------------------------------------------------------------------------
+# venv must be built at its final path (venvs are not relocatable)
+# ---------------------------------------------------------------------------
+
+def _fake_venv_install(home: Path) -> Path:
+    """Create a real venv at the installer's final path with a stub `app.main`."""
+    venv = home / ".local/share/sunbeam/venv"
+    venv.parent.mkdir(parents=True)
+    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    site = next((venv / "lib").glob("python*/site-packages"))
+    (site / "app").mkdir()
+    (site / "app" / "__init__.py").write_text("")
+    (site / "app" / "main.py").write_text("")
+    entry = venv / "bin" / "sunbeam"
+    entry.write_text(f"#!{venv}/bin/python\nprint('ok')\n")
+    entry.chmod(0o755)
+    return venv
+
+
+def test_build_venv_does_not_relocate_a_staged_venv() -> None:
+    text = INSTALL.read_text(encoding="utf-8")
+    body = text.split("build_venv() {", 1)[1].split("\n}\n", 1)[0]
+    assert "venv.new" not in body
+    assert 'mv "${stage}"' not in body
+    assert 'python3 -m venv "${VENV_DIR}"' in body
+
+
+def test_verify_venv_accepts_final_path_and_checks_shebang(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    venv = _fake_venv_install(home)
+    env = _base_env(tmp_path, bin_dir, home)
+    first = venv.joinpath("bin/sunbeam").read_text(encoding="utf-8", errors="replace").splitlines()[0]
+    assert first == f"#!{venv}/bin/python"
+    result = _source(INSTALL, "verify_venv", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_verify_venv_rejects_relocated_venv(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    venv = _fake_venv_install(home)
+    staging = home / ".local/share/sunbeam/venv.new.1"
+    venv.rename(staging)
+    staging.rename(venv)  # moved away and back is fine ...
+    # ... but a venv created elsewhere and renamed into place is not.
+    other = tmp_path / "elsewhere"
+    subprocess.run([sys.executable, "-m", "venv", str(other)], check=True)
+    shutil.rmtree(venv)
+    other.rename(venv)
+    result = _source(INSTALL, "verify_venv", _base_env(tmp_path, bin_dir, home))
+    assert result.returncode != 0
