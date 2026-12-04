@@ -64,10 +64,6 @@ def test_sysfs_scan_handles_edp2_lvds_dsi(tmp_path):
     assert by_name["Virtual-Monitor"].is_virtual is True
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="portability: kscreen parsing matches translated English tokens, so a localized kscreen-doctor yields no outputs and panel detection fails",
-)
 def test_localized_kscreen_output_still_parses():
     localized = "\n".join([
         "Ausgabe: 1 eDP-1 0e2f4d8b-4f0e-4c5a-9b7d-2d4a1c6e8f01",
@@ -80,3 +76,21 @@ def test_localized_kscreen_output_still_parses():
     ])
     outputs = kscreen.parse_kscreen_doctor_output(localized)
     assert outputs and outputs[0].name == "eDP-1"
+    assert (outputs[0].width, outputs[0].height) == (2560, 1600)
+    assert outputs[0].current_mode is not None
+    # The durable fix is to make kscreen-doctor speak C, whatever the desktop.
+    assert kscreen.doctor_env({"LANG": "de_DE.UTF-8"})["LC_ALL"] == "C"
+
+
+def test_kscreen_doctor_runs_with_the_c_locale():
+    seen = {}
+
+    def runner(argv, **kwargs):
+        seen["argv"] = argv
+        seen.update(kwargs)
+        return type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    kscreen.run_kscreen_doctor(runner=runner)
+    assert seen["argv"] == ["kscreen-doctor", "-o"]
+    assert seen["env"]["LC_ALL"] == "C"
+    assert seen["env"]["LANG"] == "C"
