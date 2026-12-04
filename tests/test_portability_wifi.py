@@ -1,8 +1,7 @@
 """Portability tests for the Wi-Fi parsers that `sunbeam doctor` reuses.
 
-Passing tests pin behaviour that already works across vendors.  Tests marked xfail
-document a real defect in an existing module that this branch deliberately does not
-edit (see SUPPORT-TABLE.md).
+Passing tests pin behaviour that must work across vendors.  A failure here is a
+real defect, not a known limitation, so none of these tests is marked xfail.
 """
 
 from __future__ import annotations
