@@ -193,3 +193,38 @@ def test_staged_config_is_private_and_removed(monkeypatch, tmp_path):
     assert seen["mode"] == 0o600
     assert seen["dirmode"] == 0o700
     assert not any(os.path.exists(p) for p in seen["paths"])
+
+
+# -- stale state reconciliation ----------------------------------------------
+
+
+def test_start_persists_state_and_stop_clears_it(tmp_path, monkeypatch):
+    import json
+    state = tmp_path / "ap-state.json"
+    monkeypatch.setattr(shared_ap, "STATE_PATH", str(state))
+    monkeypatch.setattr(shared_ap, "_read_ip_forward", lambda: "0")
+    ap = SharedAp(runner=FakeRunner())
+    ap.start("Sunbeam", "correct-horse")
+    data = json.loads(state.read_text())
+    assert data["ip_forward_previous"] == "0"
+    assert data["ap"] == ap.ap and data["uplink"] == ap.uplink
+    assert len(data["iptables"]) == 3
+    assert (state.stat().st_mode & 0o777) == 0o600
+    ap.stop()
+    assert not state.exists()
+
+
+def test_reconcile_stale_undoes_leftovers(tmp_path, monkeypatch):
+    import json
+    state = tmp_path / "ap-state.json"
+    monkeypatch.setattr(shared_ap, "STATE_PATH", str(state))
+    monkeypatch.setattr(shared_ap, "_read_ip_forward", lambda: "0")
+    SharedAp(runner=FakeRunner()).start("Sunbeam", "correct-horse")  # "crash": no stop
+    runner = FakeRunner()
+    assert shared_ap.reconcile_stale(runner=runner) is True
+    flat = [" ".join(c) for c in runner.calls]
+    assert sum("iptables -D" in c for c in flat) == 3
+    assert any("net.ipv4.ip_forward=0" in c for c in flat)
+    assert any("iw dev" in c and "del" in c for c in flat)
+    assert not state.exists()
+    assert shared_ap.reconcile_stale(runner=FakeRunner()) is False
