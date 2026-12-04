@@ -203,9 +203,9 @@ def test_pkgbuild_is_buildable_from_git_source() -> None:
     # Sunshine is not in the Arch repos and ufw is optional per feature.
     assert "sunshine: Moonlight streaming server (AUR)" in text
     assert "'ufw'" not in text.split("optdepends=(", 1)[0]
-    # The helper must be tracked by pacman, not hidden under /usr/local.
-    assert "/usr/lib/sunbeam/display-priv" in text
-    assert "/usr/local/lib/sunbeam" not in text
+    # The helper must be where app/core/connectors.py looks for it, not a
+    # conventional /usr path the app never consults.
+    assert "/usr/local/lib/sunbeam/display-priv" in text
 
 
 def test_help_documents_purge_and_python_minimum() -> None:
