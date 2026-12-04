@@ -762,19 +762,8 @@ class Controller:
             self.last_error = f"mode change failed: {exc}"
             return
 
-        for op in plan.panel_ops:
-            _run_quiet(op, timeout=15)
-
-        # Exit status proves nothing here; read the machine back.
-        connector_op = next((op for op in plan.panel_ops if "connector" in op), None)
-        if connector_op is not None:
-            index = connector_op.index("connector")
-            from app.core.connectors import verify_state
-
-            ok, detail = verify_state(connector_op[index + 1], connector_op[index + 2])
-            if not ok:
-                self.last_error = f"display did not change: {detail}"
-                return
+        if not self._apply_panel_ops(plan.panel_ops):
+            return
 
         if plan.panel_ops:
             # The connector list changed, so re-read it: a panel that just came back
@@ -789,6 +778,66 @@ class Controller:
         if plan.argv:
             _run_quiet(plan.argv)
         self.last_error = ""
+
+    def _apply_panel_ops(self, ops):
+        """Run privileged connector ops with an undo record behind them.
+
+        Returns True when the machine reads back as intended. Order matters: the undo
+        record is on disk BEFORE the panel goes dark, so a crash at any later point
+        is recoverable by the guard, by the next app start, or by hand.
+        """
+        if not ops:
+            return True
+        from app.core import connectors
+
+        connector_op = next((op for op in ops if "connector" in op or "panel" in op), None)
+        key = None
+        if connector_op is not None:
+            key = "connector" if "connector" in connector_op else "panel"
+        going_dark = connector_op is not None and connector_op[connector_op.index(key) + 2] == connectors.OFF
+        if going_dark:
+            try:
+                connectors.record_undo(connector_op[connector_op.index(key) + 1])
+            except OSError as exc:
+                # No way back means no way forward.
+                self.last_error = f"display not changed: cannot record undo state ({exc})"
+                return False
+
+        for op in ops:
+            if op and op[0] == "sudo":
+                connectors.run_helper(op)
+            else:
+                _run_quiet(op, timeout=15)
+
+        if connector_op is None:
+            return True
+        name = connector_op[connector_op.index(key) + 1]
+        want = connector_op[connector_op.index(key) + 2]
+        ok, detail = connectors.verify_state(name, want)
+        if going_dark:
+            if not ok:
+                # Half-applied: put the panel back rather than leave it in between.
+                connectors.restore_panel()
+                self.last_error = f"display did not change: {detail}"
+                return False
+        else:
+            if ok:
+                connectors.clear_undo()
+            else:
+                self.last_error = f"display did not change: {detail}"
+                return False
+        return True
+
+    def recover_panel(self):
+        """Startup/quit safety net: light the panel if a previous run left it dark."""
+        from app.core import connectors
+
+        if not connectors.read_undo():
+            return True
+        ok, detail = connectors.restore_panel()
+        if not ok:
+            self.last_error = f"panel restore failed: {detail}"
+        return ok
 
     def start_stream(self):
         """Start Sunshine as a user service."""
@@ -828,10 +877,10 @@ class Controller:
         except Exception as exc:
             self.last_error = f"display restore failed: {exc}"
             return
-        for op in plan.panel_ops:
-            _run_quiet(op, timeout=15)
+        self._apply_panel_ops(plan.panel_ops)
         if plan.argv:
             _run_quiet(plan.argv)
+        self.recover_panel()
         self.display_mode = DisplayMode.IDLE.value
 
     def copy_to_clipboard(self, text):
@@ -1401,6 +1450,34 @@ def build_engine(runner=None, controller=None):
         ) from e
 
 
+def _install_panel_safety(app):
+    """Restore a dark panel at startup, on quit, and on SIGTERM/SIGINT."""
+    import signal
+
+    from app.core import connectors
+
+    def restore():
+        try:
+            connectors.restore_panel()
+        except Exception:  # never block exit on the safety net
+            pass
+
+    restore()
+    app.aboutToQuit.connect(restore)
+    # Python only runs signal handlers when the interpreter gets control, which a
+    # Qt event loop never gives it on its own.
+    from PySide6.QtCore import QTimer
+
+    wake = QTimer(app)
+    wake.start(500)
+    wake.timeout.connect(lambda: None)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            signal.signal(sig, lambda *_: app.quit())
+        except (ValueError, OSError):
+            pass
+
+
 def main():
     """Main entry point for the application."""
     # Handle --self-check CLI flag (no GUI needed)
@@ -1435,6 +1512,7 @@ def main():
 
         app = QGuiApplication(sys.argv)
         engine = build_engine()
+        _install_panel_safety(app)
 
         sys.exit(app.exec())
 

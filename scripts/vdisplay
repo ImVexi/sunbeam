@@ -24,7 +24,7 @@ set -eu
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vdisplay.conf"
 SYSTEMD_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT="$SYSTEMD_DIR/krfb-virtualmonitor.service"
-export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
 
@@ -305,19 +305,34 @@ recreate() {
 # KScreen refuses to disable the last physical output and then loses the output name
 # entirely, which leaves the machine blind. Forcing the connector offline in sysfs
 # removes it from the compositor's view and is reversible with no restart.
+DRM_ROOT="${VD_DRM_ROOT:-/sys/class/drm}"
+BL_ROOT="${VD_BACKLIGHT_ROOT:-/sys/class/backlight}"
+PANEL_STATE="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vd-panel.state"
+
+panel_state_owner_dead() {
+    # The app records its pid next to the connector it switched off. If that process is
+    # gone, nothing is left that will ever switch the panel back on - the guard must.
+    local pid
+    [ -f "$PANEL_STATE" ] || return 1
+    pid="$(sed -n 's/^pid=//p' "$PANEL_STATE" 2>/dev/null | awk 'NR==1{print}')"
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$pid" 2>/dev/null && return 1
+    return 0
+}
+
 panel_paths() {
     local d bl
-    for d in /sys/class/drm/card*-eDP-* /sys/class/drm/card*-LVDS-* /sys/class/drm/card*-DSI-*; do
+    for d in "$DRM_ROOT"/card*-eDP-* "$DRM_ROOT"/card*-LVDS-* "$DRM_ROOT"/card*-DSI-*; do
         [ -f "$d/status" ] && { echo "$d"; break; }
     done
-    for bl in /sys/class/backlight/*; do
+    for bl in "$BL_ROOT"/*; do
         [ -d "$bl" ] && { echo "$bl"; break; }
     done
 }
 
 panel_off() {
     local d bl st
-    st="$HOME/.config/sunshine/vd-panel.state"
+    st="$PANEL_STATE"
     d="$(panel_paths | sed -n 1p)"; bl="$(panel_paths | sed -n 2p)"
     [ -n "$d" ] || return 1
     mkdir -p "$(dirname "$st")"
@@ -333,10 +348,10 @@ panel_off() {
 
 panel_on() {
     local st d bl name blname
-    st="$HOME/.config/sunshine/vd-panel.state"
+    st="$PANEL_STATE"
     [ -f "$st" ] || { return 0; }
     name="$(sed -n 's/^drm=//p' "$st")"; blname="$(sed -n 's/^bl=//p' "$st")"
-    d="/sys/class/drm/$name"; bl="/sys/class/backlight/$blname"
+    d="$DRM_ROOT/$name"; bl="$BL_ROOT/$blname"
     [ -n "$name" ] && sudo -n sh -c "printf 'on\n' > $d/status" 2>/dev/null || true
     [ -n "$blname" ] && sudo -n sh -c "printf '0\n' > $bl/bl_power" 2>/dev/null || true
     for _ in $(seq 1 20); do
@@ -631,10 +646,18 @@ reconcile() {
         exit 0
     fi
 
+    # The app switched the panel off and then died (crash, kill -9, session gone): the
+    # record is still here but its owner is not. Light the panel now; the virtual
+    # output, if any, is left to the normal rules below.
+    if panel_state_owner_dead; then
+        vd_log "reconcile: panel record owner is gone, restoring panel"
+        panel_on >/dev/null 2>&1 || true
+    fi
+
     v="$(vname)"
     if [ -z "$v" ]; then
         # Nothing live and nothing left behind: the common case, every ten seconds.
-        if [ ! -f "$HOME/.config/sunshine/vd-panel.state" ] \
+        if [ ! -f "$PANEL_STATE" ] \
            && [ ! -f "$HOME/.config/sunshine/kde-profile-active" ] \
            && [ ! -f "$HOME/.config/sunshine/vd-guard-hold" ]; then
             exit 0

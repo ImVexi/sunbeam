@@ -1,0 +1,133 @@
+"""scripts/vdisplay driven end-to-end against fake binaries and a fake sysfs.
+
+No real compositor, sudo or sysfs is touched: every external command is a stub on PATH
+and the DRM/backlight roots are redirected into a temp tree.
+"""
+
+import os
+import shutil
+import socket
+import stat
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "vdisplay"
+
+KSCREEN_NO_VIRTUAL = """#!/bin/sh
+if [ "$1" = "-o" ]; then
+cat <<'EOT'
+Output: 1 eDP-1 enabled connected
+	Geometry: 0,0 1920x1080
+	Modes: 0:1920x1080@60*
+EOT
+fi
+exit 0
+"""
+
+FAKE_SUDO = """#!/bin/sh
+# Stand-in for `sudo -n`: runs the command as the current user, recording the call.
+echo "$@" >> "$FAKE_LOG/sudo.log"
+[ "$1" = "-n" ] && shift
+[ -n "$FAKE_SUDO_FAIL" ] && { echo "sudo: a password is required" >&2; exit 1; }
+exec "$@"
+"""
+
+FAKE_HELPER = """#!/bin/sh
+# Fake display-priv: panel|connector NAME on|off, backlight [NAME] VALUE
+echo "$@" >> "$FAKE_LOG/helper.log"
+case "$1" in
+  panel|connector)
+    d="$VD_DRM_ROOT/card0-$2"
+    [ -f "$d/status" ] || exit 1
+    if [ "$3" = on ]; then echo connected > "$d/status"; else echo disconnected > "$d/status"; fi ;;
+  backlight)
+    if [ $# -eq 3 ]; then echo "$3" > "$VD_BACKLIGHT_ROOT/$2/bl_power"; else echo "$2" > "$VD_BACKLIGHT_ROOT/intel_backlight/bl_power"; fi ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+def _exe(path: Path, body: str):
+    path.write_text(body)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+class Env:
+    def __init__(self):
+        self.root = Path(tempfile.mkdtemp(prefix="vd"))
+        self.home = self.root / "home"
+        self.bin = self.root / "bin"
+        self.run = self.root / "run"
+        self.log = self.root / "log"
+        self.drm = self.root / "drm"
+        self.bl = self.root / "bl"
+        for d in (self.home, self.bin, self.run, self.log, self.drm, self.bl):
+            d.mkdir()
+        self.edp = self.drm / "card0-eDP-1"
+        self.edp.mkdir()
+        (self.edp / "status").write_text("disconnected\n")
+        (self.bl / "intel_backlight").mkdir()
+        (self.bl / "intel_backlight" / "bl_power").write_text("4\n")
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.bind(str(self.run / "wayland-1"))
+        _exe(self.bin / "kscreen-doctor", KSCREEN_NO_VIRTUAL)
+        _exe(self.bin / "sudo", FAKE_SUDO)
+        self.helper = self.bin / "fake-display-priv"
+        _exe(self.helper, FAKE_HELPER)
+        for name in ("systemctl", "pkill", "pgrep", "ss", "iw", "pw-dump", "systemd-run", "notify-send"):
+            _exe(self.bin / name, "#!/bin/sh\nexit 1\n" if name in ("pgrep", "pw-dump") else "#!/bin/sh\nexit 0\n")
+        self.state = self.home / ".config" / "sunshine" / "vd-panel.state"
+        self.state.parent.mkdir(parents=True)
+
+    def env(self, **extra):
+        env = dict(os.environ)
+        env.update(
+            HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"),
+            XDG_RUNTIME_DIR=str(self.run), VD_DRM_ROOT=str(self.drm),
+            VD_BACKLIGHT_ROOT=str(self.bl), FAKE_LOG=str(self.log),
+            SUNBEAM_DISPLAY_PRIV=str(self.helper),
+            PATH=f"{self.bin}:{env['PATH']}",
+        )
+        env.pop("WAYLAND_DISPLAY", None)
+        env.update(extra)
+        return env
+
+    def call(self, *args, **extra):
+        return subprocess.run(["bash", str(SCRIPT), *args], env=self.env(**extra),
+                              capture_output=True, text=True, timeout=60)
+
+    def status(self):
+        return (self.edp / "status").read_text().strip()
+
+    def bl_power(self):
+        return (self.bl / "intel_backlight" / "bl_power").read_text().strip()
+
+    def close(self):
+        self.sock.close()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+@pytest.fixture
+def vd():
+    e = Env()
+    yield e
+    e.close()
+
+
+def _dead_pid():
+    p = subprocess.Popen(["true"])
+    p.wait()
+    return p.pid
+
+
+# --- 1: app died after switching the panel off --------------------------------
+
+def test_reconcile_restores_panel_when_app_that_darkened_it_is_dead(vd):
+    vd.state.write_text(f"drm=card0-eDP-1\nbl=intel_backlight\npid={_dead_pid()}\n")
+    r = vd.call("reconcile")
+    assert r.returncode == 0, r.stderr
+    log = (vd.home / ".config" / "sunshine" / "vdisplay.log").read_text()
+    assert "panel record owner is gone" in log
