@@ -129,6 +129,10 @@ class Controller:
         self._telemetry_target = "both"
         self._telemetry_rows = []
         self._hotspot_state = {}
+        import threading as _threading
+
+        self._refresh_lock = _threading.Lock()
+        self._refresh_inflight = False
         self._hotspot_saved = _load_json(_hotspot_conf_path(), {})
         self._telemetry_summary = "Telemetry not running."
         self._environment_summary = "Environment not probed."
@@ -310,35 +314,71 @@ class Controller:
 
     # Slots (methods called from QML)
     def refresh(self):
-        """Read real state from the machine and update the exposed properties."""
+        """Read real state from the machine and update the exposed properties.
+
+        Synchronous: probe, then apply. The UI uses refresh_async() instead, because
+        the probe shells out (kscreen-doctor, nmcli, ip, iw, systemctl) and froze the
+        Qt thread for most of a second on every tick.
+        """
         if self.runner:
             self.runner("refresh")
             return
-        self.last_error = ""
+        self.apply_refresh(self.probe_refresh())
+
+    def refresh_async(self, done):
+        """Run the probe on a worker thread; call done(result) from that thread.
+
+        Single flight: a tick that arrives while a probe is still running is dropped,
+        so a slow machine cannot pile up threads. The caller applies the result on the
+        thread that owns the UI (see QMLController).
+        """
+        import threading
+
+        if self.runner:
+            self.runner("refresh")
+            return False
+        with self._refresh_lock:
+            if self._refresh_inflight:
+                return False
+            self._refresh_inflight = True
+
+        def work():
+            try:
+                result = self.probe_refresh()
+            except Exception as exc:  # the worker must never die silently
+                result = {"fatal": f"refresh failed: {exc}"}
+            finally:
+                with self._refresh_lock:
+                    self._refresh_inflight = False
+            done(result)
+
+        threading.Thread(target=work, name="sunbeam-refresh", daemon=True).start()
+        return True
+
+    def probe_refresh(self):
+        """All the I/O of a refresh, with no writes to controller state."""
+        result = {}
         try:
             from app.core.display import DisplayManager, DisplayMode
             from app.core.connection_probe import detect_candidates_from_device_status
+            from app.core.vdisplay import VDisplay
 
             manager = DisplayManager()
             outputs = manager.list_outputs()
             portal = manager.find_virtual_output(outputs)
             panel = manager.find_panel(outputs)
-            self._display_targets = manager.disable_targets()
-            from app.core.vdisplay import VDisplay
-
+            targets = manager.disable_targets()
             virtual = VDisplay()
-            self._resolutions = virtual.catalogue()
+            resolutions = virtual.catalogue()
             configured = virtual.current_size()
             live = portal.width if portal is not None and portal.width else 0
             live_h = portal.height if portal is not None and portal.height else 0
-            self._resolution = f"{live}x{live_h}" if live else configured
-            self.stream_live = portal is not None
             if portal is None:
-                self.display_mode = DisplayMode.IDLE.value
+                mode = DisplayMode.IDLE.value
             elif panel is not None and panel.enabled:
-                self.display_mode = DisplayMode.EXTENDED.value
+                mode = DisplayMode.EXTENDED.value
             else:
-                self.display_mode = DisplayMode.ONLY.value
+                mode = DisplayMode.ONLY.value
 
             status_out = _run_quiet(["nmcli", "device", "show"])
             addr_out = _run_quiet(["ip", "-4", "addr", "show"])
@@ -346,18 +386,51 @@ class Controller:
             candidates = detect_candidates_from_device_status(
                 status_out, addr_out, iw_out, _usb_vendors()
             )
-            records = []
-            for candidate in candidates:
-                records.append(
-                    {
-                        # Send the plain string: a Python enum arrives in QML as an opaque
-                        # wrapper, where "usb_ncm".toUpperCase() is not a function.
-                        "kind": candidate.kind.value,
-                        "interface": candidate.interface,
-                        "address": candidate.address,
-                        "selected": candidate.interface == self._selected_interface,
-                    }
-                )
+            result["display"] = {
+                "targets": targets,
+                "resolutions": resolutions,
+                "resolution": f"{live}x{live_h}" if live else configured,
+                "stream_live": portal is not None,
+                "mode": mode,
+                # Plain strings: a Python enum arrives in QML as an opaque wrapper,
+                # where "usb_ncm".toUpperCase() is not a function.
+                "candidates": [
+                    {"kind": c.kind.value, "interface": c.interface, "address": c.address}
+                    for c in candidates
+                ],
+            }
+        except Exception as exc:  # never crash the UI on a probe failure
+            result["display_error"] = f"refresh failed: {exc}"
+
+        try:
+            from app.core.sunshine import SunshineManager
+
+            result["sunshine"] = "running" if SunshineManager().status().running else "stopped"
+        except Exception as exc:
+            result["sunshine_error"] = f"sunshine status failed: {exc}"
+
+        result["telemetry"] = self._build_telemetry()
+        if not self._hotspot_state:
+            result["hotspot"] = self._build_hotspot()
+        return result
+
+    def apply_refresh(self, result):
+        """Publish a probe result. Cheap and pure Python: safe on the UI thread."""
+        self.last_error = ""
+        if result.get("fatal"):
+            self.last_error = result["fatal"]
+            return
+        display = result.get("display")
+        if display is not None:
+            self._display_targets = display["targets"]
+            self._resolutions = display["resolutions"]
+            self._resolution = display["resolution"]
+            self.stream_live = display["stream_live"]
+            self.display_mode = display["mode"]
+            records = [
+                dict(c, selected=c["interface"] == self._selected_interface)
+                for c in display["candidates"]
+            ]
             if records and self._selected_interface is None:
                 records[0]["selected"] = True
                 self._selected_interface = records[0]["interface"]
@@ -366,31 +439,35 @@ class Controller:
                 (r["address"] for r in records if r["selected"] and r.get("address")),
                 "no address",
             )
-        except Exception as exc:  # never crash the UI on a probe failure
-            self.last_error = f"refresh failed: {exc}"
-
-        try:
-            from app.core.sunshine import SunshineManager
-
-            self.sunshine_status = "running" if SunshineManager().status().running else "stopped"
-        except Exception as exc:
-            self.last_error = f"sunshine status failed: {exc}"
-
-        self._refresh_telemetry()
-        # The hotspot card binds to cached state; without this it renders "not read yet"
-        # until the user presses refresh, which looks like a broken panel.
-        if not self._hotspot_state:
-            self.refreshHotspot()
+        if result.get("display_error"):
+            self.last_error = result["display_error"]
+        if "sunshine" in result:
+            self.sunshine_status = result["sunshine"]
+        if result.get("sunshine_error"):
+            self.last_error = result["sunshine_error"]
+        telemetry = result.get("telemetry")
+        if telemetry is not None:
+            summary, rows = telemetry
+            self._telemetry_summary = summary
+            if rows is not None:
+                self._telemetry_rows = rows
+        if "hotspot" in result and not self._hotspot_state:
+            self._hotspot_state = result["hotspot"]
 
     def _refresh_telemetry(self):
-        """Compose the telemetry line from live collectors.
+        summary, rows = self._build_telemetry()
+        self._telemetry_summary = summary
+        if rows is not None:
+            self._telemetry_rows = rows
+
+    def _build_telemetry(self):
+        """Compose (summary, rows) from live collectors; rows None means "unchanged".
 
         Anything missing is reported as unavailable with its reason; nothing is estimated
         to fill a gap.
         """
         if self._telemetry_target == "off":
-            self._telemetry_summary = "Telemetry off."
-            return
+            return "Telemetry off.", None
 
         parts = []
         try:
@@ -416,15 +493,16 @@ class Controller:
         except Exception as exc:
             parts.append(f"link unavailable ({exc})")
 
-        self._telemetry_summary = " | ".join(parts)
+        summary = " | ".join(parts)
 
         try:
             from app.core.telemetry.dashboard import DashboardBuilder, Snapshot
 
             dashboard = DashboardBuilder.build_from_snapshot(Snapshot(metrics=self._collect_telemetry_metrics()))
-            self._telemetry_rows = [row.to_dict() for row in dashboard.rows]
+            rows = [row.to_dict() for row in dashboard.rows]
         except Exception:
-            self._telemetry_rows = []
+            rows = []
+        return summary, rows
 
     @property
     def host_address(self):
@@ -492,7 +570,10 @@ class Controller:
         }
 
     def refreshHotspot(self):
-        """Rebuild the hotspot state from the adapter. Never invents options."""
+        self._hotspot_state = self._build_hotspot()
+
+    def _build_hotspot(self):
+        """Hotspot state from the adapter (no writes). Never invents options."""
         from app.core.hotspot_config import HotspotConfig, SecurityMode
         from app.core.hotspot_ui import build_state
         from app.core.wifi_caps import (
@@ -515,10 +596,9 @@ class Controller:
                 parse_iw_dev(iw("dev")),
             )
             if not matrix.choices:
-                self._hotspot_state = {
+                return {
                     "error": "no capability data: `iw list` returned nothing (needs root or iw installed)"
                 }
-                return
             saved = self._hotspot_saved
             width = next(
                 (w for w in ChannelWidth if w.value == int(saved.get("width", 20))),
@@ -532,9 +612,9 @@ class Controller:
                 tx_power_dbm=int(saved.get("txPower", 20)),
                 hidden_ssid=bool(saved.get("hiddenSSID", False)),
             )
-            self._hotspot_state = build_state(cfg, matrix, legal_max_dbm=saved.get("maxDbm"))
+            return build_state(cfg, matrix, legal_max_dbm=saved.get("maxDbm"))
         except Exception as exc:
-            self._hotspot_state = {"error": f"could not read the adapter: {exc}"}
+            return {"error": f"could not read the adapter: {exc}"}
 
     def saveHotspot(self, band, channel, width, security, hidden, txpower):
         """Persist the chosen settings and return the command that would apply them."""
@@ -1003,6 +1083,7 @@ def build_engine(runner=None, controller=None):
                     return snapshot
 
                 connectionsChanged = Signal()
+                _refreshReady = Signal(object)
                 streamLiveChanged = Signal()
                 displayModeChanged = Signal()
                 sunshineStatusChanged = Signal()
@@ -1037,6 +1118,7 @@ def build_engine(runner=None, controller=None):
                     self._remote = RemoteRuntime(self._service)
                     self._remote.start()
                     self._service.subscribe(lambda event: self.themeChanged.emit())
+                    self._refreshReady.connect(self._apply_probe)
 
                     # The app had no heartbeat. A link could be unplugged and the page
                     # kept showing it until the process restarted: nothing re-read the
@@ -1166,7 +1248,18 @@ def build_engine(runner=None, controller=None):
 
                 @Slot()
                 def refresh(self):
-                    self._controller.refresh()
+                    # The probe shells out for most of a second; it runs on a worker and
+                    # the result is applied here, on the UI thread, via a queued signal.
+                    # Same slot, same behaviour for QML - it just no longer blocks.
+                    if not self._controller.refresh_async(self._refreshReady.emit):
+                        if self._controller.runner:
+                            self._publish_refresh()
+
+                def _apply_probe(self, result):
+                    self._controller.apply_refresh(result)
+                    self._publish_refresh()
+
+                def _publish_refresh(self):
                     # The controller updates its own attributes directly, so the view is
                     # told explicitly; without this the UI never re-reads anything.
                     self.connectionsChanged.emit()
