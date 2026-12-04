@@ -10,6 +10,10 @@ Button {
     implicitWidth: Math.max(88, label.implicitWidth + 32)
     padding: 0
     enabled: true
+    activeFocusOnTab: true
+
+    Accessible.role: Accessible.Button
+    Accessible.name: button.text
 
     contentItem: Text {
         id: label
@@ -33,7 +37,8 @@ Button {
             if (button.pressed) return controller.theme.surfaceHover;
             return controller.theme.surfaceAlt;
         }
-        border.color: button.primary ? controller.theme.accent : controller.theme.border
-        border.width: 1
+        border.color: button.activeFocus ? controller.theme.accent
+            : button.primary ? controller.theme.accent : controller.theme.border
+        border.width: button.activeFocus ? 2 : 1
     }
 }

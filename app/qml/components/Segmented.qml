@@ -14,6 +14,9 @@ Rectangle {
     border.color: controller.theme.border
     border.width: 1
 
+    Accessible.role: Accessible.Grouping
+    Accessible.name: "Choice"
+
     RowLayout {
         id: layout
         anchors.fill: parent
@@ -29,6 +32,17 @@ Rectangle {
                 implicitWidth: segmentLabel.implicitWidth + 22
                 radius: 6
                 color: active ? controller.theme.accent : "transparent"
+                activeFocusOnTab: true
+                border.color: controller.theme.accent
+                border.width: activeFocus ? 2 : 0
+
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: modelData.label
+                Accessible.checkable: true
+                Accessible.checked: active
+
+                Keys.onReturnPressed: segmented.picked(modelData.key)
+                Keys.onSpacePressed: segmented.picked(modelData.key)
 
                 Text {
                     id: segmentLabel
@@ -42,6 +56,7 @@ Rectangle {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
+                    onPressed: parent.forceActiveFocus()
                     onClicked: segmented.picked(modelData.key)
                 }
             }

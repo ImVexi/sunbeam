@@ -48,3 +48,32 @@ def test_toggle_keeps_a_44_px_hit_area_around_its_smaller_track():
     text = source("Toggle.qml")
     assert "implicitHeight: 44" in text
     assert re.search(r"width:\s*44\s*\n\s*height:\s*24", text), "track should stay visually compact"
+
+
+@pytest.mark.parametrize("name", ["Sidebar.qml", "Segmented.qml", "Toggle.qml"])
+def test_keyboard_reachable(name):
+    text = source(name)
+    assert "activeFocusOnTab: true" in text
+    assert "Keys.onReturnPressed" in text
+    assert "Keys.onSpacePressed" in text
+
+
+@pytest.mark.parametrize("name", TARGET_FILES)
+def test_has_accessible_role_and_name(name):
+    text = source(name)
+    assert "Accessible.role:" in text
+    assert "Accessible.name:" in text
+
+
+def test_focus_is_visible():
+    """A keyboard user must be able to see where focus is."""
+    assert "button.activeFocus" in source("AppButton.qml")
+    assert "activeFocus ? 2 : 0" in source("Segmented.qml")
+    assert "activeFocus ? 2 : 1" in source("Sidebar.qml")
+    assert "toggle.activeFocus" in source("Toggle.qml")
+
+
+def test_sidebar_rows_are_tabs_with_a_selected_state():
+    text = source("Sidebar.qml")
+    assert "Accessible.PageTab" in text
+    assert text.count("Accessible.selected:") == 2
