@@ -85,10 +85,6 @@ def test_world_regulatory_domain_is_parsed_by_netcaps():
     assert netcaps.parse_reg(fixture("iw_reg_00.txt"))["country"] == "00"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="portability: an HE-only 6 GHz card (ath11k) is reported with 20/40 MHz widths only, although HE Iftypes imply at least 80 MHz",
-)
 def test_he_only_six_ghz_card_offers_eighty_mhz():
     caps = netcaps.parse_iw_list(fixture("iw_phy_ath11k.txt"))
     assert 80 in caps["bands"]["6 GHz"]["widths"]
