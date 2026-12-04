@@ -260,8 +260,8 @@ class UplinkSelector:
                 return Interface(name, InterfaceType.INTERNET_UPLINK_ETHERNET, metric=0)
             return Interface(name, InterfaceType.INTERNET_UPLINK_ETHERNET, metric=1)
         
-        # WiFi uplink
-        if name.startswith(("wlan", "wlp")):
+        # WiFi uplink. `wlx<mac>` is the udev name when the card has no PCI slot id.
+        if name.startswith(("wlan", "wlp", "wlx")):
             # Check if it's a hotspot (names like wlan-hotspot, etc.)
             if "hotspot" in name.lower() or name.endswith("-ap"):
                 return Interface(name, InterfaceType.CLIENT_LINK_HOTSPOT, metric=1)
