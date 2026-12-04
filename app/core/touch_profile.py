@@ -609,6 +609,10 @@ class TouchProfile:
             return True
         return False
 
+    def reconcile(self) -> bool:
+        """Startup entry point the service calls; undoes a profile a crash left applied."""
+        return self.restore_if_stale()
+
     # ------------------------------------------------------------------ helpers
 
     def _write_restore_script(self, saved: List[dict]) -> None:

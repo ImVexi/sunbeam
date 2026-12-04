@@ -191,3 +191,24 @@ def test_stop_runs_the_undo_command():
     display.stop()
 
     assert runner.calls[0][-1] == "stop"
+
+
+def test_forced_stop_passes_flag_per_call_and_leaves_os_environ_alone(monkeypatch):
+    import os
+
+    monkeypatch.delenv("VD_FORCE_TEARDOWN", raising=False)
+    seen = {}
+
+    def runner(argv, **kwargs):
+        seen["env"] = kwargs.get("env")
+        seen["process_env"] = os.environ.get("VD_FORCE_TEARDOWN")
+        return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+    display = VDisplay(runner=runner, script="/bin/true") if "script" in VDisplay.__init__.__code__.co_varnames else None
+    if display is None:
+        display = VDisplay(runner=runner)
+        display._script = "/bin/true"
+    display.stop(force=True)
+    assert seen["env"]["VD_FORCE_TEARDOWN"] == "1"
+    assert seen["process_env"] is None
+    assert "VD_FORCE_TEARDOWN" not in os.environ

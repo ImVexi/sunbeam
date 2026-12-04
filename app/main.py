@@ -27,6 +27,17 @@ def _run_quiet(argv, timeout=5):
     return result.stdout if result.returncode == 0 else ""
 
 
+def _run_ok(argv, timeout=10):
+    """True only when the command ran and exited 0 (empty output is not failure)."""
+    import subprocess
+
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                              check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 # ---- display target selection ------------------------------------------------
 #
 # The output to switch off in solo mode is a user choice, not a constant. It is
@@ -129,6 +140,10 @@ class Controller:
         self._telemetry_target = "both"
         self._telemetry_rows = []
         self._hotspot_state = {}
+        import threading as _threading
+
+        self._refresh_lock = _threading.Lock()
+        self._refresh_inflight = False
         self._hotspot_saved = _load_json(_hotspot_conf_path(), {})
         self._telemetry_summary = "Telemetry not running."
         self._environment_summary = "Environment not probed."
@@ -310,35 +325,71 @@ class Controller:
 
     # Slots (methods called from QML)
     def refresh(self):
-        """Read real state from the machine and update the exposed properties."""
+        """Read real state from the machine and update the exposed properties.
+
+        Synchronous: probe, then apply. The UI uses refresh_async() instead, because
+        the probe shells out (kscreen-doctor, nmcli, ip, iw, systemctl) and froze the
+        Qt thread for most of a second on every tick.
+        """
         if self.runner:
             self.runner("refresh")
             return
-        self.last_error = ""
+        self.apply_refresh(self.probe_refresh())
+
+    def refresh_async(self, done):
+        """Run the probe on a worker thread; call done(result) from that thread.
+
+        Single flight: a tick that arrives while a probe is still running is dropped,
+        so a slow machine cannot pile up threads. The caller applies the result on the
+        thread that owns the UI (see QMLController).
+        """
+        import threading
+
+        if self.runner:
+            self.runner("refresh")
+            return False
+        with self._refresh_lock:
+            if self._refresh_inflight:
+                return False
+            self._refresh_inflight = True
+
+        def work():
+            try:
+                result = self.probe_refresh()
+            except Exception as exc:  # the worker must never die silently
+                result = {"fatal": f"refresh failed: {exc}"}
+            finally:
+                with self._refresh_lock:
+                    self._refresh_inflight = False
+            done(result)
+
+        threading.Thread(target=work, name="sunbeam-refresh", daemon=True).start()
+        return True
+
+    def probe_refresh(self):
+        """All the I/O of a refresh, with no writes to controller state."""
+        result = {}
         try:
             from app.core.display import DisplayManager, DisplayMode
             from app.core.connection_probe import detect_candidates_from_device_status
+            from app.core.vdisplay import VDisplay
 
             manager = DisplayManager()
             outputs = manager.list_outputs()
             portal = manager.find_virtual_output(outputs)
             panel = manager.find_panel(outputs)
-            self._display_targets = manager.disable_targets()
-            from app.core.vdisplay import VDisplay
-
+            targets = manager.disable_targets()
             virtual = VDisplay()
-            self._resolutions = virtual.catalogue()
+            resolutions = virtual.catalogue()
             configured = virtual.current_size()
             live = portal.width if portal is not None and portal.width else 0
             live_h = portal.height if portal is not None and portal.height else 0
-            self._resolution = f"{live}x{live_h}" if live else configured
-            self.stream_live = portal is not None
             if portal is None:
-                self.display_mode = DisplayMode.IDLE.value
+                mode = DisplayMode.IDLE.value
             elif panel is not None and panel.enabled:
-                self.display_mode = DisplayMode.EXTENDED.value
+                mode = DisplayMode.EXTENDED.value
             else:
-                self.display_mode = DisplayMode.ONLY.value
+                mode = DisplayMode.ONLY.value
 
             status_out = _run_quiet(["nmcli", "device", "show"])
             addr_out = _run_quiet(["ip", "-4", "addr", "show"])
@@ -346,18 +397,51 @@ class Controller:
             candidates = detect_candidates_from_device_status(
                 status_out, addr_out, iw_out, _usb_vendors()
             )
-            records = []
-            for candidate in candidates:
-                records.append(
-                    {
-                        # Send the plain string: a Python enum arrives in QML as an opaque
-                        # wrapper, where "usb_ncm".toUpperCase() is not a function.
-                        "kind": candidate.kind.value,
-                        "interface": candidate.interface,
-                        "address": candidate.address,
-                        "selected": candidate.interface == self._selected_interface,
-                    }
-                )
+            result["display"] = {
+                "targets": targets,
+                "resolutions": resolutions,
+                "resolution": f"{live}x{live_h}" if live else configured,
+                "stream_live": portal is not None,
+                "mode": mode,
+                # Plain strings: a Python enum arrives in QML as an opaque wrapper,
+                # where "usb_ncm".toUpperCase() is not a function.
+                "candidates": [
+                    {"kind": c.kind.value, "interface": c.interface, "address": c.address}
+                    for c in candidates
+                ],
+            }
+        except Exception as exc:  # never crash the UI on a probe failure
+            result["display_error"] = f"refresh failed: {exc}"
+
+        try:
+            from app.core.sunshine import SunshineManager
+
+            result["sunshine"] = "running" if SunshineManager().status().running else "stopped"
+        except Exception as exc:
+            result["sunshine_error"] = f"sunshine status failed: {exc}"
+
+        result["telemetry"] = self._build_telemetry()
+        if not self._hotspot_state:
+            result["hotspot"] = self._build_hotspot()
+        return result
+
+    def apply_refresh(self, result):
+        """Publish a probe result. Cheap and pure Python: safe on the UI thread."""
+        self.last_error = ""
+        if result.get("fatal"):
+            self.last_error = result["fatal"]
+            return
+        display = result.get("display")
+        if display is not None:
+            self._display_targets = display["targets"]
+            self._resolutions = display["resolutions"]
+            self._resolution = display["resolution"]
+            self.stream_live = display["stream_live"]
+            self.display_mode = display["mode"]
+            records = [
+                dict(c, selected=c["interface"] == self._selected_interface)
+                for c in display["candidates"]
+            ]
             if records and self._selected_interface is None:
                 records[0]["selected"] = True
                 self._selected_interface = records[0]["interface"]
@@ -366,31 +450,35 @@ class Controller:
                 (r["address"] for r in records if r["selected"] and r.get("address")),
                 "no address",
             )
-        except Exception as exc:  # never crash the UI on a probe failure
-            self.last_error = f"refresh failed: {exc}"
-
-        try:
-            from app.core.sunshine import SunshineManager
-
-            self.sunshine_status = "running" if SunshineManager().status().running else "stopped"
-        except Exception as exc:
-            self.last_error = f"sunshine status failed: {exc}"
-
-        self._refresh_telemetry()
-        # The hotspot card binds to cached state; without this it renders "not read yet"
-        # until the user presses refresh, which looks like a broken panel.
-        if not self._hotspot_state:
-            self.refreshHotspot()
+        if result.get("display_error"):
+            self.last_error = result["display_error"]
+        if "sunshine" in result:
+            self.sunshine_status = result["sunshine"]
+        if result.get("sunshine_error"):
+            self.last_error = result["sunshine_error"]
+        telemetry = result.get("telemetry")
+        if telemetry is not None:
+            summary, rows = telemetry
+            self._telemetry_summary = summary
+            if rows is not None:
+                self._telemetry_rows = rows
+        if "hotspot" in result and not self._hotspot_state:
+            self._hotspot_state = result["hotspot"]
 
     def _refresh_telemetry(self):
-        """Compose the telemetry line from live collectors.
+        summary, rows = self._build_telemetry()
+        self._telemetry_summary = summary
+        if rows is not None:
+            self._telemetry_rows = rows
+
+    def _build_telemetry(self):
+        """Compose (summary, rows) from live collectors; rows None means "unchanged".
 
         Anything missing is reported as unavailable with its reason; nothing is estimated
         to fill a gap.
         """
         if self._telemetry_target == "off":
-            self._telemetry_summary = "Telemetry off."
-            return
+            return "Telemetry off.", None
 
         parts = []
         try:
@@ -416,15 +504,16 @@ class Controller:
         except Exception as exc:
             parts.append(f"link unavailable ({exc})")
 
-        self._telemetry_summary = " | ".join(parts)
+        summary = " | ".join(parts)
 
         try:
             from app.core.telemetry.dashboard import DashboardBuilder, Snapshot
 
             dashboard = DashboardBuilder.build_from_snapshot(Snapshot(metrics=self._collect_telemetry_metrics()))
-            self._telemetry_rows = [row.to_dict() for row in dashboard.rows]
+            rows = [row.to_dict() for row in dashboard.rows]
         except Exception:
-            self._telemetry_rows = []
+            rows = []
+        return summary, rows
 
     @property
     def host_address(self):
@@ -492,7 +581,10 @@ class Controller:
         }
 
     def refreshHotspot(self):
-        """Rebuild the hotspot state from the adapter. Never invents options."""
+        self._hotspot_state = self._build_hotspot()
+
+    def _build_hotspot(self):
+        """Hotspot state from the adapter (no writes). Never invents options."""
         from app.core.hotspot_config import HotspotConfig, SecurityMode
         from app.core.hotspot_ui import build_state
         from app.core.wifi_caps import (
@@ -515,10 +607,9 @@ class Controller:
                 parse_iw_dev(iw("dev")),
             )
             if not matrix.choices:
-                self._hotspot_state = {
+                return {
                     "error": "no capability data: `iw list` returned nothing (needs root or iw installed)"
                 }
-                return
             saved = self._hotspot_saved
             width = next(
                 (w for w in ChannelWidth if w.value == int(saved.get("width", 20))),
@@ -532,9 +623,9 @@ class Controller:
                 tx_power_dbm=int(saved.get("txPower", 20)),
                 hidden_ssid=bool(saved.get("hiddenSSID", False)),
             )
-            self._hotspot_state = build_state(cfg, matrix, legal_max_dbm=saved.get("maxDbm"))
+            return build_state(cfg, matrix, legal_max_dbm=saved.get("maxDbm"))
         except Exception as exc:
-            self._hotspot_state = {"error": f"could not read the adapter: {exc}"}
+            return {"error": f"could not read the adapter: {exc}"}
 
     def saveHotspot(self, band, channel, width, security, hidden, txpower):
         """Persist the chosen settings and return the command that would apply them."""
@@ -744,14 +835,16 @@ class Controller:
         The privileged writes have to land before `kscreen-doctor` runs. A panel that
         still holds priority 1 makes the compositor refuse the virtual output's
         priority change, which is how solo ended up looking like it did nothing.
+
+        Returns True only when every step succeeded; display_mode changes only then.
         """
         if name not in ("extended", "only", "idle"):
             self.last_error = f"Invalid display mode: {name}"
-            return
-        self.display_mode = name
+            return False
         if self.runner:
+            self.display_mode = name
             self.runner("set_display_mode", name)
-            return
+            return True
 
         from app.core.display import DisplayManager, DisplayMode
 
@@ -760,21 +853,10 @@ class Controller:
             plan = manager.plan_mode(DisplayMode(name), target=self._display_target or None)
         except Exception as exc:
             self.last_error = f"mode change failed: {exc}"
-            return
+            return False
 
-        for op in plan.panel_ops:
-            _run_quiet(op, timeout=15)
-
-        # Exit status proves nothing here; read the machine back.
-        connector_op = next((op for op in plan.panel_ops if "connector" in op), None)
-        if connector_op is not None:
-            index = connector_op.index("connector")
-            from app.core.connectors import verify_state
-
-            ok, detail = verify_state(connector_op[index + 1], connector_op[index + 2])
-            if not ok:
-                self.last_error = f"display did not change: {detail}"
-                return
+        if not self._apply_panel_ops(plan.panel_ops):
+            return False
 
         if plan.panel_ops:
             # The connector list changed, so re-read it: a panel that just came back
@@ -784,11 +866,74 @@ class Controller:
                 plan = manager.plan_mode(DisplayMode(name), target=self._display_target or None)
             except Exception as exc:
                 self.last_error = f"layout after display change failed: {exc}"
-                return
+                return False
 
-        if plan.argv:
-            _run_quiet(plan.argv)
+        if plan.argv and not _run_ok(plan.argv):
+            self.last_error = f"layout change failed: {' '.join(plan.argv[:1])} reported an error"
+            return False
+        self.display_mode = name
         self.last_error = ""
+        return True
+
+    def _apply_panel_ops(self, ops):
+        """Run privileged connector ops with an undo record behind them.
+
+        Returns True when the machine reads back as intended. Order matters: the undo
+        record is on disk BEFORE the panel goes dark, so a crash at any later point
+        is recoverable by the guard, by the next app start, or by hand.
+        """
+        if not ops:
+            return True
+        from app.core import connectors
+
+        connector_op = next((op for op in ops if "connector" in op or "panel" in op), None)
+        key = None
+        if connector_op is not None:
+            key = "connector" if "connector" in connector_op else "panel"
+        going_dark = connector_op is not None and connector_op[connector_op.index(key) + 2] == connectors.OFF
+        if going_dark:
+            try:
+                connectors.record_undo(connector_op[connector_op.index(key) + 1])
+            except OSError as exc:
+                # No way back means no way forward.
+                self.last_error = f"display not changed: cannot record undo state ({exc})"
+                return False
+
+        for op in ops:
+            if op and op[0] == "sudo":
+                connectors.run_helper(op)
+            else:
+                _run_quiet(op, timeout=15)
+
+        if connector_op is None:
+            return True
+        name = connector_op[connector_op.index(key) + 1]
+        want = connector_op[connector_op.index(key) + 2]
+        ok, detail = connectors.verify_state(name, want)
+        if going_dark:
+            if not ok:
+                # Half-applied: put the panel back rather than leave it in between.
+                connectors.restore_panel()
+                self.last_error = f"display did not change: {detail}"
+                return False
+        else:
+            if ok:
+                connectors.clear_undo()
+            else:
+                self.last_error = f"display did not change: {detail}"
+                return False
+        return True
+
+    def recover_panel(self):
+        """Startup/quit safety net: light the panel if a previous run left it dark."""
+        from app.core import connectors
+
+        if not connectors.read_undo():
+            return True
+        ok, detail = connectors.restore_panel()
+        if not ok:
+            self.last_error = f"panel restore failed: {detail}"
+        return ok
 
     def start_stream(self):
         """Start Sunshine as a user service."""
@@ -798,9 +943,13 @@ class Controller:
         try:
             from app.core.sunshine import SunshineManager
 
-            SunshineManager().start()
+            if not SunshineManager().start():
+                self.last_error = "start failed: systemctl did not start sunshine"
+                return False
         except Exception as exc:
             self.last_error = f"start failed: {exc}"
+            return False
+        return True
 
     def stop_stream(self):
         if self.runner:
@@ -809,14 +958,19 @@ class Controller:
         try:
             from app.core.sunshine import SunshineManager
 
-            SunshineManager().stop()
+            if not SunshineManager().stop():
+                # Still running: re-laying-out the desktop under a live stream is worse
+                # than reporting that nothing stopped.
+                self.last_error = "stop failed: systemctl did not stop sunshine"
+                return False
         except Exception as exc:
             self.last_error = f"stop failed: {exc}"
-            return
+            return False
         # Stopping the stream ends the portal session and the virtual output goes with
         # it. If the panel was switched off the bus for the stream, nothing else was
         # going to bring it back: the laptop screen stayed black with the backlight off.
         self._restore_local_display()
+        return True
 
     def _restore_local_display(self):
         """Put the laptop back to a normal single-screen layout after a stream."""
@@ -828,10 +982,10 @@ class Controller:
         except Exception as exc:
             self.last_error = f"display restore failed: {exc}"
             return
-        for op in plan.panel_ops:
-            _run_quiet(op, timeout=15)
+        self._apply_panel_ops(plan.panel_ops)
         if plan.argv:
             _run_quiet(plan.argv)
+        self.recover_panel()
         self.display_mode = DisplayMode.IDLE.value
 
     def copy_to_clipboard(self, text):
@@ -954,6 +1108,7 @@ def build_engine(runner=None, controller=None):
                     return snapshot
 
                 connectionsChanged = Signal()
+                _refreshReady = Signal(object)
                 streamLiveChanged = Signal()
                 displayModeChanged = Signal()
                 sunshineStatusChanged = Signal()
@@ -988,6 +1143,7 @@ def build_engine(runner=None, controller=None):
                     self._remote = RemoteRuntime(self._service)
                     self._remote.start()
                     self._service.subscribe(lambda event: self.themeChanged.emit())
+                    self._refreshReady.connect(self._apply_probe)
 
                     # The app had no heartbeat. A link could be unplugged and the page
                     # kept showing it until the process restarted: nothing re-read the
@@ -1117,7 +1273,18 @@ def build_engine(runner=None, controller=None):
 
                 @Slot()
                 def refresh(self):
-                    self._controller.refresh()
+                    # The probe shells out for most of a second; it runs on a worker and
+                    # the result is applied here, on the UI thread, via a queued signal.
+                    # Same slot, same behaviour for QML - it just no longer blocks.
+                    if not self._controller.refresh_async(self._refreshReady.emit):
+                        if self._controller.runner:
+                            self._publish_refresh()
+
+                def _apply_probe(self, result):
+                    self._controller.apply_refresh(result)
+                    self._publish_refresh()
+
+                def _publish_refresh(self):
                     # The controller updates its own attributes directly, so the view is
                     # told explicitly; without this the UI never re-reads anything.
                     self.connectionsChanged.emit()
@@ -1401,6 +1568,34 @@ def build_engine(runner=None, controller=None):
         ) from e
 
 
+def _install_panel_safety(app):
+    """Restore a dark panel at startup, on quit, and on SIGTERM/SIGINT."""
+    import signal
+
+    from app.core import connectors
+
+    def restore():
+        try:
+            connectors.restore_panel()
+        except Exception:  # never block exit on the safety net
+            pass
+
+    restore()
+    app.aboutToQuit.connect(restore)
+    # Python only runs signal handlers when the interpreter gets control, which a
+    # Qt event loop never gives it on its own.
+    from PySide6.QtCore import QTimer
+
+    wake = QTimer(app)
+    wake.start(500)
+    wake.timeout.connect(lambda: None)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            signal.signal(sig, lambda *_: app.quit())
+        except (ValueError, OSError):
+            pass
+
+
 def main():
     """Main entry point for the application."""
     # Handle --self-check CLI flag (no GUI needed)
@@ -1435,6 +1630,7 @@ def main():
 
         app = QGuiApplication(sys.argv)
         engine = build_engine()
+        _install_panel_safety(app)
 
         sys.exit(app.exec())
 

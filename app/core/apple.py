@@ -257,11 +257,31 @@ class AppleDevice:
         """Follow lock and screen-blank events; the stream should not run into a dark screen."""
         if self._watcher and self._watcher.is_alive():
             return
+        self._stop.clear()
         self._watcher = threading.Thread(target=self._watch_loop, name="apple-watch", daemon=True)
         self._watcher.start()
 
     def stop_watch(self) -> None:
         self._stop.set()
+        # The loop is blocked reading the child's stdout; without ending the child it
+        # never sees the flag.
+        proc = getattr(self, "_watch_proc", None)
+        if proc is not None:
+            self._reap(proc)
+
+    @staticmethod
+    def _reap(proc) -> None:
+        """Terminate and collect a child so it cannot linger as a zombie."""
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     def _watch_loop(self) -> None:
         while not self._stop.is_set():
@@ -278,19 +298,21 @@ class AppleDevice:
             except OSError:
                 time.sleep(10)
                 continue
-            if proc.stdout is None:  # pragma: no cover - subprocess contract
-                time.sleep(5)
-                continue
-            for line in proc.stdout:
-                if self._stop.is_set():
-                    break
-                low = line.lower()
-                if "lockstate" in low:
-                    self._lock_state = "locked" if re.search(r"lockstate[:= ]+\s*1", low) else "unlocked"
-                elif "hasblankedscreen" in low:
-                    self._lock_state = "asleep" if re.search(r"hasblankedscreen[:= ]+\s*1", low) else "awake"
+            self._watch_proc = proc
             try:
-                proc.terminate()
-            except OSError:
-                pass
-            time.sleep(2)
+                if proc.stdout is None:  # pragma: no cover - subprocess contract
+                    time.sleep(5)
+                    continue
+                for line in proc.stdout:
+                    if self._stop.is_set():
+                        break
+                    low = line.lower()
+                    if "lockstate" in low:
+                        self._lock_state = "locked" if re.search(r"lockstate[:= ]+\s*1", low) else "unlocked"
+                    elif "hasblankedscreen" in low:
+                        self._lock_state = "asleep" if re.search(r"hasblankedscreen[:= ]+\s*1", low) else "awake"
+            finally:
+                # Always collect the child: a bare terminate() left a zombie per reconnect.
+                self._reap(proc)
+                self._watch_proc = None
+            self._stop.wait(2)

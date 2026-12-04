@@ -512,8 +512,16 @@ class AppService:
             self._remove_leftover_vdisplay()
         except Exception:
             pass
+        # A killed app leaves hostapd, NAT rules and ip_forward behind. The cleanup lives
+        # in shared_ap; look it up at call time so this works with or without it.
+        stale = getattr(shared_ap, "reconcile_stale", None)
+        if callable(stale):
+            try:
+                stale()
+            except Exception as exc:
+                self._audit("service", "shared_ap.reconcile_failed", {"error": str(exc)})
         profile = self.touch_profile()
-        reconcile = getattr(profile, "reconcile", None)
+        reconcile = getattr(profile, "reconcile", None) or getattr(profile, "restore_if_stale", None)
         if reconcile is None:
             # touch_profile.reconcile() was lost in a refactor. Saying so beats a silent
             # `except: pass` that made the recovery look like it ran for weeks.
@@ -1546,7 +1554,13 @@ class AppService:
         try:
             if mode == "off":
                 self.shared.stop(quiet=True)
-                self._hotspot_disable({})
+                result = self._hotspot_disable({})
+                if isinstance(result, dict) and result.get("active"):
+                    # disable() swallows errors; believing it would persist "off" while
+                    # the access point is still beaconing.
+                    raise RuntimeError("the hotspot is still broadcasting; mode not changed")
+                # The radio stops being an AP here: put it back on a network.
+                self._restore_uplink_band()
             elif mode == "dedicated":
                 self.shared.stop(quiet=True)
                 bring_up("dedicated")
@@ -2069,19 +2083,26 @@ class AppService:
         self.controller.refresh()
         return None
 
+    def _failed(self, what):
+        detail = getattr(self.controller, "last_error", "") or "see the log"
+        return ServiceError(f"{what} failed: {detail}")
+
     def _stream_start(self, payload):
-        self.controller.start_stream()
+        if self.controller.start_stream() is False:
+            raise self._failed("starting the stream")
         return None
 
     def _stream_stop(self, payload):
-        self.controller.stop_stream()
+        if self.controller.stop_stream() is False:
+            raise self._failed("stopping the stream")
         return None
 
     def _display_mode(self, payload):
         mode = str(payload.get("mode", ""))
         if mode not in ("only", "extended", "idle"):
             raise ServiceError("mode must be 'only', 'extended' or 'idle'")
-        self.controller.set_display_mode(mode)
+        if self.controller.set_display_mode(mode) is False:
+            raise self._failed(f"switching display mode to {mode}")
         return mode
 
     def _display_target(self, payload):

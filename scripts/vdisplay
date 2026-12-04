@@ -24,7 +24,21 @@ set -eu
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vdisplay.conf"
 SYSTEMD_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT="$SYSTEMD_DIR/krfb-virtualmonitor.service"
-export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+find_wayland_display() {
+    # The compositor socket is wayland-0 on some sessions and wayland-1 on others; do not
+    # guess. Honour WAYLAND_DISPLAY when its socket exists, otherwise take the first
+    # wayland-* socket in the runtime dir. Prints nothing when there is none.
+    local s want="${WAYLAND_DISPLAY:-}"
+    [ -n "$want" ] && [ -S "$XDG_RUNTIME_DIR/$want" ] && { printf '%s\n' "$want"; return 0; }
+    for s in "$XDG_RUNTIME_DIR"/wayland-*; do
+        [ -S "$s" ] && { basename "$s"; return 0; }
+    done
+    return 1
+}
+WAYLAND_DISPLAY="$(find_wayland_display || true)"
+# Keep a value even when there is no socket yet (boot): callers test for the socket.
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
 
@@ -76,10 +90,19 @@ take_lock() {
     # Serialise every state change. The guard runs on a timer and can fire at the same
     # moment a prep does; without this, a teardown can delete the output the prep just
     # created. Waits, because a teardown takes at most a couple of seconds.
-    local wait="${1:-20}"
+    local wait="${VD_LOCK_WAIT:-${1:-20}}"
     mkdir -p "$(dirname "$LOCKF")" 2>/dev/null || true
     exec 9>"$LOCKF" || return 1
     flock -w "$wait" 9
+}
+
+need_lock() {
+    # Every state change is serialised. Carrying on after a timeout is how two callers
+    # tear down and rebuild the output at once, so refuse instead and say why.
+    take_lock 20 && return 0
+    vd_log "lock timeout: another vdisplay call holds $LOCKF; refusing $cmd"
+    echo "vdisplay: another call holds the lock; refusing '$cmd' (try again)" >&2
+    exit 1
 }
 
 sunshine_control() {
@@ -128,13 +151,26 @@ client_present() {
     # Is there a client on a transport at all? A connected-but-idle Moonlight client and
     # a client that walked out of range look identical from inside the stream: both have
     # no capture, no media flow, no control socket. The transport is what tells them
-    # apart, so ask the access point and the USB link instead of the stream.
-    local stations carrier
-    stations="$(iw dev wlan0 station dump 2>/dev/null | grep -c '^Station' || true)"
-    [ "${stations:-0}" -gt 0 ] && return 0
-    for iface in usb0 usb1; do
-        [ -r "/sys/class/net/$iface/carrier" ] || continue
-        carrier="$(cat "/sys/class/net/$iface/carrier" 2>/dev/null || echo 0)"
+    # apart. Interface names are not stable (the hotspot AP is ap0, a USB tether is
+    # enx.../enp0s20f0u3c5i2), so ask every interface instead of naming two of them.
+    local iface carrier uplink n
+    # 1. A station associated to any wireless interface we are the access point for.
+    for iface in $(iw dev 2>/dev/null | awk '$1=="Interface"{print $2}'); do
+        n="$(iw dev "$iface" station dump 2>/dev/null | grep -c '^Station' || true)"
+        [ "${n:-0}" -gt 0 ] && return 0
+    done
+    # 2. A live neighbour on any interface that is not the uplink: those are clients.
+    uplink="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1)}}' | sort -u)"
+    while read -r iface state; do
+        case "$state" in REACHABLE|DELAY|PROBE|STALE) ;; *) continue ;; esac
+        case " $(echo $uplink) " in *" $iface "*) continue ;; esac
+        case "$iface" in lo|docker*|veth*|virbr*|br-*) continue ;; esac
+        return 0
+    done < <(ip -4 neigh show 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev") d=$(i+1); print d, $NF}')
+    # 3. A USB link with carrier, by name pattern (usb0, enx..., enp0s20f0u3...).
+    for iface in /sys/class/net/usb* /sys/class/net/enx* /sys/class/net/en*u[0-9]* /sys/class/net/rndis* /sys/class/net/ncm*; do
+        [ -r "$iface/carrier" ] || continue
+        carrier="$(cat "$iface/carrier" 2>/dev/null || echo 0)"
         [ "$carrier" = "1" ] && return 0
     done
     return 1
@@ -253,7 +289,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-Environment=WAYLAND_DISPLAY=wayland-1
+Environment=WAYLAND_DISPLAY=$WAYLAND_DISPLAY
 ExecStart=/usr/bin/krfb-virtualmonitor --resolution $res
 Restart=always
 RestartSec=3
@@ -305,48 +341,112 @@ recreate() {
 # KScreen refuses to disable the last physical output and then loses the output name
 # entirely, which leaves the machine blind. Forcing the connector offline in sysfs
 # removes it from the compositor's view and is reversible with no restart.
+DRM_ROOT="${VD_DRM_ROOT:-/sys/class/drm}"
+BL_ROOT="${VD_BACKLIGHT_ROOT:-/sys/class/backlight}"
+PANEL_STATE="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vd-panel.state"
+
+panel_state_owner_dead() {
+    # The app records its pid next to the connector it switched off. If that process is
+    # gone, nothing is left that will ever switch the panel back on - the guard must.
+    local pid
+    [ -f "$PANEL_STATE" ] || return 1
+    pid="$(sed -n 's/^pid=//p' "$PANEL_STATE" 2>/dev/null | awk 'NR==1{print}')"
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$pid" 2>/dev/null && return 1
+    return 0
+}
+
 panel_paths() {
     local d bl
-    for d in /sys/class/drm/card*-eDP-* /sys/class/drm/card*-LVDS-* /sys/class/drm/card*-DSI-*; do
+    for d in "$DRM_ROOT"/card*-eDP-* "$DRM_ROOT"/card*-LVDS-* "$DRM_ROOT"/card*-DSI-*; do
         [ -f "$d/status" ] && { echo "$d"; break; }
     done
-    for bl in /sys/class/backlight/*; do
+    for bl in "$BL_ROOT"/*; do
         [ -d "$bl" ] && { echo "$bl"; break; }
     done
 }
 
+display_priv() {
+    # The one privileged helper the installer's sudoers rule grants. Never `sudo sh -c`:
+    # sudoers does not allow it, so those writes failed and were hidden by `|| true`.
+    local c
+    for c in "${SUNBEAM_DISPLAY_PRIV:-}" /usr/local/bin/sunbeam-display-priv /usr/local/lib/sunbeam/display-priv; do
+        [ -n "$c" ] && [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+    done
+    return 1
+}
+
+priv_panel() {
+    # priv_panel <drm dir name, e.g. card0-eDP-1> on|off. Tries the current helper
+    # spelling first, then the older one; the caller reads sysfs back to judge the result.
+    local conn="${1#*-}" state="$2" h
+    h="$(display_priv)" || { echo "display-priv helper not found" >&2; return 1; }
+    sudo -n "$h" panel "$conn" "$state" 2>/dev/null \
+        || sudo -n "$h" connector "$conn" "$state" 2>/dev/null
+}
+
+priv_backlight() {
+    # priv_backlight <backlight name> <0|4>
+    local h; h="$(display_priv)" || return 1
+    sudo -n "$h" backlight "$1" "$2" 2>/dev/null \
+        || sudo -n "$h" backlight "$2" 2>/dev/null
+}
+
 panel_off() {
     local d bl st
-    st="$HOME/.config/sunshine/vd-panel.state"
+    st="$PANEL_STATE"
     d="$(panel_paths | sed -n 1p)"; bl="$(panel_paths | sed -n 2p)"
     [ -n "$d" ] || return 1
+    # Gated, as the docs promise: nothing may switch the panel off unless the caller
+    # (solo mode) says so explicitly.
+    if [ "${VDISPLAY_ALLOW_PANEL_OFF:-0}" != "1" ]; then
+        echo "refusing to switch the panel off: VDISPLAY_ALLOW_PANEL_OFF=1 is not set" >&2
+        return 1
+    fi
     mkdir -p "$(dirname "$st")"
-    { echo "drm=$(basename "$d")"; [ -n "$bl" ] && echo "bl=$(basename "$bl")"; } > "$st"
-    sudo -n sh -c "printf 'off\n' > $d/status" 2>/dev/null || true
-    [ -n "$bl" ] && sudo -n sh -c "printf '4\n' > $bl/bl_power" 2>/dev/null || true
+    # Undo record first, so a failure or crash at any later point is recoverable.
+    { echo "drm=$(basename "$d")"; [ -n "$bl" ] && echo "bl=$(basename "$bl")"; true; } > "$st"
+    if ! priv_panel "$(basename "$d")" off; then
+        echo "panel off failed: privileged helper refused (sudo -n $(display_priv || echo display-priv))" >&2
+        vd_log "panel_off: helper failed for $(basename "$d")"
+        return 1
+    fi
+    [ -n "$bl" ] && { priv_backlight "$(basename "$bl")" 4 || vd_log "panel_off: backlight write failed"; }
     for _ in $(seq 1 20); do
         [ "$(cat "$d/status" 2>/dev/null)" = "disconnected" ] && break
         sleep 0.05
     done
+    if [ "$(cat "$d/status" 2>/dev/null)" != "disconnected" ]; then
+        echo "panel off failed: $(basename "$d") status is $(cat "$d/status" 2>/dev/null)" >&2
+        return 1
+    fi
     echo "panel off: $(cat "$d/status" 2>/dev/null)"
 }
 
 panel_on() {
-    local st d bl name blname
-    st="$HOME/.config/sunshine/vd-panel.state"
+    local st d bl name blname status power
+    st="$PANEL_STATE"
     [ -f "$st" ] || { return 0; }
     name="$(sed -n 's/^drm=//p' "$st")"; blname="$(sed -n 's/^bl=//p' "$st")"
-    d="/sys/class/drm/$name"; bl="/sys/class/backlight/$blname"
-    [ -n "$name" ] && sudo -n sh -c "printf 'on\n' > $d/status" 2>/dev/null || true
-    [ -n "$blname" ] && sudo -n sh -c "printf '0\n' > $bl/bl_power" 2>/dev/null || true
+    d="$DRM_ROOT/$name"; bl="$BL_ROOT/$blname"
+    [ -n "$name" ] && { priv_panel "$name" on || true; }
+    [ -n "$blname" ] && { priv_backlight "$blname" 0 || true; }
     for _ in $(seq 1 20); do
         [ "$(cat "$d/status" 2>/dev/null)" = "connected" ] && break
         sleep 0.05
     done
-    # Once restored, the record has done its job. Leaving it behind made the guard
-    # re-issue a sudo write every tick, forever.
-    rm -f "$st"
-    echo "panel on: $(cat "$d/status" 2>/dev/null)"
+    status="$(cat "$d/status" 2>/dev/null)"
+    power=""; [ -n "$blname" ] && power="$(cat "$bl/bl_power" 2>/dev/null)"
+    # The record is the only thing that knows which connector to fix. Drop it only when
+    # the machine reads back lit; otherwise keep it so the guard timer retries.
+    if [ "$status" = "connected" ] && { [ -z "$blname" ] || [ "$power" = "0" ]; }; then
+        rm -f "$st"
+        echo "panel on: $status"
+        return 0
+    fi
+    vd_log "panel_on: restore NOT verified ($name status=${status:-?} bl_power=${power:-?}); record kept"
+    echo "panel on FAILED: $name status=${status:-?} bl_power=${power:-?}; will retry" >&2
+    return 1
 }
 
 kde_profile_lock() {
@@ -445,7 +545,7 @@ apply_layout() {
 
     case "$mode" in
         extended)
-            panel_on
+            panel_on || true
             # Comfort scale first, so the panel's logical width below is the one the
             # virtual output is positioned against — otherwise the iPad sits at the old
             # offset and leaves a strip of dead desktop between them.
@@ -466,7 +566,7 @@ apply_layout() {
             case "$(pos_of "$v")" in "${pw},"*) ;; *) place "$pw" ;; esac
             ;;
         mirror)
-            panel_on
+            panel_on || true
             kdo "output.${p}.enable" >/dev/null 2>&1 || true
             kdo "output.${v}.position.0,0" >/dev/null 2>&1 || true
             kdo "output.${p}.priority.1" "output.${v}.priority.2" >/dev/null 2>&1 || true
@@ -477,7 +577,8 @@ apply_layout() {
             kdo "output.${v}.enable" >/dev/null 2>&1 || true
             kdo "output.${v}.position.0,0" >/dev/null 2>&1 || true
             kdo "output.${v}.priority.1" >/dev/null 2>&1 || true
-            panel_off
+            panel_off || return 1
+            arm_panel_guard
             ;;
     esac
     verify_layout "$mode" "$v" "$p"
@@ -520,13 +621,16 @@ verify_layout() {
 }
 
 arm_panel_guard() {
-    # If the panel stays dark and nothing claims the stream, bring it back on its own.
-    local p="$1" v="$2" hold="$HOME/.config/sunshine/vd-guard-hold"
-    [ -n "$p" ] || return 0
-    rm -f "$hold"
-    systemd-run --user --collect --unit "vd-guard-$(date +%s)" --on-active=120 \
-        /bin/bash -c "[ -f '$hold' ] || kscreen-doctor output.${p}.enable output.${p}.priority.1 output.${v}.priority.2" \
-        >/dev/null 2>&1 || true
+    # Last resort, as docs/TABLET-SETUP.md promises: if the panel is dark and nothing
+    # claims the stream within VD_GUARD_SECS (120), a timer puts the panel back through
+    # the same verified path as every other restore. A live stream keeps vd-guard-hold
+    # alive (start touches it, reconcile refreshes it), which disarms this.
+    local hold="$HOME/.config/sunshine/vd-guard-hold" self secs="${VD_GUARD_SECS:-120}"
+    self="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+    stream_active || rm -f "$hold"
+    systemd-run --user --collect --unit "vd-guard-$(date +%s)" --on-active="$secs" \
+        /bin/bash -c "[ -f '$hold' ] || '$self' panel-restore" \
+        >/dev/null 2>&1 || vd_log "arm_panel_guard: systemd-run failed; relying on the guard timer"
 }
 
 preset_size() {
@@ -588,7 +692,8 @@ teardown() {
     # the panel for 20 s to avoid a flash meant a real disconnect left the machine dark
     # and in the solo theme until something else noticed. The guard re-applies solo mode
     # on the next prep anyway; a short flash is the cheaper failure.
-    panel_on
+    local panel_rc=0
+    panel_on || panel_rc=1
     systemctl --user stop krfb-virtualmonitor.service 2>/dev/null || true
     pkill -f krfb-virtualmonitor 2>/dev/null || true
     for _ in $(seq 1 40); do
@@ -601,7 +706,12 @@ teardown() {
     # Record who asked. A "stop" nobody can account for is how a live session gets
     # killed, and the log is worthless without the caller's identity.
     vd_log "teardown ($why): panel=$p was_output=${live:-none} caller=$(ps -o cmd= -p "$PPID" 2>/dev/null | cut -c1-90)"
-    echo "virtual display removed; panel restored"
+    if [ "$panel_rc" = "0" ]; then
+        echo "virtual display removed; panel restored"
+    else
+        echo "virtual display removed; PANEL RESTORE FAILED (record kept, guard will retry)" >&2
+        return 1
+    fi
 }
 
 reconcile() {
@@ -614,8 +724,21 @@ reconcile() {
     # Non-blocking: if a prep/stop owns the lock, that call is already setting the state.
     flock -n 9 || exit 0
     # At boot this can fire before the compositor is up; the next tick will do.
-    [ -S "${XDG_RUNTIME_DIR}/wayland-1" ] || exit 0
-    kdo -o >/dev/null 2>&1 || exit 0
+    # Restoring a dark panel needs sysfs, not the compositor: try it first, always.
+    local early_rc=0
+    [ -f "$PANEL_STATE" ] && { panel_state_owner_dead || ! find_wayland_display >/dev/null; } \
+        && { panel_on >/dev/null 2>&1 || early_rc=1; }
+    WAYLAND_DISPLAY="$(find_wayland_display || true)"
+    if [ -z "$WAYLAND_DISPLAY" ]; then
+        # At boot this can fire before the compositor is up; the next tick will do. Say
+        # so in the log rather than exiting 0 in silence, and report a panel that is
+        # still dark.
+        vd_log "reconcile: no wayland socket in $XDG_RUNTIME_DIR (early panel restore rc=$early_rc)"
+        echo "reconcile: no wayland socket in $XDG_RUNTIME_DIR" >&2
+        exit "$early_rc"
+    fi
+    export WAYLAND_DISPLAY
+    kdo -o >/dev/null 2>&1 || { vd_log "reconcile: kscreen-doctor not answering"; exit 0; }
 
     # A dead desktop shell is a failure in its own right, session or not.
     if ! systemctl --user is-active --quiet plasma-plasmashell.service; then
@@ -631,17 +754,25 @@ reconcile() {
         exit 0
     fi
 
+    # The app switched the panel off and then died (crash, kill -9, session gone): the
+    # record is still here but its owner is not. Light the panel now; the virtual
+    # output, if any, is left to the normal rules below.
+    if panel_state_owner_dead; then
+        vd_log "reconcile: panel record owner is gone, restoring panel"
+        panel_on >/dev/null 2>&1 || true
+    fi
+
     v="$(vname)"
     if [ -z "$v" ]; then
         # Nothing live and nothing left behind: the common case, every ten seconds.
-        if [ ! -f "$HOME/.config/sunshine/vd-panel.state" ] \
+        if [ ! -f "$PANEL_STATE" ] \
            && [ ! -f "$HOME/.config/sunshine/kde-profile-active" ] \
            && [ ! -f "$HOME/.config/sunshine/vd-guard-hold" ]; then
             exit 0
         fi
         # No output, but a killed stream can still leave the panel dark and the solo
         # look applied. Undo both; both are cheap no-ops when clean.
-        panel_on >/dev/null 2>&1
+        panel_on >/dev/null 2>&1 || true
         if [ -f "$HOME/.config/sunshine/kde-profile-active" ]; then
             kde_profile_off
             vd_log "reconcile: desktop look restored with no output present"
@@ -727,7 +858,7 @@ reconcile() {
 cmd="${1:-status}"; shift || true
 case "$cmd" in
     res)
-        take_lock 20 || true
+        need_lock
         res="${1:?size required}"; shift || true
         scale=1
         if [ "${1:-}" = "--scale" ]; then scale="${2:-1}"; fi
@@ -738,7 +869,7 @@ case "$cmd" in
         recreate "$w" "$h" "$scale"
         ;;
     preset)
-        take_lock 20 || true
+        need_lock
         name="${1:?preset required}"
         size="$(preset_size "$name")" || { echo "unknown preset: $name" >&2; exit 2; }
         w="${size%%x*}"; h="${size#*x}"
@@ -746,7 +877,7 @@ case "$cmd" in
         recreate "$w" "$h" "$(conf_or scale 1)"
         ;;
     custom)
-        take_lock 20 || true
+        need_lock
         name="${1:?name}"; size="${2:?WxH}"
         w="${size%%x*}"; h="${size#*x}"
         conf_set "custom_${name}" "$size"
@@ -754,7 +885,7 @@ case "$cmd" in
         recreate "$w" "$h" "$(conf_or scale 1)"
         ;;
     client)
-        take_lock 20 || true
+        need_lock
         w="${SUNSHINE_CLIENT_WIDTH:-}"; h="${SUNSHINE_CLIENT_HEIGHT:-}"
         if [ -z "$w" ] || [ -z "$h" ]; then
             echo "no client size in environment (SUNSHINE_CLIENT_WIDTH/HEIGHT)" >&2; exit 3
@@ -769,7 +900,7 @@ case "$cmd" in
         # fidelity. Games use the plain form and get the native canvas at scale 1.
         # Hold the lock for the whole prep: the guard must not tear down an output that is
         # one line away from being ready.
-        take_lock 20 || true
+        need_lock
         _t0="$(now_ms)"
         ui_scale=1
         [ "${1:-}" = "--ui" ] && ui_scale="$(conf_or ui_scale 1.75)"
@@ -826,7 +957,14 @@ case "$cmd" in
     stop)
         # Called from Sunshine's undo command, and from the guard when undo never ran.
         # Lock so a prep in flight cannot be torn down mid-handshake.
-        take_lock 20 || vd_log "stop: lock timeout, proceeding"
+        if ! take_lock 20; then
+            # Do not tear down unlocked, but never leave the panel dark because of it:
+            # lighting it is idempotent and safe whoever holds the lock.
+            vd_log "stop: lock timeout, restoring panel only"
+            panel_on || true
+            echo "vdisplay: lock busy; panel restored, output left for the lock holder" >&2
+            exit 1
+        fi
         teardown "stop"
         ;;
     install)
@@ -875,6 +1013,15 @@ UNIT2
         # Idempotent, non-blocking recovery for the guard timer and ExecStopPost.
         reconcile
         ;;
+    panel-off)
+        # Manual solo switch. Refuses unless VDISPLAY_ALLOW_PANEL_OFF=1 (see panel_off).
+        need_lock
+        panel_off && arm_panel_guard
+        ;;
+    panel-restore)
+        need_lock
+        panel_on
+        ;;
     persist)
         # Persist whatever is currently live, so the next connect starts from it.
         v="$(vname)"
@@ -909,7 +1056,9 @@ UNIT2
         ;;
     mode)
         m="${1:?extended|only|mirror}"
-        take_lock 20 || true
+        # Solo is the one caller allowed to switch the panel off.
+        [ "$m" = "only" ] && export VDISPLAY_ALLOW_PANEL_OFF=1
+        need_lock
         _t0="$(now_ms)"
         conf_set mode "$m"
         apply_layout
