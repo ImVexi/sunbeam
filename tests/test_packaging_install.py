@@ -467,6 +467,34 @@ rollback_system_changes
     assert (tmp_path / "fw.log").read_text().strip() == "--remove"
 
 
+@pytest.mark.skipif(os.geteuid() != 0, reason="installs a root-owned file")
+def test_existing_sudoers_is_backed_up_and_restored_on_rollback(tmp_path: Path) -> None:
+    env, system, bin_dir = _privilege_env(tmp_path)
+    sudoers = system / "etc/sudoers.d/sunbeam-display"
+    sudoers.write_text("# operator's original\n", encoding="utf-8")
+    body = """
+install_display_privilege || exit 9
+grep -q NOPASSWD "$SUDOERS_FILE" || exit 8
+SYSTEM_PHASE=true
+rollback_system_changes
+"""
+    result = _source(INSTALL, body, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert sudoers.read_text(encoding="utf-8") == "# operator's original\n"
+    assert not list(sudoers.parent.glob("sunbeam-display.*"))
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="installs a root-owned file")
+def test_sudoers_backup_removed_after_successful_install(tmp_path: Path) -> None:
+    env, system, bin_dir = _privilege_env(tmp_path)
+    sudoers = system / "etc/sudoers.d/sunbeam-display"
+    sudoers.write_text("# old\n", encoding="utf-8")
+    result = _source(INSTALL, "install_display_privilege\nSYSTEM_PHASE=true\nend_system_phase", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "NOPASSWD" in sudoers.read_text(encoding="utf-8")
+    assert not list(sudoers.parent.glob("sunbeam-display.*"))
+
+
 # ---------------------------------------------------------------------------
 # Autostart
 # ---------------------------------------------------------------------------

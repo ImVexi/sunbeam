@@ -57,6 +57,8 @@ SYSTEM_PHASE=false
 CREATED_HELPER_DIR=false
 CREATED_HELPER=false
 CREATED_SUDOERS=false
+# Set when an operator-owned sudoers file was moved aside; rollback puts it back.
+SUDOERS_BACKUP=""
 CREATED_FIREWALL_SCRIPT=false
 CREATED_FIREWALL_HOOK=false
 
@@ -695,6 +697,15 @@ EOF
 
     if [[ ! -e "${SUDOERS_FILE}" ]]; then
         CREATED_SUDOERS=true
+    elif [[ -z "${SUDOERS_BACKUP}" ]]; then
+        # A file with a dot in its name is ignored by sudo, so the backup is inert.
+        if sudo cp -p "${SUDOERS_FILE}" "${SUDOERS_FILE}.sunbeam-bak"; then
+            SUDOERS_BACKUP="${SUDOERS_FILE}.sunbeam-bak"
+        else
+            log_warn "Could not back up existing ${SUDOERS_FILE}"
+            rm -f "${tmp}"
+            return 1
+        fi
     fi
     if ! sudo install -m 0440 -o root -g root "${tmp}" "${SUDOERS_FILE}"; then
         log_warn "Could not write ${SUDOERS_FILE}"
@@ -746,6 +757,10 @@ rollback_system_changes() {
     [[ "${CREATED_FIREWALL_HOOK}" == true ]] && sudo rm -f "${FIREWALL_HOOK}" 2>/dev/null || true
     [[ "${CREATED_FIREWALL_SCRIPT}" == true ]] && sudo rm -f "${FIREWALL_SCRIPT}" 2>/dev/null || true
     [[ "${CREATED_SUDOERS}" == true ]] && sudo rm -f "${SUDOERS_FILE}" 2>/dev/null || true
+    if [[ -n "${SUDOERS_BACKUP}" && -e "${SUDOERS_BACKUP}" ]]; then
+        sudo mv -f "${SUDOERS_BACKUP}" "${SUDOERS_FILE}" 2>/dev/null \
+            || log_warn "Could not restore ${SUDOERS_FILE} from ${SUDOERS_BACKUP}"
+    fi
     [[ "${CREATED_HELPER}" == true ]] && sudo rm -f "${HELPER_FILE}" 2>/dev/null || true
     if [[ "${CREATED_HELPER_DIR}" == true ]]; then
         sudo rm -f "${MANIFEST_FILE}" 2>/dev/null || true
@@ -779,6 +794,10 @@ begin_system_phase() {
 
 end_system_phase() {
     SYSTEM_PHASE=false
+    if [[ -n "${SUDOERS_BACKUP}" ]]; then
+        sudo rm -f "${SUDOERS_BACKUP}" 2>/dev/null || true
+        SUDOERS_BACKUP=""
+    fi
     trap - ERR INT TERM EXIT
 }
 
