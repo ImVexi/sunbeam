@@ -206,6 +206,9 @@ class RemoteServer:
         # websocket handshake and every broadcast, so the panel went dead whenever any
         # single sub-builder raised.
         self._last_state: dict = {}
+        self._state_cache: Optional[dict] = None
+        self._state_cache_at = 0.0
+        self._state_task: Optional[asyncio.Future] = None
         self._state_error: Optional[str] = None
         # Failed pairing attempts per peer. A six-digit code is guessable by a script
         # given an unlimited number of tries; this is the only thing that bounds it.
@@ -323,7 +326,34 @@ class RemoteServer:
     async def _handle_state(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """GET /api/state -> service state snapshot."""
         await self._check_auth(request)
-        return aiohttp.web.json_response(self._safe_state())
+        return aiohttp.web.json_response(await self.state_async())
+
+    STATE_CACHE_SECONDS = 0.75
+
+    async def state_async(self) -> dict:
+        """State snapshot built off the event loop.
+
+        Concurrent callers share one in-flight build, and a result younger than
+        STATE_CACHE_SECONDS is reused, so polling clients cannot multiply the
+        subprocess spawns the builder performs.
+        """
+        if self._state_cache is not None and \
+                time.monotonic() - self._state_cache_at < self.STATE_CACHE_SECONDS:
+            return self._state_cache
+        task = self._state_task
+        if task is None or task.done():
+            task = asyncio.ensure_future(self._build_state())
+            self._state_task = task
+        return await asyncio.shield(task)
+
+    async def _build_state(self) -> dict:
+        try:
+            state = await asyncio.to_thread(self._safe_state)
+            self._state_cache = state
+            self._state_cache_at = time.monotonic()
+            return state
+        finally:
+            self._state_task = None
 
     @staticmethod
     async def _json_object(request: aiohttp.web.Request) -> dict:
@@ -738,7 +768,7 @@ class RemoteServer:
             await ws.send_json(
                 {
                     "event": "hello",
-                    "state": self._safe_state(),
+                    "state": await self.state_async(),
                 }
             )
 
@@ -928,6 +958,11 @@ class RemoteServer:
             return
         asyncio.run_coroutine_threadsafe(coro, target)
 
+    async def _fresh_state(self) -> dict:
+        """A command just changed things: drop the cache, then build off the loop."""
+        self._state_cache = None
+        return await self.state_async()
+
     async def _broadcast_event(self, event: dict) -> None:
         """Async helper to broadcast event to websockets."""
         # Only broadcast state changes, not every event
@@ -935,7 +970,7 @@ class RemoteServer:
             # Send the new state after a command
             msg = {
                 "event": "state",
-                "state": self._safe_state(),
+                "state": await self._fresh_state(),
             }
         else:
             msg = event

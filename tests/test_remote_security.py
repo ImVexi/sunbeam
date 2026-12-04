@@ -127,3 +127,42 @@ async def test_cross_origin_websocket_is_rejected(srv):
         await ws.close()
 
 
+# -- state off the loop, coalesced -------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_state_is_built_off_the_event_loop(srv, service):
+    import threading
+    token = await _pair(srv)
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/state"), headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 200
+    assert service.state_threads
+    assert all(t is not threading.main_thread() for t in service.state_threads)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_state_requests_share_one_build(srv, service):
+    token = await _pair(srv)
+    service.state_delay = 0.3
+    service.state_calls = 0
+    async with aiohttp.ClientSession() as s:
+        async def one():
+            async with s.get(_url(srv, "/api/state"),
+                             headers={"Authorization": "Bearer " + token}) as r:
+                return await r.json()
+        results = await asyncio.gather(*[one() for _ in range(8)])
+    assert service.state_calls == 1
+    assert all(r == results[0] for r in results)
+
+
+@pytest.mark.asyncio
+async def test_state_is_cached_briefly_then_refreshed(srv, service, monkeypatch):
+    first = await srv.state_async()
+    again = await srv.state_async()
+    assert first == again and service.state_calls == 1
+    srv._state_cache_at -= 5  # age the cache
+    fresh = await srv.state_async()
+    assert service.state_calls == 2 and fresh != first
+
+
