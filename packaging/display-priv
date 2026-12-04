@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
 """Privileged display helper - the only thing sudoers grants sunbeam.
 
-Deliberately narrow: it can take one named DRM connector on or off the bus and set the
-intel backlight's bl_power. It cannot read or write anything else, take arguments from
-a shell string, or accept a connector name that is not already present under
-/sys/class/drm.
+Deliberately narrow: it can take one named DRM connector on or off the bus and set a
+backlight's ``bl_power``. It cannot read or write anything else, take arguments from a
+shell string, or accept a connector/backlight name that is not already present under
+the matching sysfs class.
 
 Installed at /usr/local/lib/sunbeam/display-priv, root-owned, mode 0755, and
-granted to the desktop user by /etc/sudoers.d/sunbeam-display.
+granted to the desktop user by /etc/sudoers.d/sunbeam-display with exact command
+lines (no wildcards).
 
 Usage:
   display-priv connector <NAME> on|off
-  display-priv backlight 0|4
+  display-priv backlight <VALUE>              # pick the first valid device
+  display-priv backlight <DEVICE> <VALUE>
+
+The app calls the one-argument form. The named form exists because laptops expose
+intel_backlight, amdgpu_bl0, acpi_video0, ... depending on the GPU; hardcoding Intel
+made solo mode leave AMD panels lit.
 """
 
 import os
@@ -19,10 +25,13 @@ import re
 import sys
 
 DRM_ROOT = "/sys/class/drm"
-BACKLIGHT = "/sys/class/backlight/intel_backlight/bl_power"
+BACKLIGHT_ROOT = "/sys/class/backlight"
 
 # eDP-1, DP-1, HDMI-A-1, Virtual-Monitor, Virtual-1 ...
-NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+# intel_backlight, amdgpu_bl0, acpi_video0, ...
+BACKLIGHT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+INT_RE = re.compile(r"^[0-9]{1,4}$")
 
 
 def fail(message: str) -> int:
@@ -44,6 +53,38 @@ def connector_dir(name: str) -> str:
     if len(matches) > 1:
         raise ValueError(f"connector name is ambiguous: {name}")
     return os.path.join(DRM_ROOT, matches[0])
+
+
+def backlight_dir(name: str) -> str:
+    """Resolve an existing backlight device, refusing traversal and unknown names."""
+    if not BACKLIGHT_RE.match(name):
+        raise ValueError(f"invalid backlight device: {name!r}")
+    try:
+        entries = sorted(os.listdir(BACKLIGHT_ROOT))
+    except OSError as exc:
+        raise ValueError(f"cannot read {BACKLIGHT_ROOT}: {exc}") from exc
+    if name not in entries:
+        raise ValueError(f"backlight device not present: {name}")
+    directory = os.path.join(BACKLIGHT_ROOT, name)
+    if not os.path.isdir(directory) or not os.path.exists(os.path.join(directory, "bl_power")):
+        raise ValueError(f"backlight device has no bl_power: {name}")
+    return directory
+
+
+def backlights() -> list:
+    """Every usable backlight device, sorted for a deterministic default."""
+    result = []
+    try:
+        entries = sorted(os.listdir(BACKLIGHT_ROOT))
+    except OSError:
+        return result
+    for name in entries:
+        if not BACKLIGHT_RE.match(name):
+            continue
+        directory = os.path.join(BACKLIGHT_ROOT, name)
+        if os.path.isdir(directory) and os.path.exists(os.path.join(directory, "bl_power")):
+            result.append(directory)
+    return result
 
 
 def write_attr(path: str, value: str) -> None:
@@ -83,17 +124,52 @@ def cmd_connector(args: list) -> int:
     return 0
 
 
-def cmd_backlight(args: list) -> int:
-    if len(args) != 1:
-        return fail("usage: display-priv backlight 0|4")
-    if args[0] not in ("0", "4"):
-        return fail(f"invalid backlight power: {args[0]}")
-    if not os.path.exists(BACKLIGHT):
-        return fail(f"no backlight node at {BACKLIGHT}")
+def _parse_power(value: str, maximum: int) -> int:
+    if not INT_RE.match(value):
+        raise ValueError(f"invalid backlight power: {value!r}")
+    power = int(value, 10)
+    # bl_power is a small ABI value (0 = on, 4 = off), not the brightness scale.
+    # Cap by max_brightness anyway so a machine that reports a smaller range cannot
+    # be asked for a value outside it.
+    limit = min(4, maximum) if maximum > 0 else 4
+    if power < 0 or power > limit:
+        raise ValueError(f"backlight power out of range 0..{limit}: {power}")
+    return power
 
-    write_attr(BACKLIGHT, args[0])
-    if read_attr(BACKLIGHT) != args[0]:
-        return fail(f"bl_power did not take: {read_attr(BACKLIGHT)}")
+
+def cmd_backlight(args: list) -> int:
+    if len(args) == 1:
+        # Backwards-compatible form used by app/core/connectors.py.
+        value = args[0]
+        devices = backlights()
+        if not devices:
+            return fail(f"no backlight device under {BACKLIGHT_ROOT}")
+        directory = devices[0]
+    elif len(args) == 2:
+        try:
+            directory = backlight_dir(args[0])
+        except (OSError, ValueError) as exc:
+            return fail(str(exc))
+        value = args[1]
+    else:
+        return fail("usage: display-priv backlight [DEVICE] <VALUE>")
+
+    maximum = 4
+    try:
+        raw_max = read_attr(os.path.join(directory, "max_brightness"))
+        maximum = int(raw_max, 10)
+    except (OSError, ValueError):
+        maximum = 4
+
+    try:
+        power = _parse_power(value, maximum)
+    except ValueError as exc:
+        return fail(str(exc))
+
+    bl_power = os.path.join(directory, "bl_power")
+    write_attr(bl_power, str(power))
+    if read_attr(bl_power) != str(power):
+        return fail(f"bl_power did not take: {read_attr(bl_power)}")
     return 0
 
 

@@ -2,26 +2,63 @@
 
 # Sunbeam Installer - Non-Arch Manual venv Installation
 # Installs app into ~/.local/share/sunbeam/ with desktop entry
-# Usage: bash install.sh [install|uninstall] [--autostart]
+# Usage: bash install.sh [install|uninstall] [--autostart] [--purge]
+#
+# Run this as your normal desktop user, NOT with sudo. The script asks for sudo
+# itself for the few system-wide files it installs (display helper, sudoers rule,
+# firewall hook). Running the whole script under sudo used to install the venv and
+# the desktop entry into /root and grant the sudoers rule to the wrong account.
 
 set -o pipefail
+# ERR traps must fire inside functions too, otherwise a failed `install` in a helper
+# would be invisible to the rollback handler.
+set -o errtrace
 
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 # The source tree sits one level above packaging/. Detection and staging must use the
 # repo root, not the directory this script happens to live in.
-readonly SOURCE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+SOURCE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+readonly SOURCE_ROOT
 readonly APP_NAME="sunbeam"
 readonly APP_DIR="${HOME}/.local/share/${APP_NAME}"
 readonly VENV_DIR="${APP_DIR}/venv"
 readonly BIN_DIR="${HOME}/.local/bin"
 readonly DESKTOP_DIR="${HOME}/.local/share/applications"
 readonly DESKTOP_FILE="${DESKTOP_DIR}/${APP_NAME}.desktop"
-readonly PYTHON_MIN_VERSION="3.8"
+readonly PYTHON_MIN_VERSION="3.10"
 readonly SYSTEMD_USER_UNIT_DIR="${HOME}/.config/systemd/user"
 readonly SYSTEMD_UNIT_FILE="${SYSTEMD_USER_UNIT_DIR}/sunbeam.service"
 
+# System-wide destinations.
+#
+# SUNBEAM_SYSTEM_ROOT exists only so the packaging tests can exercise the installer
+# against a throwaway tree. It is never set in normal use; everything below resolves
+# to the real paths when it is empty. Root is additionally refused unless that test
+# root is set (see require_normal_user), so this cannot turn a real install into a
+# write somewhere unexpected.
+readonly SYSTEM_ROOT="${SUNBEAM_SYSTEM_ROOT:-}"
+readonly HELPER_DIR="${SYSTEM_ROOT}/usr/local/lib/sunbeam"
+readonly HELPER_FILE="${HELPER_DIR}/display-priv"
+readonly MANIFEST_FILE="${HELPER_DIR}/install-manifest"
+readonly SUDOERS_FILE="${SYSTEM_ROOT}/etc/sudoers.d/sunbeam-display"
+readonly FIREWALL_SCRIPT="${SYSTEM_ROOT}/usr/local/sbin/sunbeam-firewall"
+readonly FIREWALL_HOOK="${SYSTEM_ROOT}/etc/NetworkManager/dispatcher.d/90-sunbeam-firewall"
+readonly DRM_ROOT="${SUNBEAM_DRM_ROOT:-/sys/class/drm}"
+readonly BACKLIGHT_ROOT="${SUNBEAM_BACKLIGHT_ROOT:-/sys/class/backlight}"
+
 # Install flags
 AUTOSTART_MODE=false
+PURGE_MODE=false
+
+# Rollback bookkeeping. Each flag records an artifact this run created, so an
+# interrupted install removes exactly those and never a file that predated it.
+SYSTEM_PHASE=false
+CREATED_HELPER_DIR=false
+CREATED_HELPER=false
+CREATED_SUDOERS=false
+CREATED_FIREWALL_SCRIPT=false
+CREATED_FIREWALL_HOOK=false
 
 # Color output for readability
 readonly RED='\033[0;31m'
@@ -42,7 +79,27 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $*" >&2
 }
 
-# Check if Python is available and meets minimum version
+# Refuse to run under sudo/root. Paths below are derived from HOME, so a root run
+# installs into /root and writes a sudoers grant for the invoking user who then owns
+# nothing the grant points at.
+require_normal_user() {
+    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+        # Test hook: only honoured together with an explicit throwaway system root.
+        if [[ "${SUNBEAM_ALLOW_ROOT:-0}" == "1" && -n "${SYSTEM_ROOT}" ]]; then
+            return 0
+        fi
+        log_error "Do not run this installer with sudo or as root."
+        log_error "Run it as your normal desktop user instead:"
+        log_error "    bash packaging/install.sh ${1:-install}"
+        log_error "The script invokes sudo itself for the system-wide parts."
+        return 1
+    fi
+    return 0
+}
+
+# Check if Python is available and meets the minimum version.
+# pyproject.toml requires >=3.10 and several modules use PEP 585 generics that fail
+# to import on 3.8/3.9, so merely printing the version was not enough.
 check_python() {
     if ! command -v python3 &> /dev/null; then
         log_error "Python3 not found. Please install Python ${PYTHON_MIN_VERSION}+"
@@ -51,9 +108,14 @@ check_python() {
 
     local py_version
     py_version=$(python3 -c 'import sys; print(".".join(map(str, sys.version_info[:2])))' 2>/dev/null)
-    
+
     if [[ -z "$py_version" ]]; then
         log_error "Could not determine Python version"
+        return 1
+    fi
+
+    if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+        log_error "Python ${py_version} is too old; Sunbeam requires Python ${PYTHON_MIN_VERSION}+"
         return 1
     fi
 
@@ -79,199 +141,285 @@ check_build_tools() {
     return 0
 }
 
-# Check for system dependencies
+# Resolve the distro's package name for a tool. The table only contains names that
+# actually exist in each archive; Sunshine is not packaged by any of them and is
+# reported separately with its upstream/AUR install path.
+package_for() {
+    local manager="$1" tool="$2"
+    case "${manager}:${tool}" in
+        pacman:kscreen-doctor)   echo "kscreen" ;;
+        pacman:nmcli)            echo "networkmanager" ;;
+        pacman:iw)               echo "iw" ;;
+        pacman:vainfo)           echo "libva-utils" ;;
+        pacman:hostapd)          echo "hostapd" ;;
+        pacman:dnsmasq)          echo "dnsmasq" ;;
+        pacman:krfb-virtualmonitor) echo "krfb" ;;
+        pacman:qdbus6)           echo "qt6-tools" ;;
+        pacman:kreadconfig6)     echo "kconfig" ;;
+        pacman:pw-dump)          echo "pipewire" ;;
+        pacman:ss)               echo "iproute2" ;;
+        pacman:flock)            echo "util-linux" ;;
+        pacman:visudo)           echo "sudo" ;;
+        pacman:systemd-run)      echo "systemd" ;;
+        pacman:ps)               echo "procps-ng" ;;
+        pacman:ufw)              echo "ufw" ;;
+        apt:kscreen-doctor)      echo "kscreen" ;;
+        apt:nmcli)               echo "network-manager" ;;
+        apt:iw)                  echo "iw" ;;
+        apt:vainfo)              echo "vainfo" ;;
+        apt:hostapd)             echo "hostapd" ;;
+        apt:dnsmasq)             echo "dnsmasq" ;;
+        apt:krfb-virtualmonitor) echo "krfb" ;;
+        apt:qdbus6)              echo "qdbus-qt6" ;;
+        apt:kreadconfig6)        echo "libkf6config-bin" ;;
+        apt:pw-dump)             echo "pipewire-bin" ;;
+        apt:ss)                  echo "iproute2" ;;
+        apt:flock)               echo "util-linux" ;;
+        apt:visudo)              echo "sudo" ;;
+        apt:systemd-run)         echo "systemd" ;;
+        apt:ps)                  echo "procps" ;;
+        apt:ufw)                 echo "ufw" ;;
+        dnf:kscreen-doctor)      echo "kscreen" ;;
+        dnf:nmcli)               echo "NetworkManager" ;;
+        dnf:iw)                  echo "iw" ;;
+        dnf:vainfo)              echo "libva-utils" ;;
+        dnf:hostapd)             echo "hostapd" ;;
+        dnf:dnsmasq)             echo "dnsmasq" ;;
+        dnf:krfb-virtualmonitor) echo "krfb" ;;
+        dnf:qdbus6)              echo "qt6-qttools" ;;
+        dnf:kreadconfig6)        echo "kf6-kconfig" ;;
+        dnf:pw-dump)             echo "pipewire" ;;
+        dnf:ss)                  echo "iproute" ;;
+        dnf:flock)               echo "util-linux" ;;
+        dnf:visudo)              echo "sudo" ;;
+        dnf:systemd-run)         echo "systemd" ;;
+        dnf:ps)                  echo "procps-ng" ;;
+        dnf:ufw)                 echo "ufw" ;;
+        *)                       echo "" ;;
+    esac
+}
+
+install_command_for() {
+    local manager="$1"
+    shift
+    case "${manager}" in
+        pacman) echo "sudo pacman -S --needed $*" ;;
+        apt)    echo "sudo apt install $*" ;;
+        dnf)    echo "sudo dnf install $*" ;;
+        *)      echo "" ;;
+    esac
+}
+
+# Check for system dependencies and print the exact command for what is missing.
+# This remains advisory: a user who only wants the panel should not be blocked by a
+# missing hotspot tool. The important part is that the message is actionable.
 check_system_dependencies() {
     log_info "Checking system dependencies..."
-    
-    # List of tools to check with their package names by distro
-    declare -A tools_pacman
-    declare -A tools_apt
-    declare -A tools_dnf
-    
-    tools_pacman[kscreen-doctor]="kscreen"
-    tools_pacman[nmcli]="networkmanager"
-    tools_pacman[iw]="iw"
-    tools_pacman[sunshine]="sunshine"
-    tools_pacman[vainfo]="libva-utils"
-    
-    tools_apt[kscreen-doctor]="kscreen"
-    tools_apt[nmcli]="network-manager"
-    tools_apt[iw]="iw"
-    tools_apt[sunshine]="sunshine"
-    tools_apt[vainfo]="vainfo"
-    
-    tools_dnf[kscreen-doctor]="kscreen"
-    tools_dnf[nmcli]="NetworkManager"
-    tools_dnf[iw]="iw"
-    tools_dnf[sunshine]="sunshine"
-    tools_dnf[vainfo]="libva-utils"
-    
-    # Detect package manager
-    local pkg_manager=""
-    local pkg_map_name=""
-    
+
+    local pkg_manager="" pkg_manager_name=""
     if command -v pacman &> /dev/null; then
-        pkg_manager="pacman"
-        pkg_map_name="tools_pacman"
+        pkg_manager="pacman"; pkg_manager_name="Arch"
     elif command -v apt &> /dev/null; then
-        pkg_manager="apt"
-        pkg_map_name="tools_apt"
+        pkg_manager="apt"; pkg_manager_name="Debian/Ubuntu"
     elif command -v dnf &> /dev/null; then
-        pkg_manager="dnf"
-        pkg_map_name="tools_dnf"
+        pkg_manager="dnf"; pkg_manager_name="Fedora"
     fi
-    
-    # Print dependency table
+
+    # tool|required?|feature
+    local -a tools=(
+        "kscreen-doctor|required|display switching"
+        "nmcli|required|networking/hotspot"
+        "iw|optional|Wi-Fi/hotspot detection"
+        "sunshine|optional|Moonlight streaming (install separately)"
+        "vainfo|optional|encoder diagnostics"
+        "hostapd|optional|shared access point"
+        "dnsmasq|optional|shared access point DHCP/DNS"
+        "krfb-virtualmonitor|optional|virtual display"
+        "qdbus6|optional|KWin gesture shortcuts"
+        "kreadconfig6|optional|touch profiles"
+        "pw-dump|optional|audio routing"
+        "ss|optional|stream/port checks"
+        "flock|optional|vdisplay locking"
+        "ps|optional|process checks"
+    )
+
+    local entry tool required feature status pkg
+    local -a missing_pkgs=() missing_tools=()
+    local missing_sunshine=false
+
     echo ""
-    echo "System Dependency Status:"
-    printf "%-20s %-10s %-40s\n" "Tool" "Status" "Package"
-    printf "%-20s %-10s %-40s\n" "---" "---" "---"
-    
-    for tool in kscreen-doctor nmcli iw sunshine vainfo; do
-        if command -v "$tool" &> /dev/null; then
-            printf "%-20s %-10s %-40s\n" "$tool" "✓" "installed"
-        else
-            if [[ -n "$pkg_map_name" ]]; then
-                # Get the package name from the appropriate map
-                eval "pkg=\${${pkg_map_name}[$tool]}"
-                if [[ -z "$pkg" ]]; then
-                    pkg="unknown"
-                fi
-            else
-                pkg="unknown (install with your package manager)"
-            fi
-            printf "%-20s %-10s %-40s\n" "$tool" "✗" "$pkg"
+    echo "System Dependency Status (${pkg_manager_name:-unknown distro}):"
+    printf "%-22s %-10s %-24s %s\n" "Tool" "Status" "Package" "Feature"
+    printf "%-22s %-10s %-24s %s\n" "---" "---" "---" "---"
+
+    for entry in "${tools[@]}"; do
+        IFS='|' read -r tool required feature <<< "${entry}"
+        if command -v "${tool}" &> /dev/null; then
+            printf "%-22s %-10s %-24s %s\n" "${tool}" "ok" "installed" "${feature}"
+            continue
         fi
+
+        status="missing"
+        [[ "${required}" == "optional" ]] && status="optional"
+        pkg=""
+        if [[ -n "${pkg_manager}" ]]; then
+            pkg="$(package_for "${pkg_manager}" "${tool}")"
+        fi
+        if [[ "${tool}" == "sunshine" ]]; then
+            missing_sunshine=true
+            pkg="not in distro repos"
+        elif [[ -n "${pkg}" ]]; then
+            missing_pkgs+=("${pkg}")
+        else
+            missing_tools+=("${tool}")
+            pkg="unknown"
+        fi
+        printf "%-22s %-10s %-24s %s\n" "${tool}" "${status}" "${pkg}" "${feature}"
     done
-    
+
     echo ""
-    log_warn "Some tools may be missing. The app will work but some features may be limited."
-    log_warn "You can install missing tools later and re-run --self-check."
-    
+    if [[ ${#missing_pkgs[@]} -gt 0 && -n "${pkg_manager}" ]]; then
+        # Deduplicate while preserving order (a package can provide several tools).
+        local -a unique=()
+        local candidate seen
+        for candidate in "${missing_pkgs[@]}"; do
+            seen=false
+            for existing in "${unique[@]}"; do
+                [[ "${existing}" == "${candidate}" ]] && seen=true && break
+            done
+            $seen || unique+=("${candidate}")
+        done
+        log_warn "Install the missing packages with:"
+        log_warn "    $(install_command_for "${pkg_manager}" "${unique[*]}")"
+    fi
+    if [[ ${#missing_tools[@]} -gt 0 ]]; then
+        log_warn "Not in the dependency table for this distro: ${missing_tools[*]}"
+        log_warn "Install them with your package manager if the related feature is needed."
+    fi
+    if [[ "${missing_sunshine}" == true ]]; then
+        log_warn "Sunshine is not packaged by Arch/Fedora/Debian/Ubuntu. Install it from"
+        log_warn "https://github.com/LizardByte/Sunshine/releases (Arch: AUR package 'sunshine')."
+    fi
+
     return 0
 }
 
 # Create installation directories
 create_directories() {
     log_info "Creating installation directories..."
-    
+
     if ! mkdir -p "${APP_DIR}" 2>/dev/null; then
         log_error "Failed to create app directory: ${APP_DIR}"
         return 1
     fi
-    
+
     if ! mkdir -p "${BIN_DIR}" 2>/dev/null; then
         log_error "Failed to create bin directory: ${BIN_DIR}"
         return 1
     fi
-    
+
     if ! mkdir -p "${DESKTOP_DIR}" 2>/dev/null; then
         log_error "Failed to create desktop directory: ${DESKTOP_DIR}"
         return 1
     fi
-    
+
     log_info "Directories created successfully"
     return 0
 }
 
-# Create Python virtual environment
-create_venv() {
-    log_info "Creating virtual environment at ${VENV_DIR}..."
-    
+# Build the new virtual environment beside the live one and swap only after the
+# application imports and its entry point exists. The previous code deleted the
+# working venv first, so an offline pip run left the user with no app at all.
+build_venv() {
+    local stage="${APP_DIR}/venv.new.$$"
+    local old="${APP_DIR}/venv.bak"
+    local staged_src="${APP_DIR}/src.new.$$"
+
+    log_info "Building a new virtual environment at ${stage}..."
+
+    rm -rf "${stage}" "${staged_src}"
+    if ! python3 -m venv "${stage}" 2>/dev/null; then
+        log_error "Failed to create the new virtual environment"
+        rm -rf "${stage}"
+        return 1
+    fi
+
+    if ! "${stage}/bin/python" -m pip install --no-cache-dir --upgrade pip setuptools wheel 2>/dev/null; then
+        log_error "Failed to upgrade pip in the new virtual environment"
+        rm -rf "${stage}" "${staged_src}"
+        return 1
+    fi
+
+    if [[ ! -f "${SOURCE_ROOT}/pyproject.toml" && ! -f "${SOURCE_ROOT}/setup.py" ]]; then
+        log_error "No pyproject.toml/setup.py in ${SOURCE_ROOT}; cannot install from source"
+        rm -rf "${stage}" "${staged_src}"
+        return 1
+    fi
+
+    log_info "Installing from local source..."
+    mkdir -p "${staged_src}"
+    if ! tar -cf - \
+            --exclude=.git --exclude=.venv --exclude=__pycache__ \
+            --exclude=.pytest_cache --exclude='*.pyc' \
+            -C "${SOURCE_ROOT}" . | tar -xf - -C "${staged_src}"; then
+        log_error "Failed to stage source into ${staged_src}"
+        rm -rf "${stage}" "${staged_src}"
+        return 1
+    fi
+
+    # A non-editable install means the venv does not depend on the staging directory
+    # surviving, so the swap below is atomic and the source tree can be discarded.
+    if ! "${stage}/bin/python" -m pip install --no-cache-dir --no-build-isolation "${staged_src}" 2>/dev/null; then
+        log_error "Failed to install Sunbeam into the new virtual environment"
+        rm -rf "${stage}" "${staged_src}"
+        return 1
+    fi
+
+    # Prove the package and its console script exist before touching the live venv.
+    if ! QT_QPA_PLATFORM=offscreen "${stage}/bin/python" -c 'import app.main' 2>/dev/null; then
+        log_error "New environment cannot import app.main"
+        rm -rf "${stage}" "${staged_src}"
+        return 1
+    fi
+    if [[ ! -x "${stage}/bin/sunbeam" ]]; then
+        log_error "New environment has no sunbeam entry point"
+        rm -rf "${stage}" "${staged_src}"
+        return 1
+    fi
+
+    # Swap. Keep the old tree as venv.bak until the new one is in place; restore it
+    # if the final rename fails for any reason (ENOSPC, permissions, ...).
+    rm -rf "${old}"
     if [[ -d "${VENV_DIR}" ]]; then
-        log_warn "Virtual environment already exists. Removing old installation..."
-        if ! rm -rf "${VENV_DIR}" 2>/dev/null; then
-            log_error "Failed to remove old venv"
+        if ! mv "${VENV_DIR}" "${old}"; then
+            log_error "Could not move the old virtual environment aside"
+            rm -rf "${stage}" "${staged_src}"
             return 1
         fi
     fi
-    
-    if ! python3 -m venv "${VENV_DIR}" 2>/dev/null; then
-        log_error "Failed to create virtual environment"
+    if ! mv "${stage}" "${VENV_DIR}"; then
+        log_error "Could not move the new virtual environment into place"
+        [[ -d "${old}" ]] && mv "${old}" "${VENV_DIR}"
+        rm -rf "${stage}" "${staged_src}"
         return 1
     fi
-    
-    log_info "Virtual environment created successfully"
+    rm -rf "${staged_src}"
+
+    log_info "Virtual environment updated; previous copy kept at ${old} until self-check"
     return 0
 }
 
-# Activate and upgrade pip
-upgrade_pip() {
-    log_info "Upgrading pip, setuptools, and wheel..."
-    
-    # shellcheck disable=SC1091
-    if ! source "${VENV_DIR}/bin/activate" 2>/dev/null; then
-        log_error "Failed to activate virtual environment"
-        return 1
+# Drop the previous venv only once the whole install (including the self-check) has
+# succeeded. On a failed run it stays behind as venv.bak for manual recovery.
+finalize_venv() {
+    if [[ -d "${APP_DIR}/venv.bak" ]]; then
+        rm -rf "${APP_DIR}/venv.bak"
     fi
-    
-    if ! pip install --no-cache-dir --upgrade pip setuptools wheel 2>/dev/null; then
-        log_error "Failed to upgrade pip"
-        deactivate 2>/dev/null || true
-        return 1
-    fi
-    
-    deactivate 2>/dev/null || true
-    return 0
 }
 
-# Install the application from current directory or PyPI
-install_app() {
-    log_info "Installing Sunbeam application..."
-    
-    # shellcheck disable=SC1091
-    if ! source "${VENV_DIR}/bin/activate" 2>/dev/null; then
-        log_error "Failed to activate virtual environment for app installation"
-        return 1
-    fi
-    
-    # Try installing from current directory first (if setup.py exists)
-    if [[ -f "${SOURCE_ROOT}/setup.py" ]] || [[ -f "${SOURCE_ROOT}/pyproject.toml" ]]; then
-        log_info "Installing from local source..."
-        # Stage the source under APP_DIR before installing: an editable install that
-        # points at wherever the tarball was unpacked stops working the moment that
-        # directory is cleaned up.
-        local staged="${APP_DIR}/src"
-        rm -rf "${staged}"
-        mkdir -p "${staged}"
-        if ! tar -cf - \
-                --exclude=.git --exclude=.venv --exclude=__pycache__ \
-                --exclude=.pytest_cache --exclude='*.pyc' \
-                -C "${SOURCE_ROOT}" . | tar -xf - -C "${staged}"; then
-            log_error "Failed to stage source into ${staged}"
-            deactivate 2>/dev/null || true
-            return 1
-        fi
-        if ! pip install --no-cache-dir -e "${staged}" 2>/dev/null; then
-            log_error "Failed to install from local source"
-            deactivate 2>/dev/null || true
-            return 1
-        fi
-    else
-        # Otherwise try to install from PyPI
-        log_info "Installing from PyPI..."
-        if ! pip install --no-cache-dir sunbeam 2>/dev/null; then
-            # Say it plainly. The previous version warned and then reported success,
-            # which is how a machine ended up with a venv and no application in it.
-            log_error "No installable package: no pyproject.toml/setup.py here and 'sunbeam' is not on PyPI"
-            deactivate 2>/dev/null || true
-            return 1
-        fi
-    fi
-
-    # Prove the entry point exists before reporting success.
-    if [[ ! -x "${VENV_DIR}/bin/sunbeam" ]]; then
-        log_error "Install finished but ${VENV_DIR}/bin/sunbeam is missing"
-        deactivate 2>/dev/null || true
-        return 1
-    fi
-    
-    deactivate 2>/dev/null || true
-    log_info "Application installed successfully"
-    return 0
-}
-
-# Create desktop entry
+# Install the vdisplay helper. The crash-recovery guard is a systemd timer, i.e. an
+# autostart-like feature: without --autostart it must not be enabled behind the
+# user's back, so only the script is copied in that case.
 install_vdisplay() {
     local src="${SOURCE_ROOT}/scripts/vdisplay"
     if [[ ! -f "$src" ]]; then
@@ -280,9 +428,12 @@ install_vdisplay() {
     mkdir -p "${BIN_DIR}"
     install -m 0755 "$src" "${BIN_DIR}/vdisplay" || return 1
     log_info "Virtual display helper installed at: ${BIN_DIR}/vdisplay"
-    # The guard timer and the Sunshine ExecStopPost drop-in are what make recovery
-    # survive a crash or a reboot. Installing the script without them leaves a session
-    # that only ends cleanly when it ends politely.
+
+    if [[ "${AUTOSTART_MODE}" != true ]]; then
+        log_info "Crash-recovery guard not installed (pass --autostart to enable it)"
+        return 0
+    fi
+
     if "${BIN_DIR}/vdisplay" install >/dev/null 2>&1; then
         log_info "Crash-recovery guard installed (sunbeam-guard.timer)"
     else
@@ -293,9 +444,9 @@ install_vdisplay() {
 
 create_desktop_entry() {
     log_info "Creating desktop entry at ${DESKTOP_FILE}..."
-    
+
     local wrapper_script="${BIN_DIR}/${APP_NAME}"
-    
+
     # Create wrapper script for launching from desktop.
     # Call the venv's entry point by absolute path: `sunbeam` after activation
     # resolves to this wrapper first (BIN_DIR is already on PATH), so a bare name
@@ -320,19 +471,21 @@ EOF
         log_error "Failed to create wrapper script"
         return 1
     fi
-    
+
     if ! chmod +x "${wrapper_script}" 2>/dev/null; then
         log_error "Failed to make wrapper script executable"
         return 1
     fi
-    
-    # Create desktop entry file
+
+    # Create desktop entry file. Exec uses the wrapper's absolute path because the
+    # desktop environment does not necessarily have ~/.local/bin on PATH; the path is
+    # quoted so a home directory containing spaces still works.
     if ! cat > "${DESKTOP_FILE}" << EOF
 [Desktop Entry]
 Type=Application
 Name=Sunbeam
 Comment=Connect and control devices via iPad
-Exec=${wrapper_script}
+Exec="${wrapper_script}"
 Icon=applications-internet
 Categories=Utility;
 Terminal=false
@@ -342,12 +495,12 @@ EOF
         log_error "Failed to create desktop entry"
         return 1
     fi
-    
+
     if ! chmod 644 "${DESKTOP_FILE}" 2>/dev/null; then
         log_error "Failed to set desktop file permissions"
         return 1
     fi
-    
+
     log_info "Desktop entry created successfully"
     return 0
 }
@@ -360,7 +513,16 @@ install_firewall_rules() {
     local hook_src="${SOURCE_ROOT}/scripts/90-sunbeam-firewall"
 
     if ! command -v ufw >/dev/null 2>&1; then
-        log_warn "ufw not found; skipping firewall rules (Sunshine and the panel may be unreachable over the cable)"
+        if command -v firewall-cmd >/dev/null 2>&1; then
+            # Managing firewalld correctly (zones, runtime vs permanent, rich rules)
+            # is a separate job. Say so instead of silently claiming success.
+            log_warn "firewalld detected. Sunbeam does not manage firewalld rules."
+            log_warn "Allow the client subnets (10.42.0.0/24, 10.42.1.0/24) to TCP 8787 and"
+            log_warn "47984:48010 and UDP 47998:48010 yourself, or install ufw."
+        else
+            log_warn "Neither ufw nor firewalld found; skipping firewall rules."
+            log_warn "Sunshine and the panel may be unreachable over the cable."
+        fi
         return 0
     fi
     if [[ ! -f "${script_src}" || ! -f "${hook_src}" ]]; then
@@ -369,12 +531,21 @@ install_firewall_rules() {
     fi
 
     log_info "Installing firewall rules (needs sudo)..."
-    sudo install -m 0755 "${script_src}" /usr/local/sbin/sunbeam-firewall || return 1
-    sudo install -m 0755 -o root -g root "${hook_src}" \
-        /etc/NetworkManager/dispatcher.d/90-sunbeam-firewall || return 1
-    sudo /usr/local/sbin/sunbeam-firewall || log_warn "firewall script reported an error"
+    if [[ ! -e "${FIREWALL_SCRIPT}" ]]; then
+        CREATED_FIREWALL_SCRIPT=true
+    fi
+    sudo install -m 0755 "${script_src}" "${FIREWALL_SCRIPT}" || return 1
+    if [[ ! -e "${FIREWALL_HOOK}" ]]; then
+        CREATED_FIREWALL_HOOK=true
+    fi
+    sudo install -m 0755 -o root -g root "${hook_src}" "${FIREWALL_HOOK}" || return 1
+    sudo "${FIREWALL_SCRIPT}" || {
+        log_warn "firewall script reported an error"
+        return 1
+    }
 
     log_info "Firewall rules installed; they reassert themselves on every link change"
+    return 0
 }
 
 # Install the privileged display helper and its sudoers grant.
@@ -382,11 +553,9 @@ install_firewall_rules() {
 # Needed because /sys/class/drm/*/status is root-writable only, and kscreen-doctor
 # cannot switch the last panel off (it reports success and changes nothing). The
 # helper is the sole escalation path: it accepts one connector name already present
-# under /sys/class/drm and one of on|off, or backlight 0|4.
+# under /sys/class/drm and one of on|off, or a backlight device and an integer power
+# value. Every permitted command line is listed explicitly; there are no wildcards.
 install_display_privilege() {
-    local helper_dir="/usr/local/lib/sunbeam"
-    local helper="${helper_dir}/display-priv"
-    local sudoers="/etc/sudoers.d/sunbeam-display"
     local source_helper="${SCRIPT_DIR}/display-priv"
 
     if [[ ! -f "${source_helper}" ]]; then
@@ -396,12 +565,18 @@ install_display_privilege() {
 
     log_info "Installing privileged display helper (needs sudo)..."
 
-    if ! sudo install -d -m 0755 "${helper_dir}"; then
-        log_warn "Could not create ${helper_dir}; solo mode will not be able to switch the panel off"
+    if [[ ! -d "${HELPER_DIR}" ]]; then
+        CREATED_HELPER_DIR=true
+    fi
+    if ! sudo install -d -m 0755 "${HELPER_DIR}"; then
+        log_warn "Could not create ${HELPER_DIR}; solo mode will not be able to switch the panel off"
         return 1
     fi
-    if ! sudo install -m 0755 "${source_helper}" "${helper}"; then
-        log_warn "Could not install ${helper}"
+    if [[ ! -e "${HELPER_FILE}" ]]; then
+        CREATED_HELPER=true
+    fi
+    if ! sudo install -m 0755 "${source_helper}" "${HELPER_FILE}"; then
+        log_warn "Could not install ${HELPER_FILE}"
         return 1
     fi
 
@@ -411,99 +586,236 @@ install_display_privilege() {
     # that did not exist.
     local connectors=()
     local status name
-    for status in /sys/class/drm/card*-*/status; do
+    for status in "${DRM_ROOT}"/card*-*/status; do
         [[ -e "${status}" ]] || continue
         name="${status%/status}"
         name="${name##*/}"
         name="${name#card*-}"
-        [[ "${name}" =~ ^[A-Za-z0-9-]+$ ]] || continue
+        [[ "${name}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || continue
         connectors+=("${name}")
     done
     # One entry per connector even when a card exposes duplicates.
-    mapfile -t connectors < <(printf '%s\n' "${connectors[@]}" | sort -u)
-
-    if [[ ${#connectors[@]} -eq 0 ]]; then
-        log_warn "No DRM connectors found under /sys/class/drm; solo mode will not be able to switch a panel off"
-        return 1
+    if [[ ${#connectors[@]} -gt 0 ]]; then
+        mapfile -t connectors < <(printf '%s\n' "${connectors[@]}" | sort -u)
     fi
-    log_info "Granting display control for: ${connectors[*]}"
 
-    # Exact command lines, one per connector: no wildcard, no shell, no free arguments.
-    local rule lines=""
-    for name in "${connectors[@]}"; do
-        lines+="${helper} connector ${name} on, \\
-    ${helper} connector ${name} off, \\
-"
+    # Backlight devices differ by laptop (intel_backlight, amdgpu_bl0, acpi_video0).
+    # Enumerate what this machine has instead of hardcoding Intel.
+    local backlights=()
+    local bl bl_name
+    for bl in "${BACKLIGHT_ROOT}"/*; do
+        [[ -d "${bl}" ]] || continue
+        bl_name="${bl##*/}"
+        [[ "${bl_name}" =~ ^[A-Za-z0-9_.-]+$ ]] || continue
+        [[ -e "${bl}/bl_power" ]] || continue
+        backlights+=("${bl_name}")
     done
 
-    local backlight=""
-    if [[ -d /sys/class/backlight/intel_backlight ]]; then
-        backlight="${helper} backlight 0, \\
-    ${helper} backlight 4"
-    else
-        backlight="${helper} backlight 0"
+    local -a specs=()
+    for name in "${connectors[@]}"; do
+        specs+=("${HELPER_FILE} connector ${name} on")
+        specs+=("${HELPER_FILE} connector ${name} off")
+    done
+    # The app calls the one-argument form, which makes the helper pick a validated
+    # backlight device. Named forms are granted too so manual use is possible.
+    if [[ ${#backlights[@]} -gt 0 ]]; then
+        specs+=("${HELPER_FILE} backlight 0")
+        specs+=("${HELPER_FILE} backlight 4")
+        for bl_name in "${backlights[@]}"; do
+            specs+=("${HELPER_FILE} backlight ${bl_name} 0")
+            specs+=("${HELPER_FILE} backlight ${bl_name} 4")
+        done
     fi
 
+    if [[ ${#specs[@]} -eq 0 ]]; then
+        # Headless/VM hosts may expose no DRM connector and no backlight. That is not
+        # an install failure: the rest of Sunbeam works, only solo mode cannot switch
+        # a panel. Leave the helper installed; uninstall removes it.
+        log_warn "No DRM connectors or backlights found; solo mode will be unavailable"
+        return 0
+    fi
+    log_info "Granting display control for: ${connectors[*]:-none}"
+
+    # Exact command lines, one per permitted operation: no wildcard, no shell, no
+    # free arguments. Build the joined list separately so the last entry has no
+    # trailing backslash.
+    local joined="" spec
+    for spec in "${specs[@]}"; do
+        if [[ -n "${joined}" ]]; then
+            joined+=$', \\\n    '
+        fi
+        joined+="${spec}"
+    done
+
+    local target_user
+    target_user="${SUDO_USER:-}"
+    if [[ -z "${target_user}" || "${target_user}" == "root" ]]; then
+        target_user="$(id -un)"
+    fi
+
+    local rule
     rule=$(cat <<EOF
-# sunbeam: switch one display connector on or off, and the intel backlight.
+# sunbeam: switch one display connector on or off, and set backlight power.
 # Generated for this machine on $(date +%Y-%m-%d) by packaging/install.sh.
-${SUDO_USER:-$USER} ALL=(root) NOPASSWD: ${lines}    ${backlight}
+# Exact command lines only; no wildcards and no shell.
+${target_user} ALL=(root) NOPASSWD: ${joined}
 EOF
 )
 
-    if ! printf '%s\n' "${rule}" | sudo tee "${sudoers}" >/dev/null; then
-        log_warn "Could not write ${sudoers}"
+    # Validate before touching /etc/sudoers.d. A broken file there can lock the user
+    # out of sudo entirely, so write to a private temp file, check it with visudo,
+    # then install it with the correct owner and mode.
+    local tmp
+    tmp=$(mktemp "${TMPDIR:-/tmp}/sunbeam-sudoers.XXXXXX") || return 1
+    printf '%s\n' "${rule}" > "${tmp}"
+    chmod 0600 "${tmp}"
+
+    if ! sudo visudo -cf "${tmp}" >/dev/null 2>&1; then
+        log_error "Generated sudoers file is invalid; not installing it"
+        rm -f "${tmp}"
         return 1
     fi
-    sudo chmod 0440 "${sudoers}"
 
-    if ! sudo visudo -cf "${sudoers}" >/dev/null 2>&1; then
-        log_error "Generated sudoers file is invalid; removing it"
-        sudo rm -f "${sudoers}"
+    # /etc/sudoers.d exists on a normal system, but the packaged test root may not.
+    if ! sudo install -d -m 0755 "$(dirname "${SUDOERS_FILE}")"; then
+        log_warn "Could not create $(dirname "${SUDOERS_FILE}")"
+        rm -f "${tmp}"
         return 1
     fi
 
-    log_info "Display helper installed with a narrow sudoers grant for ${#connectors[@]} connector(s)"
+    if [[ ! -e "${SUDOERS_FILE}" ]]; then
+        CREATED_SUDOERS=true
+    fi
+    if ! sudo install -m 0440 -o root -g root "${tmp}" "${SUDOERS_FILE}"; then
+        log_warn "Could not write ${SUDOERS_FILE}"
+        rm -f "${tmp}"
+        return 1
+    fi
+    rm -f "${tmp}"
+
+    log_info "Display helper installed with a narrow sudoers grant for ${#connectors[@]} connector(s) and ${#backlights[@]} backlight(s)"
+    return 0
 }
 
-# Install systemd user unit for autostart
+# Record what was installed. Uninstall uses the fixed paths above; this manifest is
+# for the administrator and for future migrations.
+write_install_manifest() {
+    local tmp
+    tmp=$(mktemp "${TMPDIR:-/tmp}/sunbeam-manifest.XXXXXX") || return 0
+    cat > "${tmp}" << EOF
+# Installed by packaging/install.sh on $(date -Iseconds 2>/dev/null || date)
+app_dir=${APP_DIR}
+venv=${VENV_DIR}
+launcher=${BIN_DIR}/${APP_NAME}
+desktop=${DESKTOP_FILE}
+helper=${HELPER_FILE}
+sudoers=${SUDOERS_FILE}
+firewall_script=${FIREWALL_SCRIPT}
+firewall_hook=${FIREWALL_HOOK}
+systemd_unit=${SYSTEMD_UNIT_FILE}
+EOF
+    sudo install -d -m 0755 "${HELPER_DIR}" 2>/dev/null || true
+    sudo install -m 0644 "${tmp}" "${MANIFEST_FILE}" 2>/dev/null || true
+    rm -f "${tmp}"
+}
+
+# Remove the system-wide artifacts created by this run. Called from the ERR/INT/TERM
+# trap. It never deletes a path that existed before the install started.
+rollback_system_changes() {
+    if [[ "${SYSTEM_PHASE}" != true ]]; then
+        return 0
+    fi
+    SYSTEM_PHASE=false
+    trap - ERR INT TERM EXIT
+
+    log_warn "Install failed; rolling back system-wide changes made by this run..."
+
+    if [[ "${CREATED_FIREWALL_SCRIPT}" == true && -x "${FIREWALL_SCRIPT}" ]]; then
+        sudo "${FIREWALL_SCRIPT}" --remove >/dev/null 2>&1 || true
+    fi
+    [[ "${CREATED_FIREWALL_HOOK}" == true ]] && sudo rm -f "${FIREWALL_HOOK}" 2>/dev/null || true
+    [[ "${CREATED_FIREWALL_SCRIPT}" == true ]] && sudo rm -f "${FIREWALL_SCRIPT}" 2>/dev/null || true
+    [[ "${CREATED_SUDOERS}" == true ]] && sudo rm -f "${SUDOERS_FILE}" 2>/dev/null || true
+    [[ "${CREATED_HELPER}" == true ]] && sudo rm -f "${HELPER_FILE}" 2>/dev/null || true
+    if [[ "${CREATED_HELPER_DIR}" == true ]]; then
+        sudo rm -f "${MANIFEST_FILE}" 2>/dev/null || true
+        sudo rmdir "${HELPER_DIR}" 2>/dev/null || true
+    fi
+
+    log_warn "System-wide changes rolled back."
+}
+
+begin_system_phase() {
+    SYSTEM_PHASE=true
+    # A named handler keeps $? (the failing command's status) out of the trap string
+    # and keeps shellcheck able to see it is assigned.
+    _on_system_error() {
+        local status=$?
+        rollback_system_changes
+        exit "${status:-1}"
+    }
+    _on_system_exit() {
+        # Covers an `exit` that bypassed the ERR trap; a completed install clears
+        # SYSTEM_PHASE in end_system_phase, so this is a no-op then.
+        if [[ "${SYSTEM_PHASE}" == true ]]; then
+            rollback_system_changes
+        fi
+    }
+    trap '_on_system_error' ERR
+    trap 'rollback_system_changes; exit 130' INT
+    trap 'rollback_system_changes; exit 143' TERM
+    trap '_on_system_exit' EXIT
+}
+
+end_system_phase() {
+    SYSTEM_PHASE=false
+    trap - ERR INT TERM EXIT
+}
+
+# Install systemd user unit for autostart.
+#
+# A GUI application has to be ordered after the compositor. The previous unit used
+# After=network.target (a system target with no meaning in the user manager) and
+# default.target, so it started before Wayland existed and exited with "could not
+# connect to display".
 install_systemd_user_unit() {
     if [[ "${AUTOSTART_MODE}" != true ]]; then
         return 0
     fi
-    
+
     log_info "Installing systemd user unit for autostart..."
-    
+
     mkdir -p "${SYSTEMD_USER_UNIT_DIR}" 2>/dev/null
-    
+
     if ! cat > "${SYSTEMD_UNIT_FILE}" << EOF
 [Unit]
 Description=Sunbeam
-After=network.target
+After=graphical-session.target
+PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=${VENV_DIR}/bin/python -m app.main
+ExecStart="${BIN_DIR}/${APP_NAME}"
 Restart=on-failure
 RestartSec=10
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
 EOF
     then
         log_error "Failed to create systemd user unit"
         return 1
     fi
-    
+
     # Enable the unit
     if ! systemctl --user daemon-reload 2>/dev/null; then
         log_warn "Failed to reload systemd user daemon"
     fi
-    
+
     if ! systemctl --user enable sunbeam.service 2>/dev/null; then
         log_warn "Failed to enable sunbeam.service (may not support user units)"
     fi
-    
+
     log_info "Systemd user unit installed at ${SYSTEMD_UNIT_FILE}"
     log_info "To disable autostart: systemctl --user disable sunbeam.service"
     return 0
@@ -513,18 +825,18 @@ EOF
 run_self_check() {
     log_info "Running environment self-check..."
     echo ""
-    
+
     # shellcheck disable=SC1091
     if ! source "${VENV_DIR}/bin/activate" 2>/dev/null; then
         log_warn "Could not run self-check (failed to activate venv)"
         return 0
     fi
-    
+
     if ! QT_QPA_PLATFORM=offscreen python -m app.main --self-check 2>&1; then
         log_warn "Some required tools are missing. The app will have limited functionality."
         log_warn "See the report above for details on how to install missing tools."
     fi
-    
+
     deactivate 2>/dev/null || true
     echo ""
     return 0
@@ -533,16 +845,16 @@ run_self_check() {
 # Perform installation
 do_install() {
     log_info "Starting Sunbeam installation..."
-    
+
+    require_normal_user install || return 1
+
     if ! check_python; then
         return 1
     fi
-    
+
     if ! check_build_tools; then
         return 1
     fi
-
-    install_firewall_rules
 
     # The display control path talks to the running compositor. An X11 session installs
     # without complaint and then fails at the first solo-mode switch, with nothing in
@@ -551,23 +863,15 @@ do_install() {
         log_warn "This is not a Wayland session (XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-unset})."
         log_warn "Display switching needs KDE Plasma on Wayland; everything else will work."
     fi
-    
+
     # Check system dependencies (warning only, not fatal)
     check_system_dependencies
-    
+
     if ! create_directories; then
         return 1
     fi
-    
-    if ! create_venv; then
-        return 1
-    fi
-    
-    if ! upgrade_pip; then
-        return 1
-    fi
-    
-    if ! install_app; then
+
+    if ! build_venv; then
         return 1
     fi
 
@@ -577,44 +881,72 @@ do_install() {
     if ! install_vdisplay; then
         log_warn "Virtual display helper not installed; the iPad will capture the laptop panel"
     fi
-    
+
     if ! create_desktop_entry; then
         return 1
     fi
-    
+
     # Install systemd user unit if requested
     if ! install_systemd_user_unit; then
         log_warn "Failed to install systemd user unit (optional feature)"
     fi
 
+    # Everything above is user-owned and reversible without root. System-wide changes
+    # come last and are rolled back as a unit if any of them fails: a partial run used
+    # to leave ufw openings and a live dispatcher hook with no application behind them.
+    begin_system_phase
+
+    if ! install_firewall_rules; then
+        log_error "Firewall installation failed"
+        rollback_system_changes
+        return 1
+    fi
+
     # Privileged helper for solo mode; without it the panel cannot be switched off.
     if ! install_display_privilege; then
-        log_warn "Solo mode will not be able to switch a display off until this is fixed"
+        log_error "Display privilege setup failed"
+        rollback_system_changes
+        return 1
     fi
-    
+
+    write_install_manifest
+    end_system_phase
+
     # Run self-check
     run_self_check
-    
+
+    # The new venv has imported successfully and the entry point exists; the old one
+    # is no longer needed.
+    finalize_venv
+
     log_info "Installation completed successfully!"
     log_info "App installed to: ${APP_DIR}"
     log_info "Launcher created at: ${BIN_DIR}/${APP_NAME}"
     log_info "Desktop entry created at: ${DESKTOP_FILE}"
-    
+
     if [[ "${AUTOSTART_MODE}" == true ]]; then
         log_info "Autostart enabled. To disable: systemctl --user disable sunbeam.service"
     fi
-    
-    log_info "To uninstall, run: bash install.sh uninstall"
-    
+
+    # Be explicit about the features Sunbeam deliberately does not grant root for.
+    # The hotspot/shared-AP code calls hostapd, dnsmasq, iptables and sysctl through
+    # sudo; granting all of that passwordless would make the panel root-equivalent.
+    log_info ""
+    log_info "Features that need additional privileges (not granted by this installer):"
+    log_info "  - Hotspot / shared access point: hostapd, dnsmasq, iptables, sysctl."
+    log_info "    Configure them manually or run the hotspot from a root-owned service."
+    log_info "  - Sunshine streaming: install and run Sunshine separately."
+
+    log_info "To uninstall, run: bash packaging/install.sh uninstall"
+    if [[ "${PURGE_MODE}" == true ]]; then
+        log_info "User configuration will be removed too (--purge)."
+    fi
+
     return 0
 }
 
-# Perform uninstallation.
-#
-# There used to be two uninstallers: this one, which removed only user files and
-# reported "no installation found" when the app directory was already gone, and
-# packaging/uninstall.sh, which also removes the helper, the sudoers grant and the
-# firewall hook. Delegating means one implementation and no leftovers.
+# Perform uninstallation. Flags are forwarded so `install.sh uninstall --purge`
+# works through the documented entry point.
 do_uninstall() {
     local script="${SCRIPT_DIR}/uninstall.sh"
 
@@ -623,7 +955,7 @@ do_uninstall() {
         return 1
     fi
 
-    HOME="${HOME}" bash "${script}"
+    HOME="${HOME}" bash "${script}" "$@"
 }
 
 # Display usage information
@@ -631,7 +963,9 @@ show_usage() {
     cat << EOF
 Sunbeam Installer (Non-Arch Manual venv Installation)
 
-Usage: bash install.sh [COMMAND] [--autostart]
+Usage: bash install.sh [COMMAND] [--autostart] [--purge]
+
+Run this as your normal desktop user, not with sudo.
 
 Commands:
   install     Install Sunbeam to ~/.local/share/sunbeam/ (default)
@@ -639,12 +973,15 @@ Commands:
   help        Show this message
 
 Options:
-  --autostart Install a systemd user unit so the panel starts with your session
+  --autostart Install and enable a systemd user unit so the panel starts with
+              your graphical session (also installs the crash-recovery timer)
+  --purge     With uninstall: also remove ~/.config/sunbeam and ~/.cache/sunbeam
 
 Examples:
   bash install.sh install
   bash install.sh install --autostart
   bash install.sh uninstall
+  bash install.sh uninstall --purge
   bash install.sh help
 
 Installation Details:
@@ -652,6 +989,7 @@ Installation Details:
   - Virtual Environment: ${VENV_DIR}
   - Launcher Script: ${BIN_DIR}/${APP_NAME}
   - Desktop Entry: ${DESKTOP_FILE}
+  - Python: ${PYTHON_MIN_VERSION}+
 
 EOF
 }
@@ -659,13 +997,18 @@ EOF
 # Main entry point
 main() {
     local action="${1:-install}"
-    
+
     # Parse all arguments for flags
     shift || true
+    local -a uninstall_args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --autostart)
                 AUTOSTART_MODE=true
+                ;;
+            --purge)
+                PURGE_MODE=true
+                uninstall_args+=("--purge")
                 ;;
             *)
                 log_error "Unknown flag: $1"
@@ -675,13 +1018,13 @@ main() {
         esac
         shift
     done
-    
+
     case "${action}" in
         install)
             do_install
             ;;
         uninstall)
-            do_uninstall
+            do_uninstall "${uninstall_args[@]}"
             ;;
         help|--help|-h)
             show_usage
@@ -696,5 +1039,8 @@ main() {
     esac
 }
 
-main "$@"
-exit $?
+# Allow tests to source the helpers without running an install.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+    exit $?
+fi
