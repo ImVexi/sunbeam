@@ -18,11 +18,22 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "vdisplay"
 
 KSCREEN_NO_VIRTUAL = """#!/bin/sh
 if [ "$1" = "-o" ]; then
+if [ "$(cat "$VD_DRM_ROOT/card0-eDP-1/status")" = connected ]; then
 cat <<'EOT'
 Output: 1 eDP-1 enabled connected
+	enabled
 	Geometry: 0,0 1920x1080
 	Modes: 0:1920x1080@60*
 EOT
+fi
+if [ -f "$FAKE_LOG/virtual" ]; then
+cat <<'EOT'
+Output: 2 Virtual-Monitor enabled connected
+	enabled
+	Geometry: 0,0 2360x1640
+	Modes: 0:2360x1640@60*
+EOT
+fi
 fi
 exit 0
 """
@@ -131,3 +142,45 @@ def test_reconcile_restores_panel_when_app_that_darkened_it_is_dead(vd):
     assert r.returncode == 0, r.stderr
     log = (vd.home / ".config" / "sunshine" / "vdisplay.log").read_text()
     assert "panel record owner is gone" in log
+
+
+# --- 2: record survives a failed restore --------------------------------------
+
+def test_failed_restore_keeps_record_and_reports(vd):
+    vd.state.write_text(f"drm=card0-eDP-1\nbl=intel_backlight\npid={_dead_pid()}\n")
+    r = vd.call("stop", VD_FORCE_TEARDOWN="1", FAKE_SUDO_FAIL="1")
+    assert r.returncode != 0
+    assert "FAILED" in r.stderr
+    assert vd.state.exists()  # still there so the guard can retry
+    assert vd.status() == "disconnected"
+
+
+def test_successful_restore_clears_record(vd):
+    vd.state.write_text(f"drm=card0-eDP-1\nbl=intel_backlight\npid={_dead_pid()}\n")
+    r = vd.call("stop", VD_FORCE_TEARDOWN="1")
+    assert r.returncode == 0, r.stderr
+    assert not vd.state.exists()
+    assert vd.status() == "connected" and vd.bl_power() == "0"
+
+
+# --- 3: privileged writes go through the helper, never sudo sh -c ---------------
+
+def test_panel_off_uses_helper_not_sh_c(vd):
+    (vd.edp / "status").write_text("connected\n")
+    (vd.log / "virtual").write_text("")
+    r = vd.call("mode", "only")
+    assert r.returncode == 0, r.stderr
+    assert vd.status() == "disconnected" and vd.bl_power() == "4"
+    sudo_log = (vd.log / "sudo.log").read_text()
+    assert "sh -c" not in sudo_log
+    assert str(vd.helper) in sudo_log
+    assert "panel eDP-1 off" in (vd.log / "helper.log").read_text()
+
+
+def test_panel_off_reports_failure_when_sudo_refuses(vd):
+    (vd.edp / "status").write_text("connected\n")
+    (vd.log / "virtual").write_text("")
+    r = vd.call("mode", "only", FAKE_SUDO_FAIL="1")
+    assert r.returncode != 0
+    assert "panel off failed" in r.stderr
+    assert vd.status() == "connected"

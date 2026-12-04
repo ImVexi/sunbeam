@@ -330,38 +330,87 @@ panel_paths() {
     done
 }
 
+display_priv() {
+    # The one privileged helper the installer's sudoers rule grants. Never `sudo sh -c`:
+    # sudoers does not allow it, so those writes failed and were hidden by `|| true`.
+    local c
+    for c in "${SUNBEAM_DISPLAY_PRIV:-}" /usr/local/bin/sunbeam-display-priv /usr/local/lib/sunbeam/display-priv; do
+        [ -n "$c" ] && [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+    done
+    return 1
+}
+
+priv_panel() {
+    # priv_panel <drm dir name, e.g. card0-eDP-1> on|off. Tries the current helper
+    # spelling first, then the older one; the caller reads sysfs back to judge the result.
+    local conn="${1#*-}" state="$2" h
+    h="$(display_priv)" || { echo "display-priv helper not found" >&2; return 1; }
+    sudo -n "$h" panel "$conn" "$state" 2>/dev/null \
+        || sudo -n "$h" connector "$conn" "$state" 2>/dev/null
+}
+
+priv_backlight() {
+    # priv_backlight <backlight name> <0|4>
+    local h; h="$(display_priv)" || return 1
+    sudo -n "$h" backlight "$1" "$2" 2>/dev/null \
+        || sudo -n "$h" backlight "$2" 2>/dev/null
+}
+
 panel_off() {
     local d bl st
     st="$PANEL_STATE"
     d="$(panel_paths | sed -n 1p)"; bl="$(panel_paths | sed -n 2p)"
     [ -n "$d" ] || return 1
+    # Gated, as the docs promise: nothing may switch the panel off unless the caller
+    # (solo mode) says so explicitly.
+    if [ "${VDISPLAY_ALLOW_PANEL_OFF:-0}" != "1" ]; then
+        echo "refusing to switch the panel off: VDISPLAY_ALLOW_PANEL_OFF=1 is not set" >&2
+        return 1
+    fi
     mkdir -p "$(dirname "$st")"
-    { echo "drm=$(basename "$d")"; [ -n "$bl" ] && echo "bl=$(basename "$bl")"; } > "$st"
-    sudo -n sh -c "printf 'off\n' > $d/status" 2>/dev/null || true
-    [ -n "$bl" ] && sudo -n sh -c "printf '4\n' > $bl/bl_power" 2>/dev/null || true
+    # Undo record first, so a failure or crash at any later point is recoverable.
+    { echo "drm=$(basename "$d")"; [ -n "$bl" ] && echo "bl=$(basename "$bl")"; true; } > "$st"
+    if ! priv_panel "$(basename "$d")" off; then
+        echo "panel off failed: privileged helper refused (sudo -n $(display_priv || echo display-priv))" >&2
+        vd_log "panel_off: helper failed for $(basename "$d")"
+        return 1
+    fi
+    [ -n "$bl" ] && { priv_backlight "$(basename "$bl")" 4 || vd_log "panel_off: backlight write failed"; }
     for _ in $(seq 1 20); do
         [ "$(cat "$d/status" 2>/dev/null)" = "disconnected" ] && break
         sleep 0.05
     done
+    if [ "$(cat "$d/status" 2>/dev/null)" != "disconnected" ]; then
+        echo "panel off failed: $(basename "$d") status is $(cat "$d/status" 2>/dev/null)" >&2
+        return 1
+    fi
     echo "panel off: $(cat "$d/status" 2>/dev/null)"
 }
 
 panel_on() {
-    local st d bl name blname
+    local st d bl name blname status power
     st="$PANEL_STATE"
     [ -f "$st" ] || { return 0; }
     name="$(sed -n 's/^drm=//p' "$st")"; blname="$(sed -n 's/^bl=//p' "$st")"
     d="$DRM_ROOT/$name"; bl="$BL_ROOT/$blname"
-    [ -n "$name" ] && sudo -n sh -c "printf 'on\n' > $d/status" 2>/dev/null || true
-    [ -n "$blname" ] && sudo -n sh -c "printf '0\n' > $bl/bl_power" 2>/dev/null || true
+    [ -n "$name" ] && { priv_panel "$name" on || true; }
+    [ -n "$blname" ] && { priv_backlight "$blname" 0 || true; }
     for _ in $(seq 1 20); do
         [ "$(cat "$d/status" 2>/dev/null)" = "connected" ] && break
         sleep 0.05
     done
-    # Once restored, the record has done its job. Leaving it behind made the guard
-    # re-issue a sudo write every tick, forever.
-    rm -f "$st"
-    echo "panel on: $(cat "$d/status" 2>/dev/null)"
+    status="$(cat "$d/status" 2>/dev/null)"
+    power=""; [ -n "$blname" ] && power="$(cat "$bl/bl_power" 2>/dev/null)"
+    # The record is the only thing that knows which connector to fix. Drop it only when
+    # the machine reads back lit; otherwise keep it so the guard timer retries.
+    if [ "$status" = "connected" ] && { [ -z "$blname" ] || [ "$power" = "0" ]; }; then
+        rm -f "$st"
+        echo "panel on: $status"
+        return 0
+    fi
+    vd_log "panel_on: restore NOT verified ($name status=${status:-?} bl_power=${power:-?}); record kept"
+    echo "panel on FAILED: $name status=${status:-?} bl_power=${power:-?}; will retry" >&2
+    return 1
 }
 
 kde_profile_lock() {
@@ -460,7 +509,7 @@ apply_layout() {
 
     case "$mode" in
         extended)
-            panel_on
+            panel_on || true
             # Comfort scale first, so the panel's logical width below is the one the
             # virtual output is positioned against — otherwise the iPad sits at the old
             # offset and leaves a strip of dead desktop between them.
@@ -481,7 +530,7 @@ apply_layout() {
             case "$(pos_of "$v")" in "${pw},"*) ;; *) place "$pw" ;; esac
             ;;
         mirror)
-            panel_on
+            panel_on || true
             kdo "output.${p}.enable" >/dev/null 2>&1 || true
             kdo "output.${v}.position.0,0" >/dev/null 2>&1 || true
             kdo "output.${p}.priority.1" "output.${v}.priority.2" >/dev/null 2>&1 || true
@@ -492,7 +541,7 @@ apply_layout() {
             kdo "output.${v}.enable" >/dev/null 2>&1 || true
             kdo "output.${v}.position.0,0" >/dev/null 2>&1 || true
             kdo "output.${v}.priority.1" >/dev/null 2>&1 || true
-            panel_off
+            panel_off || return 1
             ;;
     esac
     verify_layout "$mode" "$v" "$p"
@@ -603,7 +652,8 @@ teardown() {
     # the panel for 20 s to avoid a flash meant a real disconnect left the machine dark
     # and in the solo theme until something else noticed. The guard re-applies solo mode
     # on the next prep anyway; a short flash is the cheaper failure.
-    panel_on
+    local panel_rc=0
+    panel_on || panel_rc=1
     systemctl --user stop krfb-virtualmonitor.service 2>/dev/null || true
     pkill -f krfb-virtualmonitor 2>/dev/null || true
     for _ in $(seq 1 40); do
@@ -616,7 +666,12 @@ teardown() {
     # Record who asked. A "stop" nobody can account for is how a live session gets
     # killed, and the log is worthless without the caller's identity.
     vd_log "teardown ($why): panel=$p was_output=${live:-none} caller=$(ps -o cmd= -p "$PPID" 2>/dev/null | cut -c1-90)"
-    echo "virtual display removed; panel restored"
+    if [ "$panel_rc" = "0" ]; then
+        echo "virtual display removed; panel restored"
+    else
+        echo "virtual display removed; PANEL RESTORE FAILED (record kept, guard will retry)" >&2
+        return 1
+    fi
 }
 
 reconcile() {
@@ -664,7 +719,7 @@ reconcile() {
         fi
         # No output, but a killed stream can still leave the panel dark and the solo
         # look applied. Undo both; both are cheap no-ops when clean.
-        panel_on >/dev/null 2>&1
+        panel_on >/dev/null 2>&1 || true
         if [ -f "$HOME/.config/sunshine/kde-profile-active" ]; then
             kde_profile_off
             vd_log "reconcile: desktop look restored with no output present"
@@ -932,6 +987,8 @@ UNIT2
         ;;
     mode)
         m="${1:?extended|only|mirror}"
+        # Solo is the one caller allowed to switch the panel off.
+        [ "$m" = "only" ] && export VDISPLAY_ALLOW_PANEL_OFF=1
         take_lock 20 || true
         _t0="$(now_ms)"
         conf_set mode "$m"
