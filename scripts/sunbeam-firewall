@@ -82,7 +82,7 @@ remove_tagged() {
     local numbered numbers number
     numbered=$(ufw status numbered 2>/dev/null) || return 0
     numbers=$(printf '%s\n' "$numbered" \
-        | grep -F "# ${TAG}" \
+        | grep -E "#[[:space:]]*${TAG}[[:space:]]*\$" \
         | sed -n 's/^\[ *\([0-9]\+\)\].*/\1/p' \
         | sort -rn)
     [ -z "$numbers" ] && return 0

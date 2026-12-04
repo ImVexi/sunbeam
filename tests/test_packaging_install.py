@@ -14,6 +14,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -633,6 +634,19 @@ def test_firewall_remove_deletes_only_tagged_rules(tmp_path: Path) -> None:
     calls = log.read_text().splitlines()
     assert calls == ["--force delete 4", "--force delete 3", "--force delete 2"]
     assert not any("allow " in call for call in calls)
+
+
+def test_firewall_remove_ignores_prefix_matching_tags(tmp_path: Path) -> None:
+    numbered = (
+        "Status: active\n"
+        "[ 1] 8787/tcp                   ALLOW IN    10.0.0.0/24   # sunbeam-admin\n"
+        "[ 2] 8787/tcp                   ALLOW IN    10.42.1.0/24   # sunbeam\n"
+        "[ 3] 22/tcp                     ALLOW IN    10.0.0.9   # sunbeamX\n"
+    )
+    env, log = _firewall_env(tmp_path, "Status: active\n", numbered)
+    result = _run(["bash", FIREWALL, "--remove"], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert log.read_text().splitlines() == ["--force delete 2"]
 
 
 def test_firewall_firewalld_skips_with_message(tmp_path: Path) -> None:
