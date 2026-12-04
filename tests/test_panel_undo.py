@@ -41,9 +41,8 @@ def fake_run(sysfs, works=True, log=None):
         if log is not None:
             log.append(sysfs.state.exists())
         if works:
-            if "connector" in argv or "panel" in argv:
-                key = "connector" if "connector" in argv else "panel"
-                st = argv[argv.index(key) + 2]
+            if "connector" in argv:
+                st = argv[argv.index("connector") + 2]
                 (sysfs.drm / "status").write_text(("connected" if st == "on" else "disconnected") + "\n")
             elif "backlight" in argv:
                 (sysfs.bl / "bl_power").write_text(argv[-1] + "\n")

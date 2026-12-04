@@ -269,29 +269,14 @@ def clear_undo(path: Optional[str] = None) -> None:
         pass
 
 
-def alt_argv(argv: Sequence[str]) -> Optional[List[str]]:
-    """The other spelling of a helper call (legacy `connector`/`backlight N` versus
-    `panel`/`backlight NAME VALUE`), so the app works with either helper generation."""
-    argv = list(argv)
-    for i, word in enumerate(argv):
-        if word == "connector" and len(argv) == i + 3:
-            return argv[:i] + ["panel", argv[i + 1], argv[i + 2]]
-        if word == "panel" and len(argv) == i + 3:
-            return argv[:i] + ["connector", argv[i + 1], argv[i + 2]]
-    return None
-
-
 def run_helper(argv: Sequence[str], runner=None, timeout: int = 15, alts=()) -> bool:
-    """Run one privileged helper call, trying the alternate spelling on failure.
+    """Run one privileged helper call, then any explicit alternates.
 
     Only the exit status of the *attempt* is reported here; callers still read the
     machine back, because an exit status alone proves nothing.
     """
     runner = runner or subprocess.run
     candidates = [list(argv)]
-    alt = alt_argv(argv)
-    if alt:
-        candidates.append(alt)
     candidates.extend(list(a) for a in alts)
     for candidate in candidates:
         try:

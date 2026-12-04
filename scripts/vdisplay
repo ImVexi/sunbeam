@@ -390,7 +390,6 @@ priv_panel() {
     local full="$1" state="$2" plain="${1#*-}" h found=1
     while IFS= read -r h; do
         found=0
-        sudo -n "$h" panel "$plain" "$state" 2>/dev/null && return 0
         sudo -n "$h" connector "$plain" "$state" 2>/dev/null && return 0
     done < <(display_priv_candidates)
     [ "$found" = 1 ] && echo "display-priv helper not found" >&2

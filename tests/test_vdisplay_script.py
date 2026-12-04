@@ -177,7 +177,8 @@ def test_panel_off_uses_helper_not_sh_c(vd):
     sudo_log = (vd.log / "sudo.log").read_text()
     assert "sh -c" not in sudo_log
     assert str(vd.helper) in sudo_log
-    assert "panel eDP-1 off" in (vd.log / "helper.log").read_text()
+    log = (vd.log / "helper.log").read_text()
+    assert "connector eDP-1 off" in log and "panel" not in log
 
 
 def test_panel_off_reports_failure_when_sudo_refuses(vd):
