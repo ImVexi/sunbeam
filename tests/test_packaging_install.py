@@ -649,6 +649,20 @@ def test_firewall_remove_ignores_prefix_matching_tags(tmp_path: Path) -> None:
     assert log.read_text().splitlines() == ["--force delete 2"]
 
 
+def test_firewall_waits_for_lock_instead_of_dropping_event(tmp_path: Path) -> None:
+    env, log = _firewall_env(tmp_path, "Status: active\n", "Status: active\n")
+    lock = tmp_path / "run" / "lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    holder = subprocess.Popen(["flock", str(lock), "sleep", "1.5"])
+    try:
+        time.sleep(0.3)
+        result = _run(["bash", FIREWALL], env)
+    finally:
+        holder.wait()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "allow from" in log.read_text()
+
+
 def test_firewall_firewalld_skips_with_message(tmp_path: Path) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

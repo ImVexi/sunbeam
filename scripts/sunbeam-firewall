@@ -61,7 +61,7 @@ if ! mkdir -p "$(dirname "${LOCK_FILE}")" 2>/dev/null; then
     exit 0
 fi
 exec 9>"${LOCK_FILE}" || exit 0
-flock -n 9 || exit 0
+flock -w 5 9 || exit 0
 
 present() {  # port/proto  source
     local port="$1" source="$2"
