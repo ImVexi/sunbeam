@@ -251,11 +251,7 @@ class RemoteServer:
             "host": self.host,
             "port": self.port,
         }
-        try:
-            with open(self._remote_config_path, "w") as f:
-                json.dump(cfg, f, indent=2)
-        except OSError:
-            pass
+        self._write_private_json(self._remote_config_path, cfg)
 
     def _load_clients(self) -> None:
         """Load client registry."""
@@ -269,11 +265,32 @@ class RemoteServer:
 
     def _save_clients(self) -> None:
         """Persist client registry."""
+        self._write_private_json(self._clients_path, self._clients)
+
+    @staticmethod
+    def _write_private_json(path: str, data) -> None:
+        """Atomically replace `path` with mode-0600 JSON (tokens' hashes live here)."""
+        tmp = f"{path}.{os.getpid()}.tmp"
         try:
-            with open(self._clients_path, "w") as f:
-                json.dump(self._clients, f, indent=2)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, indent=2)
+            os.replace(tmp, path)
         except OSError:
-            pass
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    LAST_SEEN_PERSIST_SECONDS = 60.0
+
+    def _touch_client(self, client: dict) -> None:
+        """Record activity; hit the disk only when last_seen moved by more than a minute."""
+        now = time.time()
+        previous = client.get("last_seen") or 0
+        if now - previous > self.LAST_SEEN_PERSIST_SECONDS:
+            client["last_seen"] = now
+            self._save_clients()
 
     # -- pairing code management -------------------------------------------------
 
@@ -737,8 +754,7 @@ class RemoteServer:
             raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
 
         # Update last_seen
-        client["last_seen"] = time.time()
-        self._save_clients()
+        self._touch_client(client)
 
         # Create websocket
         # Cap how many sockets one client (or the whole server) can hold open.
@@ -908,8 +924,7 @@ class RemoteServer:
             raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
 
         # Update last_seen
-        client["last_seen"] = time.time()
-        self._save_clients()
+        self._touch_client(client)
 
         return client
 

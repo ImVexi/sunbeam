@@ -166,3 +166,42 @@ async def test_state_is_cached_briefly_then_refreshed(srv, service, monkeypatch)
     assert service.state_calls == 2 and fresh != first
 
 
+# -- client registry persistence ----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_last_seen_is_not_rewritten_on_every_request(srv, monkeypatch):
+    token = await _pair(srv)
+    writes = []
+    orig = srv._save_clients
+    monkeypatch.setattr(srv, "_save_clients", lambda: (writes.append(1), orig())[1])
+    async with aiohttp.ClientSession() as s:
+        for _ in range(5):
+            async with s.get(_url(srv, "/api/commands"),
+                             headers={"Authorization": "Bearer " + token}) as r:
+                assert r.status == 200
+    assert writes == []
+
+
+@pytest.mark.asyncio
+async def test_last_seen_persists_after_a_minute(srv):
+    token = await _pair(srv)
+    client = srv._find_client_by_token(token)
+    client["last_seen"] -= 120
+    old = client["last_seen"]
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/commands"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 200
+    saved = json.load(open(srv._clients_path))
+    assert saved[0]["last_seen"] > old + 100
+
+
+@pytest.mark.asyncio
+async def test_clients_file_is_0600_and_atomic(srv):
+    await _pair(srv)
+    mode = stat.S_IMODE(os.stat(srv._clients_path).st_mode)
+    assert mode == 0o600
+    assert not [f for f in os.listdir(srv.config_dir) if f.endswith(".tmp")]
+
+
