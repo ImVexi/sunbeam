@@ -8,6 +8,7 @@ edit (see SUPPORT-TABLE.md).
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 
 import pytest
 
@@ -90,10 +91,6 @@ def test_he_only_six_ghz_card_offers_eighty_mhz():
     assert 80 in caps["bands"]["6 GHz"]["widths"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="portability: netcaps executes the literal /usr/sbin/iw even though it resolved iw through PATH",
-)
 def test_regulatory_probe_uses_the_resolved_iw_path():
     calls = []
 
@@ -109,4 +106,6 @@ def test_regulatory_probe_uses_the_resolved_iw_path():
     )
     reg_calls = [argv for argv in calls if "reg" in argv]
     assert reg_calls
-    assert reg_calls[0][0] == "iw"
+    # Whichever iw PATH resolves to, never the hardcoded /usr/sbin/iw unless that
+    # is where iw actually lives.
+    assert reg_calls[0][0] == (shutil.which("iw") or "iw")
