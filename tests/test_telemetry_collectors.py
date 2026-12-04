@@ -2,7 +2,6 @@
 
 import pytest
 from app.core.telemetry.collectors.link import (
-    LinkCollector,
     parse_iw_link,
     parse_iw_station_dump,
     parse_iw_info,
@@ -11,7 +10,7 @@ from app.core.telemetry.collectors.traffic import (
     TrafficCollector,
     parse_proc_net_dev,
 )
-from app.core.telemetry.collectors.latency import LatencyCollector, LatencyWindow
+from app.core.telemetry.collectors.latency import LatencyCollector
 from app.core.telemetry.collectors.laptop import (
     LaptopCollector,
     parse_proc_stat,

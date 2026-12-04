@@ -14,18 +14,13 @@ Coverage:
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
-from unittest.mock import MagicMock, Mock
 
 import aiohttp
 import pytest
-from aiohttp import web
-from aiohttp.test_utils import AioHTTPTestCase, unittest_run_loop
 
 from app.core.remote import RemoteServer
 from app.core.service import AppService
@@ -574,6 +569,41 @@ async def test_static_file_serving(remote_server):
             assert resp.status == 200
             content = await resp.text()
             assert content == "Hello"
+
+
+@pytest.mark.asyncio
+async def test_index_html_asset_urls_are_stamped(remote_server):
+    """index.html: local .js/.css get the bundle stamp, external and versioned URLs do not."""
+    html = """<html><head>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href='js/theme.css'>
+    <link rel="stylesheet" href="https://cdn.example.com/lib.css">
+    <link rel="stylesheet" href="//cdn.example.com/lib.css">
+    <script src="js/core.js"></script>
+    <script src='app.js'></script>
+    <script src="app.js?v=old"></script>
+    <script src="https://cdn.example.com/lib.js"></script>
+    <script src="//cdn.example.com/lib.js"></script>
+    </head><body></body></html>"""
+    Path(remote_server.web_root, "index.html").write_text(html, encoding="utf-8")
+
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"http://127.0.0.1:{remote_server.port}/") as resp:
+            assert resp.status == 200
+            body = await resp.text()
+
+    stamp = remote_server._asset_stamp()
+    # Local assets are versioned, whichever quote style the tag uses.
+    assert f'href="styles.css?v={stamp}"' in body
+    assert f"href='js/theme.css?v={stamp}'" in body
+    assert f'src="js/core.js?v={stamp}"' in body
+    assert f"src='app.js?v={stamp}'" in body
+    # Absolute URLs and URLs that already carry a query string are left untouched.
+    assert 'href="https://cdn.example.com/lib.css"' in body
+    assert 'href="//cdn.example.com/lib.css"' in body
+    assert 'src="app.js?v=old"' in body
+    assert 'src="https://cdn.example.com/lib.js"' in body
+    assert 'src="//cdn.example.com/lib.js"' in body
 
 
 @pytest.mark.asyncio

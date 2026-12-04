@@ -276,7 +276,6 @@ class LinkCollector:
             return None
         
         try:
-            import subprocess
             result = self.command_runner(
                 [self.iw_bin, "dev", self.interface, "link"],
                 capture_output=True,
@@ -296,7 +295,6 @@ class LinkCollector:
             return None
         
         try:
-            import subprocess
             result = self.command_runner(
                 [self.iw_bin, "dev", self.interface, "station", "dump"],
                 capture_output=True,
@@ -316,7 +314,6 @@ class LinkCollector:
             return None
         
         try:
-            import subprocess
             result = self.command_runner(
                 [self.iw_bin, "dev", self.interface, "info"],
                 capture_output=True,
@@ -336,7 +333,6 @@ class LinkCollector:
             return None
         
         try:
-            import subprocess
             result = self.command_runner(
                 [self.ethtool_bin, self.interface],
                 capture_output=True,

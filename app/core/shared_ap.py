@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import os
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 
 AP_INTERFACE = "ap0"

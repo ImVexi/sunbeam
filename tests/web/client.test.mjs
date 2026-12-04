@@ -14,12 +14,26 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const require = createRequire(import.meta.url);
-const { JSDOM } = require("/tmp/domtest/node_modules/jsdom");
+// jsdom lives in the repo's node_modules in CI; the shared /tmp install is the local
+// convention on this machine.
+let JSDOM;
+try {
+  ({ JSDOM } = require("jsdom"));
+} catch {
+  ({ JSDOM } = require("/tmp/domtest/node_modules/jsdom"));
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "../../app/web");
 const html = readFileSync(path.join(webRoot, "index.html"), "utf8");
-const js = readFileSync(path.join(webRoot, "app.js"), "utf8");
+// The client is split across classic scripts under js/ plus the entry app.js.
+// Evaluate them in the same order index.html loads them, so the harness sees the
+// same assembly the browser does.
+const scriptSrcs = [...html.matchAll(/<script\s+src="([^"]+)"/g)].map((m) => m[1]);
+if (!scriptSrcs.length) throw new Error("index.html loads no scripts");
+const js = scriptSrcs
+  .map((src) => readFileSync(path.join(webRoot, src.split("?")[0]), "utf8"))
+  .join("\n;\n");
 const css = readFileSync(path.join(webRoot, "styles.css"), "utf8");
 
 let failures = 0;

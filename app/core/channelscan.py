@@ -90,11 +90,6 @@ def parse_nmcli_wifi_list(text: str) -> List[Nearby]:
             value = value // 2 - 100
         signal = value
         ssid = ":".join(parts[3:]).strip()
-        partner = 0
-        if parts[2].strip().isdigit():
-            freq = int(parts[2])
-            if 5925 <= freq <= 7125:
-                partner = -1  # 6 GHz: a separate band, not a competitor for 5 GHz
         found.append(Nearby(channel=int(chan), signal=int(value), ssid=ssid))
     return [ap for ap in found if ap.channel > 0 and ap.channel != 0]
 

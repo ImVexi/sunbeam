@@ -5,7 +5,7 @@ import io
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Any
 from datetime import datetime
 
 from .metrics import Metric, MetricStatus, Snapshot, HealthScore

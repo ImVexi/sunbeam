@@ -4,13 +4,11 @@ All tests are hermetic: no sockets, no subprocess calls to real system,
 no reading of live system state. All system calls are injected via mocking.
 """
 
-import json
 import pytest
 import tempfile
 import os
 from types import SimpleNamespace
 from app.core.service import AppService
-from app.core.uplinks import UplinkSettings
 
 
 class MockController:
@@ -209,8 +207,10 @@ def test_panel_reads_the_key_the_state_actually_sends():
     """
     import pathlib
 
-    js = pathlib.Path(__file__).parent.parent / "app" / "web" / "app.js"
-    source = js.read_text()
+    web = pathlib.Path(__file__).parent.parent / "app" / "web"
+    # The client is split into area modules under js/; read the whole bundle so this
+    # check follows the code wherever it moved.
+    source = "\n".join(p.read_text() for p in sorted(web.rglob("*.js")))
 
     assert "state?.uplink;" not in source, "panel still reads the single-uplink key"
     assert "state?.uplinks" in source

@@ -104,7 +104,7 @@ def validate(field: Field, value: str) -> str:
         try:
             number = float(text)
         except ValueError:
-            raise SunshineSettingsError(f"{field.label} must be a number")
+            raise SunshineSettingsError(f"{field.label} must be a number") from None
         if field.minimum is not None and number < field.minimum:
             raise SunshineSettingsError(f"{field.label} must be at least {field.minimum:g}")
         if field.maximum is not None and number > field.maximum:

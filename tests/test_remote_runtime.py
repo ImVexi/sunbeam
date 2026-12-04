@@ -1,6 +1,5 @@
 """The app's address presentation: one stable name, numeric fallbacks."""
 
-import pytest
 
 from app.core import remote_runtime
 

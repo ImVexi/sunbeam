@@ -4,7 +4,6 @@ All tests are hermetic: no sockets, no subprocess calls to real system,
 no reading of live system state. All system calls are injected via the runner.
 """
 
-import json
 import pytest
 from app.core.uplinks import (
     Interface,

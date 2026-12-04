@@ -4,8 +4,8 @@ import json
 import re
 import csv
 from io import StringIO
-from typing import List, Optional, Any
-from .metrics import Snapshot, Metric
+from typing import List, Any
+from .metrics import Snapshot
 
 
 class SnapshotExporter:

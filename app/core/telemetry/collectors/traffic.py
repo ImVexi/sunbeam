@@ -1,8 +1,7 @@
 """Network traffic metrics: rates, peaks, totals, errors from /proc/net/dev."""
 
-import re
 import time
-from typing import List, Optional, Callable, Tuple
+from typing import List, Optional, Callable
 from dataclasses import dataclass
 from ..metrics import Metric, MetricStatus
 
@@ -48,14 +47,12 @@ def parse_proc_net_dev(output: str, interface: str) -> Optional[TrafficSample]:
         
         try:
             rx_bytes = int(parts[0])
-            rx_pkts = int(parts[1])
             rx_errors = int(parts[2])
             rx_dropped = int(parts[3])
             # rx_fifo = int(parts[4])
             # rx_frame = int(parts[5])
             
             tx_bytes = int(parts[8])
-            tx_pkts = int(parts[9])
             tx_errors = int(parts[10])
             tx_dropped = int(parts[11])
             
