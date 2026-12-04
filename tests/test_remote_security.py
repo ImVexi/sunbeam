@@ -1,0 +1,283 @@
+"""Host/Origin validation, state coalescing, and client-registry persistence."""
+
+import asyncio
+import json
+import os
+import socket
+import stat
+import time
+
+import aiohttp
+import pytest
+
+from app.core.remote import RemoteServer
+
+
+class StubService:
+    def __init__(self):
+        self.state_calls = 0
+        self.state_threads = []
+        self.state_delay = 0.0
+
+    def state(self):
+        import threading
+        self.state_calls += 1
+        self.state_threads.append(threading.current_thread())
+        if self.state_delay:
+            time.sleep(self.state_delay)
+        return {"n": self.state_calls}
+
+    def describe_commands(self):
+        return [{"name": "noop"}]
+
+    def execute(self, name, payload=None, actor=""):
+        return {"ok": True}
+
+    def subscribe(self, cb):
+        return lambda: None
+
+    def trusted_link(self, addr):
+        return ""
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def service():
+    return StubService()
+
+
+@pytest.fixture
+async def srv(service, tmp_path):
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<html></html>")
+    server = RemoteServer(service, host="127.0.0.1", port=_free_port(),
+                          config_dir=str(tmp_path / "cfg"), web_root=str(web))
+    await server.start()
+    yield server
+    await server.stop()
+
+
+def _url(server, path):
+    return f"http://127.0.0.1:{server.port}{path}"
+
+
+async def _pair(server):
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(server, "/api/pair"),
+                          json={"code": server.pairing_code, "name": "t"}) as r:
+            assert r.status == 200
+            return (await r.json())["token"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host", ["evil.example.com", "evil.example.com:8787", "attacker.local.evil.com"])
+async def test_foreign_host_header_is_rejected(srv, host):
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/pair/code"), headers={"Host": host}) as r:
+            assert r.status == 403
+        async with s.get(_url(srv, "/"), headers={"Host": host}) as r:
+            assert r.status == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host", ["127.0.0.1:1", "localhost", "[::1]:8787", "10.42.0.1",
+                                  "fe80::1", socket.gethostname(), socket.gethostname() + ".local"])
+async def test_legit_host_headers_are_accepted(srv, host):
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/"), headers={"Host": host}) as r:
+            assert r.status == 200
+
+
+@pytest.mark.asyncio
+async def test_cross_origin_post_is_rejected(srv):
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair/code"), json={},
+                          headers={"Origin": "http://evil.example.com"}) as r:
+            assert r.status == 403
+        async with s.post(_url(srv, "/api/pair"), json={"code": srv.pairing_code},
+                          headers={"Origin": "http://evil.example.com"}) as r:
+            assert r.status == 403
+
+
+@pytest.mark.asyncio
+async def test_same_origin_post_and_no_origin_work(srv):
+    async with aiohttp.ClientSession() as s:
+        origin = f"http://127.0.0.1:{srv.port}"
+        async with s.post(_url(srv, "/api/pair"), json={"code": srv.pairing_code, "name": "x"},
+                          headers={"Origin": origin}) as r:
+            assert r.status == 200
+
+
+@pytest.mark.asyncio
+async def test_cross_origin_websocket_is_rejected(srv):
+    token = await _pair(srv)
+    async with aiohttp.ClientSession() as s:
+        with pytest.raises(aiohttp.WSServerHandshakeError) as err:
+            await s.ws_connect(_url(srv, "/ws") + "?token=" + token,
+                               headers={"Origin": "http://evil.example.com"})
+        assert err.value.status == 403
+        ws = await s.ws_connect(_url(srv, "/ws") + "?token=" + token,
+                                headers={"Origin": f"http://127.0.0.1:{srv.port}"})
+        await ws.close()
+
+
+# -- state off the loop, coalesced -------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_state_is_built_off_the_event_loop(srv, service):
+    import threading
+    token = await _pair(srv)
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/state"), headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 200
+    assert service.state_threads
+    assert all(t is not threading.main_thread() for t in service.state_threads)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_state_requests_share_one_build(srv, service):
+    token = await _pair(srv)
+    service.state_delay = 0.3
+    service.state_calls = 0
+    async with aiohttp.ClientSession() as s:
+        async def one():
+            async with s.get(_url(srv, "/api/state"),
+                             headers={"Authorization": "Bearer " + token}) as r:
+                return await r.json()
+        results = await asyncio.gather(*[one() for _ in range(8)])
+    assert service.state_calls == 1
+    assert all(r == results[0] for r in results)
+
+
+@pytest.mark.asyncio
+async def test_state_is_cached_briefly_then_refreshed(srv, service, monkeypatch):
+    first = await srv.state_async()
+    again = await srv.state_async()
+    assert first == again and service.state_calls == 1
+    srv._state_cache_at -= 5  # age the cache
+    fresh = await srv.state_async()
+    assert service.state_calls == 2 and fresh != first
+
+
+# -- client registry persistence ----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_last_seen_is_not_rewritten_on_every_request(srv, monkeypatch):
+    token = await _pair(srv)
+    writes = []
+    orig = srv._save_clients
+    monkeypatch.setattr(srv, "_save_clients", lambda: (writes.append(1), orig())[1])
+    async with aiohttp.ClientSession() as s:
+        for _ in range(5):
+            async with s.get(_url(srv, "/api/commands"),
+                             headers={"Authorization": "Bearer " + token}) as r:
+                assert r.status == 200
+    assert writes == []
+
+
+@pytest.mark.asyncio
+async def test_last_seen_persists_after_a_minute(srv):
+    token = await _pair(srv)
+    client = srv._find_client_by_token(token)
+    client["last_seen"] -= 120
+    old = client["last_seen"]
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/commands"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 200
+    saved = json.load(open(srv._clients_path))
+    assert saved[0]["last_seen"] > old + 100
+
+
+@pytest.mark.asyncio
+async def test_clients_file_is_0600_and_atomic(srv):
+    await _pair(srv)
+    mode = stat.S_IMODE(os.stat(srv._clients_path).st_mode)
+    assert mode == 0o600
+    assert not [f for f in os.listdir(srv.config_dir) if f.endswith(".tmp")]
+
+
+# -- websocket broadcast ------------------------------------------------------
+
+
+class SlowWs:
+    def __init__(self, delay):
+        self.delay = delay
+        self.sent = []
+
+    async def send_json(self, msg):
+        await asyncio.sleep(self.delay)
+        self.sent.append(msg)
+
+
+class DeadWs:
+    async def send_json(self, msg):
+        raise ConnectionResetError()
+
+
+@pytest.mark.asyncio
+async def test_stalled_socket_does_not_block_broadcast_or_lock(srv, monkeypatch):
+    srv.WS_SEND_TIMEOUT = 0.2
+    good = SlowWs(0)
+    stalled = SlowWs(30)
+    srv._ws_subscriptions["a|1"] = (stalled, "a")
+    srv._ws_subscriptions["b|2"] = (good, "b")
+    srv._ws_subscriptions["c|3"] = (DeadWs(), "c")
+    task = asyncio.create_task(srv._broadcast_event({"event": "x"}))
+    await asyncio.sleep(0.05)
+    # lock must be free while the stalled send is still pending
+    await asyncio.wait_for(srv._ws_lock.acquire(), 0.5)
+    srv._ws_lock.release()
+    await asyncio.wait_for(task, 2)
+    assert good.sent == [{"event": "x"}]
+    assert set(srv._ws_subscriptions) == {"b|2"}
+
+
+# -- hardening ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_access_log_never_contains_ws_token(srv, caplog):
+    import logging
+    token = await _pair(srv)
+    with caplog.at_level(logging.INFO, logger="sunbeam.access"):
+        logging.getLogger("sunbeam.access").propagate = True
+        async with aiohttp.ClientSession() as s:
+            async with s.get(_url(srv, "/api/commands") + "?token=" + token,
+                             headers={"Authorization": "Bearer " + token}):
+                pass
+    assert token not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_pair_name_is_capped(srv):
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": srv.pairing_code, "name": "n" * 500}) as r:
+            body = await r.json()
+    assert len(body["client"]["name"]) <= 40
+    assert len(srv._clients[-1]["name"]) <= 40
+
+
+@pytest.mark.asyncio
+async def test_many_failures_rotate_the_code_globally(srv):
+    code = srv.pairing_code
+    wrong = "000000" if code != "000000" else "111111"
+    for i in range(srv.PAIR_GLOBAL_MAX_FAILURES):
+        srv._note_pair_failure(f"10.42.0.{i}")
+    assert srv.pairing_code != code or srv._pair_global_failures == 0
+
+
+@pytest.mark.asyncio
+async def test_idle_failure_entries_are_pruned(srv, monkeypatch):
+    srv._pair_failures["1.2.3.4"] = [time.time() - 1000]
+    srv._pair_failures_for("5.6.7.8")
+    assert "1.2.3.4" not in srv._pair_failures

@@ -70,13 +70,88 @@ async def body_limit_middleware(request, handler):
             content_length = 0
         if content_length > limit:
             log.info("%s %s -> 413 (body %d > %d)",
-                     request.remote, request.rel_url.path_qs, content_length, limit)
+                     request.remote, request.rel_url.path, content_length, limit)
             return aiohttp.web.json_response({"error": "request body too large"}, status=413)
 
     response = await handler(request)
-    log.info("%s %s -> %s %.0fms", request.remote, request.rel_url.path_qs,
+    # path only: /ws?token=... would put bearer tokens in the journal
+    log.info("%s %s -> %s %.0fms", request.remote, request.rel_url.path,
              response.status, (time.monotonic() - started) * 1000)
     return response
+
+
+def _allowed_host_names() -> set:
+    """Names this machine legitimately answers to, besides IP literals and localhost."""
+    import socket
+
+    names = set()
+    try:
+        host = socket.gethostname().lower()
+        if host:
+            names.update({host, host + ".local"})
+    except OSError:
+        pass
+    try:
+        from app.core.remote_runtime import mdns_name
+
+        names.add(mdns_name().lower())
+    except Exception:  # noqa: BLE001 - the allowlist must not depend on optional modules
+        pass
+    extra = os.environ.get("SUNBEAM_ALLOWED_HOSTS", "")
+    names.update(n.strip().lower() for n in extra.split(",") if n.strip())
+    return names
+
+
+def _split_host(value: str) -> str:
+    """Hostname part of a Host header value, without port or IPv6 brackets."""
+    value = (value or "").strip().lower()
+    if value.startswith("["):
+        end = value.find("]")
+        return value[1:end] if end > 0 else value
+    if value.count(":") == 1:
+        return value.split(":", 1)[0]
+    return value  # bare name, or a bare IPv6 literal
+
+
+def _host_allowed(value: str) -> bool:
+    import ipaddress
+
+    name = _split_host(value).rstrip(".")
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name.split("%", 1)[0])
+        return True
+    except ValueError:
+        pass
+    return name == "localhost" or name in _allowed_host_names()
+
+
+@aiohttp.web.middleware
+async def host_origin_middleware(request, handler):
+    """Defend against DNS rebinding and cross-site requests.
+
+    The Host header must name an IP literal, localhost or this machine; a rebinding
+    attack arrives with the attacker's domain there. State-changing requests and the
+    websocket upgrade must also be same-origin whenever the browser sends an Origin.
+    """
+    host = request.headers.get("Host", "")
+    if not _host_allowed(host):
+        return aiohttp.web.json_response({"error": "forbidden host"}, status=403)
+
+    origin = request.headers.get("Origin")
+    guarded = request.method in ("POST", "PUT", "PATCH", "DELETE") or (
+        request.headers.get("Upgrade", "").lower() == "websocket")
+    if origin is not None and guarded:
+        from urllib.parse import urlsplit
+
+        try:
+            origin_netloc = urlsplit(origin).netloc.lower()
+        except ValueError:
+            origin_netloc = ""
+        if origin_netloc != host.strip().lower():
+            return aiohttp.web.json_response({"error": "cross-origin request refused"}, status=403)
+    return await handler(request)
 
 
 class RemoteServer:
@@ -132,6 +207,9 @@ class RemoteServer:
         # websocket handshake and every broadcast, so the panel went dead whenever any
         # single sub-builder raised.
         self._last_state: dict = {}
+        self._state_cache: Optional[dict] = None
+        self._state_cache_at = 0.0
+        self._state_task: Optional[asyncio.Future] = None
         self._state_error: Optional[str] = None
         # Failed pairing attempts per peer. A six-digit code is guessable by a script
         # given an unlimited number of tries; this is the only thing that bounds it.
@@ -174,11 +252,7 @@ class RemoteServer:
             "host": self.host,
             "port": self.port,
         }
-        try:
-            with open(self._remote_config_path, "w") as f:
-                json.dump(cfg, f, indent=2)
-        except OSError:
-            pass
+        self._write_private_json(self._remote_config_path, cfg)
 
     def _load_clients(self) -> None:
         """Load client registry."""
@@ -192,11 +266,32 @@ class RemoteServer:
 
     def _save_clients(self) -> None:
         """Persist client registry."""
+        self._write_private_json(self._clients_path, self._clients)
+
+    @staticmethod
+    def _write_private_json(path: str, data) -> None:
+        """Atomically replace `path` with mode-0600 JSON (tokens' hashes live here)."""
+        tmp = f"{path}.{os.getpid()}.tmp"
         try:
-            with open(self._clients_path, "w") as f:
-                json.dump(self._clients, f, indent=2)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, indent=2)
+            os.replace(tmp, path)
         except OSError:
-            pass
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    LAST_SEEN_PERSIST_SECONDS = 60.0
+
+    def _touch_client(self, client: dict) -> None:
+        """Record activity; hit the disk only when last_seen moved by more than a minute."""
+        now = time.time()
+        previous = client.get("last_seen") or 0
+        if now - previous > self.LAST_SEEN_PERSIST_SECONDS:
+            client["last_seen"] = now
+            self._save_clients()
 
     # -- pairing code management -------------------------------------------------
 
@@ -249,7 +344,34 @@ class RemoteServer:
     async def _handle_state(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """GET /api/state -> service state snapshot."""
         await self._check_auth(request)
-        return aiohttp.web.json_response(self._safe_state())
+        return aiohttp.web.json_response(await self.state_async())
+
+    STATE_CACHE_SECONDS = 0.75
+
+    async def state_async(self) -> dict:
+        """State snapshot built off the event loop.
+
+        Concurrent callers share one in-flight build, and a result younger than
+        STATE_CACHE_SECONDS is reused, so polling clients cannot multiply the
+        subprocess spawns the builder performs.
+        """
+        if self._state_cache is not None and \
+                time.monotonic() - self._state_cache_at < self.STATE_CACHE_SECONDS:
+            return self._state_cache
+        task = self._state_task
+        if task is None or task.done():
+            task = asyncio.ensure_future(self._build_state())
+            self._state_task = task
+        return await asyncio.shield(task)
+
+    async def _build_state(self) -> dict:
+        try:
+            state = await asyncio.to_thread(self._safe_state)
+            self._state_cache = state
+            self._state_cache_at = time.monotonic()
+            return state
+        finally:
+            self._state_task = None
 
     @staticmethod
     async def _json_object(request: aiohttp.web.Request) -> dict:
@@ -533,19 +655,34 @@ class RemoteServer:
     WS_HEARTBEAT_SECONDS = 30.0
     WS_MAX_TOTAL = 32
     WS_MAX_PER_CLIENT = 8
+    WS_SEND_TIMEOUT = 5.0
 
     PAIR_MAX_FAILURES = 5
     PAIR_WINDOW_SECONDS = 60.0
 
     def _pair_failures_for(self, peer: str) -> list:
         now = time.time()
-        recent = [when for when in self._pair_failures.get(peer, [])
-                  if now - when < self.PAIR_WINDOW_SECONDS]
+        for other in list(self._pair_failures):
+            kept = [w for w in self._pair_failures[other] if now - w < self.PAIR_WINDOW_SECONDS]
+            if kept:
+                self._pair_failures[other] = kept
+            else:
+                del self._pair_failures[other]
+        recent = self._pair_failures.get(peer, [])
         self._pair_failures[peer] = recent
         return recent
 
+    PAIR_GLOBAL_MAX_FAILURES = 15
+
+    _pair_global_failures = 0
+
     def _note_pair_failure(self, peer: str) -> None:
         self._pair_failures.setdefault(peer, []).append(time.time())
+        # Many addresses guessing together: retire the code so brute force restarts.
+        self._pair_global_failures += 1
+        if self._pair_global_failures >= self.PAIR_GLOBAL_MAX_FAILURES:
+            self._pair_global_failures = 0
+            self._rotate_pairing_code()
 
     async def _handle_pair(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """POST /api/pair -> authenticate with pairing code."""
@@ -562,7 +699,7 @@ class RemoteServer:
             )
 
         code = data.get("code", "")
-        name = data.get("name", "iPad")
+        name = str(data.get("name") or "iPad").strip()[:40] or "iPad"
 
         # Validate code
         if (not code or not hmac.compare_digest(str(code), str(self.pairing_code or ""))
@@ -633,8 +770,7 @@ class RemoteServer:
             raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
 
         # Update last_seen
-        client["last_seen"] = time.time()
-        self._save_clients()
+        self._touch_client(client)
 
         # Create websocket
         # Cap how many sockets one client (or the whole server) can hold open.
@@ -664,7 +800,7 @@ class RemoteServer:
             await ws.send_json(
                 {
                     "event": "hello",
-                    "state": self._safe_state(),
+                    "state": await self.state_async(),
                 }
             )
 
@@ -804,8 +940,7 @@ class RemoteServer:
             raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
 
         # Update last_seen
-        client["last_seen"] = time.time()
-        self._save_clients()
+        self._touch_client(client)
 
         return client
 
@@ -854,6 +989,11 @@ class RemoteServer:
             return
         asyncio.run_coroutine_threadsafe(coro, target)
 
+    async def _fresh_state(self) -> dict:
+        """A command just changed things: drop the cache, then build off the loop."""
+        self._state_cache = None
+        return await self.state_async()
+
     async def _broadcast_event(self, event: dict) -> None:
         """Async helper to broadcast event to websockets."""
         # Only broadcast state changes, not every event
@@ -861,23 +1001,38 @@ class RemoteServer:
             # Send the new state after a command
             msg = {
                 "event": "state",
-                "state": self._safe_state(),
+                "state": await self._fresh_state(),
             }
         else:
             msg = event
 
-        # Broadcast to all subscribers
-        to_remove = []
+        # Snapshot under the lock, send outside it: one stalled client must not hold
+        # the lock (and with it every other client and every new connection).
         async with self._ws_lock:
-            for ws_id, (ws, _client_name) in list(self._ws_subscriptions.items()):
-                try:
-                    await ws.send_json(msg)
-                except Exception:
-                    # Connection probably closed
-                    to_remove.append(ws_id)
+            targets = list(self._ws_subscriptions.items())
 
+        async def send(ws_id, ws):
+            try:
+                await asyncio.wait_for(ws.send_json(msg), self.WS_SEND_TIMEOUT)
+                return None
+            except Exception:  # noqa: BLE001 - closed, reset, or too slow
+                return ws_id
+
+        failed = await asyncio.gather(*(send(i, entry[0]) for i, entry in targets))
+        to_remove = [i for i in failed if i]
+        if to_remove:
+            async with self._ws_lock:
+                for ws_id in to_remove:
+                    self._ws_subscriptions.pop(ws_id, None)
+                    self._ws_client_ids.pop(ws_id, None)
             for ws_id in to_remove:
-                del self._ws_subscriptions[ws_id]
+                ws = dict(targets).get(ws_id, (None,))[0]
+                close = getattr(ws, "close", None)
+                if close:
+                    try:
+                        await asyncio.wait_for(close(), 1.0)
+                    except Exception:  # noqa: BLE001
+                        pass
 
     # -- lifecycle ---------------------------------------------------------------
 
@@ -894,7 +1049,7 @@ class RemoteServer:
         # The body limit is high enough for a speed test upload; the middleware below
         # still rejects oversized JSON payloads on every other route.
         self._app = aiohttp.web.Application(
-            middlewares=[body_limit_middleware],
+            middlewares=[host_origin_middleware, body_limit_middleware],
             client_max_size=SPEED_MAX_BYTES + 1024,
         )
 

@@ -149,3 +149,82 @@ def test_access_point_does_not_assume_wlan0_or_a_free_ap0(monkeypatch):
 
     assert shared_ap.default_uplink() == "wlp3s0"
     assert shared_ap.free_ap_interface() == "ap1"
+
+
+# -- config injection / staging ----------------------------------------------
+
+
+@pytest.mark.parametrize("ssid,password", [
+    ("x\nctrl_interface=/tmp/x", "correct-horse"),
+    ("ok", "correct-horse\nbss=evil"),
+    ("ok", "correct\rhorse"),
+    ("a" * 33, "correct-horse"),
+    ("ok", "p" * 64),
+    ("ok", "pass\x00word1"),
+    ("ok", "pässwörd-long"),
+])
+def test_start_rejects_injection_and_bad_lengths(ssid, password):
+    runner = FakeRunner()
+    with pytest.raises(SharedApError):
+        SharedAp(runner=runner).start(ssid, password)
+    assert not any("hostapd" in c for c in runner.calls)
+
+
+def test_start_accepts_64_hex_psk_and_unicode_ssid():
+    runner = FakeRunner()
+    SharedAp(runner=runner).start("Café", "ab" * 32)
+
+
+def test_staged_config_is_private_and_removed(monkeypatch, tmp_path):
+    import os, stat
+    seen = {}
+
+    def runner(argv, timeout=30):
+        if argv[:3] == ["sudo", "-n", "install"]:
+            st = os.stat(argv[-2])
+            seen.setdefault("mode", stat.S_IMODE(st.st_mode))
+            seen.setdefault("dirmode", stat.S_IMODE(os.stat(os.path.dirname(argv[-2])).st_mode))
+            seen.setdefault("paths", []).append(argv[-2])
+        if argv[-1] == "info" and "iw" in argv:
+            return 0, INFO_5GHZ_CLEAN, ""
+        return 0, "", ""
+
+    SharedAp(runner=runner).start("Sunbeam", "correct-horse")
+    assert seen["mode"] == 0o600
+    assert seen["dirmode"] == 0o700
+    assert not any(os.path.exists(p) for p in seen["paths"])
+
+
+# -- stale state reconciliation ----------------------------------------------
+
+
+def test_start_persists_state_and_stop_clears_it(tmp_path, monkeypatch):
+    import json
+    state = tmp_path / "ap-state.json"
+    monkeypatch.setattr(shared_ap, "STATE_PATH", str(state))
+    monkeypatch.setattr(shared_ap, "_read_ip_forward", lambda: "0")
+    ap = SharedAp(runner=FakeRunner())
+    ap.start("Sunbeam", "correct-horse")
+    data = json.loads(state.read_text())
+    assert data["ip_forward_previous"] == "0"
+    assert data["ap"] == ap.ap and data["uplink"] == ap.uplink
+    assert len(data["iptables"]) == 3
+    assert (state.stat().st_mode & 0o777) == 0o600
+    ap.stop()
+    assert not state.exists()
+
+
+def test_reconcile_stale_undoes_leftovers(tmp_path, monkeypatch):
+    import json
+    state = tmp_path / "ap-state.json"
+    monkeypatch.setattr(shared_ap, "STATE_PATH", str(state))
+    monkeypatch.setattr(shared_ap, "_read_ip_forward", lambda: "0")
+    SharedAp(runner=FakeRunner()).start("Sunbeam", "correct-horse")  # "crash": no stop
+    runner = FakeRunner()
+    assert shared_ap.reconcile_stale(runner=runner) is True
+    flat = [" ".join(c) for c in runner.calls]
+    assert sum("iptables -D" in c for c in flat) == 3
+    assert any("net.ipv4.ip_forward=0" in c for c in flat)
+    assert any("iw dev" in c and "del" in c for c in flat)
+    assert not state.exists()
+    assert shared_ap.reconcile_stale(runner=FakeRunner()) is False
