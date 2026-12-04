@@ -303,8 +303,9 @@ def restore_panel(
     drm = record["drm"]
     name = drm.split("-", 1)[1] if "-" in drm else drm
     bl = record.get("bl", "")
-    if not run_helper(argv_set_status(name, ON, helper), runner):
-        pass  # fall through: the read-back below is the judge
+    # Card-qualified name first (unambiguous on hybrid GPUs), plain name second; the
+    # read-back below is the judge.
+    run_helper(argv_set_status(drm, ON, helper), runner, alts=[argv_set_status(name, ON, helper)])
     if bl:
         run_helper(
             ["sudo", "-n", helper, "backlight", bl, "0"],

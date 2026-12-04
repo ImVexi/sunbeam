@@ -11,7 +11,7 @@ granted to the desktop user by /etc/sudoers.d/sunbeam-display with exact command
 lines (no wildcards).
 
 Usage:
-  display-priv connector <NAME> on|off
+  display-priv connector <NAME|cardN-NAME> on|off
   display-priv backlight <VALUE>              # pick the first valid device
   display-priv backlight <DEVICE> <VALUE>
 
@@ -31,6 +31,9 @@ BACKLIGHT_ROOT = "/sys/class/backlight"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # intel_backlight, amdgpu_bl0, acpi_video0, ...
 BACKLIGHT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+# card-qualified form, e.g. card1-eDP-1: disambiguates hybrid GPUs that expose the same
+# connector name on two cards.
+CARD_NAME_RE = re.compile(r"^card[0-9]+-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 INT_RE = re.compile(r"^[0-9]{1,4}$")
 
 
@@ -40,12 +43,21 @@ def fail(message: str) -> int:
 
 
 def connector_dir(name: str) -> str:
-    """Resolve a connector name to its card directory, refusing anything unexpected."""
+    """Resolve a connector name to its card directory, refusing anything unexpected.
+
+    Accepts the plain name (eDP-1; refused if more than one card has it) or the
+    card-qualified name (card1-eDP-1), which is always unambiguous.
+    """
+    entries = sorted(os.listdir(DRM_ROOT))
+    if CARD_NAME_RE.match(name):
+        if name not in entries:
+            raise ValueError(f"connector not present: {name}")
+        return os.path.join(DRM_ROOT, name)
     if not NAME_RE.match(name):
         raise ValueError(f"invalid connector name: {name!r}")
     matches = [
         entry
-        for entry in sorted(os.listdir(DRM_ROOT))
+        for entry in entries
         if entry.startswith("card") and "-" in entry and entry.split("-", 1)[1] == name
     ]
     if not matches:

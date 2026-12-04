@@ -336,6 +336,33 @@ def test_display_priv_refuses_unknown_device(tmp_path: Path, display_priv_module
     assert display_priv_module.cmd_backlight(["intel_backlight", "4"]) == 1
 
 
+def _hybrid_drm(root: Path) -> Path:
+    for card in ("card0", "card1"):
+        d = root / f"{card}-eDP-1"
+        d.mkdir(parents=True)
+        (d / "status").write_text("connected\n", encoding="utf-8")
+    return root
+
+
+def test_display_priv_hybrid_plain_name_is_ambiguous_qualified_is_not(
+    tmp_path: Path, display_priv_module: ModuleType
+) -> None:
+    drm = _hybrid_drm(tmp_path / "drm")
+    display_priv_module.DRM_ROOT = str(drm)
+    _emulate_sysfs(display_priv_module)
+    assert display_priv_module.cmd_connector(["eDP-1", "off"]) == 1
+    assert display_priv_module.cmd_connector(["card1-eDP-1", "off"]) == 0
+    assert (drm / "card1-eDP-1" / "status").read_text().strip() == "disconnected"
+    assert (drm / "card0-eDP-1" / "status").read_text().strip() == "connected"
+    assert display_priv_module.cmd_connector(["card1-eDP-1", "on"]) == 0
+
+
+@pytest.mark.parametrize("name", ["card9-eDP-1", "card1-", "cardx-eDP-1", "card1-../x", "card1-eDP-1/x"])
+def test_display_priv_rejects_bad_qualified_names(name, tmp_path: Path, display_priv_module: ModuleType) -> None:
+    display_priv_module.DRM_ROOT = str(_hybrid_drm(tmp_path / "drm"))
+    assert display_priv_module.cmd_connector([name, "off"]) == 1
+
+
 # ---------------------------------------------------------------------------
 # Sudoers generation
 # ---------------------------------------------------------------------------
@@ -382,6 +409,19 @@ def test_install_generates_exact_sudoers_for_detected_hardware(tmp_path: Path) -
     # visudo must see the file before it is installed at the final path.
     assert visudo_log.exists()
     assert "-cf" in visudo_log.read_text()
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="installs a root-owned 0440 file")
+def test_install_grants_card_qualified_lines_too(tmp_path: Path) -> None:
+    env, system, bin_dir = _privilege_env(tmp_path)
+    (tmp_path / "drm" / "card1-eDP-1").mkdir()
+    (tmp_path / "drm" / "card1-eDP-1" / "status").write_text("connected\n")
+    result = _source(INSTALL, "install_display_privilege", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    text = (system / "etc" / "sudoers.d" / "sunbeam-display").read_text(encoding="utf-8")
+    helper = str(system / "usr/local/lib/sunbeam/display-priv")
+    for line in ("card0-eDP-1 on", "card1-eDP-1 off", "card0-DP-1 on", "eDP-1 on"):
+        assert f"{helper} connector {line}" in text
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="installs a root-owned file")

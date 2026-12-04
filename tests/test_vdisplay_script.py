@@ -51,7 +51,7 @@ FAKE_HELPER = """#!/bin/sh
 echo "$@" >> "$FAKE_LOG/helper.log"
 case "$1" in
   panel|connector)
-    d="$VD_DRM_ROOT/card0-$2"
+    case "$2" in card*-*) d="$VD_DRM_ROOT/$2" ;; *) d="$VD_DRM_ROOT/card0-$2" ;; esac
     [ -f "$d/status" ] || exit 1
     if [ "$3" = on ]; then echo connected > "$d/status"; else echo disconnected > "$d/status"; fi ;;
   backlight)
@@ -178,7 +178,7 @@ def test_panel_off_uses_helper_not_sh_c(vd):
     assert "sh -c" not in sudo_log
     assert str(vd.helper) in sudo_log
     log = (vd.log / "helper.log").read_text()
-    assert "connector eDP-1 off" in log and "panel" not in log
+    assert "connector card0-eDP-1 off" in log and "panel" not in log
 
 
 def test_panel_off_reports_failure_when_sudo_refuses(vd):
@@ -329,3 +329,22 @@ def test_granted_helper_is_tried_before_env_override(vd):
                 VD_PRIV_DEFAULTS=str(vd.helper))
     assert r.returncode == 0, r.stderr
     assert not (vd.log / "other.log").exists()
+
+
+def test_card_qualified_name_is_tried_first(vd):
+    vd.state.write_text(f"drm=card0-eDP-1\nbl=intel_backlight\npid={_dead_pid()}\n")
+    r = vd.call("panel-restore")
+    assert r.returncode == 0, r.stderr
+    first = (vd.log / "helper.log").read_text().splitlines()[0]
+    assert first == "connector card0-eDP-1 on"
+
+
+def test_falls_back_to_plain_name_and_named_backlight_first(vd):
+    # helper that only knows the plain spelling
+    _exe(vd.helper, FAKE_HELPER.replace('case "$2" in card*-*) d="$VD_DRM_ROOT/$2" ;;', 'case "$2" in card*-*) exit 1 ;;'))
+    vd.state.write_text(f"drm=card0-eDP-1\nbl=intel_backlight\npid={_dead_pid()}\n")
+    r = vd.call("panel-restore")
+    assert r.returncode == 0, r.stderr
+    lines = (vd.log / "helper.log").read_text().splitlines()
+    assert lines[:2] == ["connector card0-eDP-1 on", "connector eDP-1 on"]
+    assert "backlight intel_backlight 0" in lines

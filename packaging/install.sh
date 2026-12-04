@@ -584,15 +584,17 @@ install_display_privilege() {
     # grant was correct on the machine it was written on and silently useless everywhere
     # else - solo mode would fail with no error because the permit named a connector
     # that did not exist.
-    local connectors=()
-    local status name
+    local connectors=() qualified=()
+    local status name full
     for status in "${DRM_ROOT}"/card*-*/status; do
         [[ -e "${status}" ]] || continue
         name="${status%/status}"
-        name="${name##*/}"
-        name="${name#card*-}"
+        full="${name##*/}"
+        name="${full#card*-}"
         [[ "${name}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || continue
         connectors+=("${name}")
+        # Card-qualified form: the only unambiguous one on hybrid-GPU laptops.
+        [[ "${full}" =~ ^card[0-9]+-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] && qualified+=("${full}")
     done
     # One entry per connector even when a card exposes duplicates.
     if [[ ${#connectors[@]} -gt 0 ]]; then
@@ -611,7 +613,15 @@ install_display_privilege() {
         backlights+=("${bl_name}")
     done
 
+    if [[ ${#qualified[@]} -gt 0 ]]; then
+        mapfile -t qualified < <(printf '%s\n' "${qualified[@]}" | sort -u)
+    fi
+
     local -a specs=()
+    for name in "${qualified[@]}"; do
+        specs+=("${HELPER_FILE} connector ${name} on")
+        specs+=("${HELPER_FILE} connector ${name} off")
+    done
     for name in "${connectors[@]}"; do
         specs+=("${HELPER_FILE} connector ${name} on")
         specs+=("${HELPER_FILE} connector ${name} off")

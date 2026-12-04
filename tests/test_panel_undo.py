@@ -87,3 +87,15 @@ def test_failed_solo_write_reports_and_keeps_panel_recoverable(sysfs, monkeypatc
     assert not ctl._apply_panel_ops(connectors.plan_solo("eDP-1"))
     assert "did not change" in ctl.last_error
     assert (sysfs.drm / "status").read_text().strip() == "connected"
+
+
+def test_restore_tries_card_qualified_name_first(sysfs):
+    connectors.record_undo("eDP-1")
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(list(argv))
+        return fake_run(sysfs)(argv, **kw)
+
+    ok, _ = connectors.restore_panel(runner=run)
+    assert ok and calls[0][-2:] == ["card0-eDP-1", "on"]
