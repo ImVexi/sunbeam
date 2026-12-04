@@ -24,6 +24,11 @@ DEFAULT_ADDRESS = "10.42.0.1"
 DFS_CHANNELS_5GHZ = set(range(52, 65)) | set(range(100, 145))
 
 
+def _private_base() -> Optional[str]:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    return runtime if runtime and os.path.isdir(runtime) and os.access(runtime, os.W_OK) else None
+
+
 def _is_wireless(name: str) -> bool:
     base = f"/sys/class/net/{name}"
     return os.path.exists(f"{base}/wireless") or os.path.exists(f"{base}/phy80211")
@@ -60,6 +65,34 @@ def free_ap_interface() -> str:
         if not os.path.exists(f"/sys/class/net/{candidate}"):
             return candidate
     return AP_INTERFACE
+
+
+def validate_ssid(ssid: str) -> str:
+    """Return the cleaned SSID or raise. Control characters would inject hostapd directives."""
+    if not isinstance(ssid, str):
+        raise SharedApError("hotspot name must be text")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in ssid):
+        raise SharedApError("hotspot name must not contain control characters")
+    ssid = ssid.strip()
+    if not ssid:
+        raise SharedApError("hotspot needs a name")
+    if len(ssid.encode("utf-8")) > 32:
+        raise SharedApError("hotspot name must be at most 32 bytes")
+    return ssid
+
+
+def validate_passphrase(password: str) -> str:
+    """WPA2 passphrase: 8-63 printable ASCII characters, or exactly 64 hex digits."""
+    if not isinstance(password, str):
+        raise SharedApError("hotspot password must be text")
+    if re.fullmatch(r"[0-9A-Fa-f]{64}", password):
+        return password
+    if not 8 <= len(password) <= 63:
+        raise SharedApError("hotspot password must be 8-63 characters (or 64 hex digits)")
+    if not all(0x20 <= ord(ch) <= 0x7E for ch in password):
+        raise SharedApError("hotspot password must be printable ASCII with no control characters")
+    return password
+
 
 Runner = Callable[[Sequence[str], int], "tuple[int, str, str]"]
 
@@ -146,10 +179,8 @@ class SharedAp:
     # -- lifecycle -----------------------------------------------------------
 
     def start(self, ssid: str, password: str) -> SharedApStatus:
-        if len(password) < 8:
-            raise SharedApError("hotspot password must be at least 8 characters")
-        if not ssid.strip():
-            raise SharedApError("hotspot needs a name")
+        ssid = validate_ssid(ssid)
+        validate_passphrase(password)
 
         channel, band = self.uplink_channel()
         if is_dfs(channel):
@@ -257,9 +288,15 @@ class SharedAp:
 
     def _write(self, path: str, content: str) -> None:
         """/run belongs to root, so stage the file then install it with the right mode."""
+        import shutil
         import tempfile
 
-        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False, encoding="utf-8") as handle:
-            handle.write(content)
-            staged = handle.name
-        self._sudo(["install", "-m", "600", staged, path])
+        staging = tempfile.mkdtemp(prefix="sunbeam-ap-", dir=_private_base())  # mode 0700
+        try:
+            staged = os.path.join(staging, os.path.basename(path))
+            fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(content)
+            self._sudo(["install", "-m", "600", staged, path])
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)

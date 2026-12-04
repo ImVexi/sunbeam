@@ -149,3 +149,47 @@ def test_access_point_does_not_assume_wlan0_or_a_free_ap0(monkeypatch):
 
     assert shared_ap.default_uplink() == "wlp3s0"
     assert shared_ap.free_ap_interface() == "ap1"
+
+
+# -- config injection / staging ----------------------------------------------
+
+
+@pytest.mark.parametrize("ssid,password", [
+    ("x\nctrl_interface=/tmp/x", "correct-horse"),
+    ("ok", "correct-horse\nbss=evil"),
+    ("ok", "correct\rhorse"),
+    ("a" * 33, "correct-horse"),
+    ("ok", "p" * 64),
+    ("ok", "pass\x00word1"),
+    ("ok", "pässwörd-long"),
+])
+def test_start_rejects_injection_and_bad_lengths(ssid, password):
+    runner = FakeRunner()
+    with pytest.raises(SharedApError):
+        SharedAp(runner=runner).start(ssid, password)
+    assert not any("hostapd" in c for c in runner.calls)
+
+
+def test_start_accepts_64_hex_psk_and_unicode_ssid():
+    runner = FakeRunner()
+    SharedAp(runner=runner).start("Café", "ab" * 32)
+
+
+def test_staged_config_is_private_and_removed(monkeypatch, tmp_path):
+    import os, stat
+    seen = {}
+
+    def runner(argv, timeout=30):
+        if argv[:3] == ["sudo", "-n", "install"]:
+            st = os.stat(argv[-2])
+            seen.setdefault("mode", stat.S_IMODE(st.st_mode))
+            seen.setdefault("dirmode", stat.S_IMODE(os.stat(os.path.dirname(argv[-2])).st_mode))
+            seen.setdefault("paths", []).append(argv[-2])
+        if argv[-1] == "info" and "iw" in argv:
+            return 0, INFO_5GHZ_CLEAN, ""
+        return 0, "", ""
+
+    SharedAp(runner=runner).start("Sunbeam", "correct-horse")
+    assert seen["mode"] == 0o600
+    assert seen["dirmode"] == 0o700
+    assert not any(os.path.exists(p) for p in seen["paths"])
