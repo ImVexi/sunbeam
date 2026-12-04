@@ -28,6 +28,14 @@ class SunshineConfig:
 # the question — the daemon is running whenever the machine is.
 STREAM_PORTS = (47984, 47989, 48010)
 
+# Encoder names Sunshine logs across vendors: VAAPI, NVENC, AMD (AMF/VCE), QSV and
+# the software fallbacks. The log line is "Found encoder hevc_nvenc" and friends.
+ENCODER_RE = re.compile(
+    r"\b((?:h264|hevc|h265|av1)_(?:vaapi|nvenc|amdvce|amf|qsv|software)"
+    r"|lib(?:x264|x265|svtav1|aom-av1))\b",
+    re.IGNORECASE,
+)
+
 
 def active_stream_peer() -> Optional[str]:
     """Peer address of a client mid-session, '' when nobody is connected.
@@ -254,11 +262,11 @@ class SunshineManager:
                 
                 line_lower = line.lower()
                 
-                # Look for encoder lines: hevc_vaapi, h264_vaapi
-                if 'hevc_vaapi' in line_lower:
-                    entry.encoder = 'hevc_vaapi'
-                elif 'h264_vaapi' in line_lower:
-                    entry.encoder = 'h264_vaapi'
+                # Look for encoder lines from any vendor, e.g. hevc_vaapi,
+                # h264_nvenc, hevc_amdvce, hevc_qsv or libx264.
+                encoder_match = ENCODER_RE.search(line)
+                if encoder_match:
+                    entry.encoder = encoder_match.group(1).lower()
                 
                 # Look for stream resolution
                 res_match = re.search(r'(\d{3,4}x\d{3,4})', line)

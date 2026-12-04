@@ -263,9 +263,7 @@ def test_stream_state_is_unknown_when_nothing_can_answer(tmp_path, monkeypatch):
 
 
 def test_leftover_check_refuses_an_unknown_stream_state(tmp_path, monkeypatch):
-    from types import SimpleNamespace
 
-    from app.core.service import AppService
 
     service = _service_with_sunshine(tmp_path, running=False)
     monkeypatch.setattr(service, "stream_running", lambda: None)

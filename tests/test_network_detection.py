@@ -1,6 +1,5 @@
 """Detection and planning against mocked hardware, including the awkward machines."""
 
-import pytest
 
 from app.core import clientpath, netcaps
 

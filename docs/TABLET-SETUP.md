@@ -299,8 +299,9 @@ Setup, in order:
    from KWin's saved config.
 2. Sunshine: `capture = kwin` and `output_name = Virtual-Monitor`.
    `capture = portal`, `kms` and `virtual` all fail here; `kwin` is the KWin screencast backend.
-3. Extended: virtual output positioned to the left of the panel, panel stays primary.
-   Solo: panel disabled — guarded by a 90 s timer that re-enables it unless a hold file exists.
+3. Extended: panel stays primary at the origin and the virtual output is placed at the panel's
+   reported width. Solo: the internal connector is switched off at DRM level first, then the
+   desktop moves to the virtual output.
 
 Measured behaviour of the virtual output (2026-11-30, Plasma 6.8.3, Intel Arc 130V):
 
@@ -337,13 +338,14 @@ actually asked for. A manual size (`vdisplay res`) sets `manual=1` and takes pri
   change. Extended is therefore: panel primary at the origin, iPad immediately to its right.
 - One position change per pass. Sending `position.0,0` and then the real offset in quick succession
   makes KWin drop the second one **without an error** — read the geometry back and retry.
-- Solo mode needs the priority change and the disable in the **same** `kscreen-doctor` call, or the
-  panel stays lit and the command reports nothing.
+- Solo mode needs the connector off the bus **before** the desktop is moved, or the panel keeps
+  priority 1 and the position change is refused.
 - The only trustworthy check of the layout is the desktop bounding box from a screenshot:
   panel only = `1920x1200`, extended = `4280x1640`, iPad only = `2360x1640`. `kscreen-doctor -o` will
   happily print "enabled" for an output that contributes nothing to the desktop.
-- Solo mode arms a 120 s guard: if no stream claims the desktop (`vd-guard-hold`), the panel is
-  re-enabled automatically. It refuses to run at all without `VDISPLAY_ALLOW_PANEL_OFF=1`.
+- Recovery is the guard timer: `vdisplay reconcile` runs every 5 seconds and restores the panel
+  only when no client is streaming. `vd-guard-hold` marks a live session; `vd-panel.state`
+  records the connector and backlight to restore.
 
 ## Solo mode, the mechanism that actually works
 

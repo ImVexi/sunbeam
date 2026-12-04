@@ -5,7 +5,6 @@ nothing, so the assertions are about *which* output is targeted and *what order*
 writes happen in - the two places that failure hid.
 """
 
-import textwrap
 from pathlib import Path
 
 import pytest

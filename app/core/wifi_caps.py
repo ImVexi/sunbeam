@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List, Optional, Dict, Tuple, Set, Any
+from typing import List, Optional, Dict, Set, Any
 
 
 # ============================================================================
@@ -184,8 +184,9 @@ def parse_iw_list(text: Optional[str]) -> Dict[str, Any]:
     # VHT Capabilities block
     vht_cap_re = re.compile(r"VHT Capabilities")
     # Interface combinations: `* #{ managed, P2P-client } <= 2, #{ AP } <= 1, #channels <= N`
-    ap_combo_re = re.compile(r"#{\\s*AP\\s*}\\s*<=\\s*(\\d+)")
-    channels_limit_re = re.compile(r"#channels\\s*<=\\s*(\\d+)")
+    # Parsed but not yet consumed; kept so the pattern is not lost.
+    ap_combo_re = re.compile(r"#{\\s*AP\\s*}\\s*<=\\s*(\\d+)")  # noqa: F841
+    channels_limit_re = re.compile(r"#channels\\s*<=\\s*(\\d+)")  # noqa: F841
     
     for line in lines:
         # Detect Band N: marker
@@ -287,10 +288,12 @@ def parse_iw_list(text: Optional[str]) -> Dict[str, Any]:
                     inferred_band = Band.BAND_60GHZ
             
             # Parse flags
-            disabled = "disabled" in flags_str.lower()
+            # TODO: FrequencyInfo.disabled is hardcoded False below; these stay parsed
+            # until the UI actually filters on them.
+            disabled = "disabled" in flags_str.lower()  # noqa: F841
             dfs = "radar detection" in flags_str.lower() or "dfs" in flags_str.lower()
-            no_ir = "no ir" in flags_str.lower()
-            passive_scan = "passive scanning" in flags_str.lower()
+            no_ir = "no ir" in flags_str.lower()  # noqa: F841
+            passive_scan = "passive scanning" in flags_str.lower()  # noqa: F841
             
             # Disabled channels are kept and flagged: the UI greys them out with a reason
             # instead of pretending the radio has no such channel.

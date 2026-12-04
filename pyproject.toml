@@ -19,6 +19,7 @@ test = ["pytest>=7.0.0", "pytest-asyncio>=0.23", "pytest-timeout>=2.1"]
 
 [project.scripts]
 sunbeam = "app.main:main"
+sunbeam-doctor = "app.core.doctor:main"
 
 [tool.setuptools]
 # The application is a flat package tree under app/; QML is data, not source, so it
@@ -32,4 +33,4 @@ packages = [
 ]
 
 [tool.setuptools.package-data]
-app = ["*.qml", "qml/*.qml", "qml/components/*.qml", "qml/pages/*.qml", "web/*.html", "web/*.css", "web/*.js", "web/*.md"]
+app = ["*.qml", "qml/*.qml", "qml/components/*.qml", "qml/pages/*.qml", "web/*.html", "web/*.css", "web/*.js", "web/js/*.js", "web/js/pages/*.js", "web/*.md", "web/*.svg", "web/*.json", "web/*.webmanifest", "web/icons/*.png"]

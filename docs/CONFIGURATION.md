@@ -1,85 +1,49 @@
-# Configuration Files
+# Configuration
 
-The app reads and writes configuration files in two directories:
+Sunbeam keeps user configuration in `~/.config/sunbeam`, display configuration in
+`~/.config/sunshine`, cached data in `~/.cache/sunbeam`, and state in
+`~/.local/share/sunbeam`. `$XDG_CONFIG_HOME` is honoured by the files the app writes
+through `main.py` and `vdisplay.py`; `vdisplay` honours it for its own files too.
 
-- `~/.config/sunbeam` — user settings and state
-- `~/.local/share/sunbeam` — cached data
+Files are JSON or `key=value`. Most are written by the app; edit only the ones marked
+safe below, with the app stopped.
 
-All files are JSON or plaintext key=value. The app will create them if they do not exist.
+## `~/.config/sunbeam/`
 
-## Configuration Files
+### `display.conf`
 
-### `~/.config/sunbeam/display.conf`
-
-**Purpose:** Remembers which display connector solo mode switches off.
-
-**Format:** Plaintext key=value
-
-**Example:**
+Which connector solo mode switches off.
 
 ```
 target=eDP-1
 ```
 
-**Keys:**
-
 | Key | Value | Notes |
-|-----|-------|-------|
-| `target` | connector name or empty | Empty means auto-detect (use the internal panel). Name must match a connector under `/sys/class/drm/card*-*/`. |
+|---|---|---|
+| `target` | connector name, or empty | Empty means auto-detect. The UI writes this when you pick a target. |
 
-**Edit by hand?** Yes, safe to edit.
+Safe to edit. Names must exist under `/sys/class/drm` when the helper runs.
 
----
+### `hotspot.json`
 
-### `~/.config/sunbeam/hotspot.json`
+A saved hotspot preference read when the desktop hotspot card is built. It is not
+the file the service applies, and current UI changes are written to `network.json`;
+this file may be absent.
 
-**Purpose:** Saves access point settings between app restarts.
+| Key | Type | Values |
+|---|---|---|
+| `band` | string | band label saved by the hotspot card, such as `5GHz` |
+| `channel` | integer | 0 (automatic) or a channel number |
+| `width` | integer | 20, 40, 80, 160 |
+| `security` | string | security mode name, such as `WPA3` |
+| `hiddenSSID` | boolean | hide the network name |
+| `txPower` | integer | requested transmit power in dBm |
 
-**Format:** JSON object
+Safe to edit while the app is stopped.
 
-**Example:**
+### `hotspot-auto.json`
 
-```json
-{
-  "mode": "dedicated",
-  "ssid": "Sunbeam",
-  "password": "change-this",
-  "security": "wpa2wpa3",
-  "band": "5",
-  "channel": 0,
-  "width": 0,
-  "hidden": false,
-  "autostart": false,
-  "preferred": "auto"
-}
-```
-
-**Keys:**
-
-| Key | Type | Values | Notes |
-|-----|------|--------|-------|
-| `mode` | string | `"off"`, `"shared"`, `"dedicated"` | Access point off, sharing an existing connection, or its own network |
-| `ssid` | string | any | Network name broadcast by the access point |
-| `password` | string | 8 characters or more | Required for WPA2/WPA3 |
-| `security` | string | `"wpa2"`, `"wpa3"`, `"wpa2wpa3"` | WPA3 sets PMF to required; the WPA2 profile uses PMF optional |
-| `band` | string | `"auto"`, `"2.4"`, `"5"`, `"6"` | Band for the access point |
-| `channel` | integer | 0 or a channel number | 0 means automatic |
-| `width` | integer | 0, 20, 40, 80, 160 | 0 means automatic; 160 needs DFS channels and is normally narrowed by the driver |
-| `hidden` | boolean | `true`, `false` | Hide the network name |
-| `autostart` | boolean | `true`, `false` | Start the access point when the app starts |
-| `preferred` | string | `"auto"` or a transport kind | Which link the client should use when several are up |
-
-**Edit by hand?** Yes, safe to edit while the app is stopped. The app rewrites the file when settings change in the panel.
-
----
-
-### `~/.config/sunbeam/hotspot-auto.json`
-
-**Purpose:** Caches the last automatic channel selection (read-only; do not edit).
-
-**Format:** JSON object
-
-**Example:**
+The last automatic channel choice, so it survives a restart.
 
 ```json
 {
@@ -89,294 +53,279 @@ target=eDP-1
 }
 ```
 
-**Edit by hand?** No. Delete it to force a rescan on the next hotspot start.
+Read-only. Delete it to force a new scan on the next hotspot start.
 
----
+### `network.json`
 
-### `~/.config/sunbeam/network.json`
+The hotspot configuration the service applies, including SSID and password. Written
+with mode `0600`.
 
-**Purpose:** Stores network preferences and connection history.
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `mode` | string | `"off"` | `off`, `shared`, or `dedicated` |
+| `ssid` | string | `"Sunbeam"` | network name |
+| `password` | string | empty | WPA passphrase |
+| `security` | string | `"wpa2wpa3"` | `wpa2`, `wpa3`, or `wpa2wpa3` |
+| `band` | string | `"auto"` | `auto`, `2.4`, `5`, `6` |
+| `channel` | integer | 0 | 0 is automatic |
+| `width` | integer | 0 | 0 is automatic |
+| `hidden` | boolean | false | hide the SSID |
+| `autostart` | boolean | false | start the hotspot when the service starts |
+| `preferred` | string | `"auto"` | `auto`, `usb`, `ethernet`, `wifi`, or `hotspot` |
 
-**Format:** JSON object
+Managed by the app. Editing it by hand is possible but the next UI change overwrites it.
 
-**Edit by hand?** No. Managed by the app.
+### `settings.json`
 
----
+App preferences:
 
-### `~/.config/sunbeam/settings.json`
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `touch_profile` | boolean | false | apply the touch profile in iPad-only mode |
+| `auto_pair` | boolean | true | let trusted links pair without a code |
+| `touch_keyboard` | boolean | false | enable the on-screen keyboard option |
+| `uplinks` | object | defaults | uplink selection and NAT settings |
+| `uplink_apply_enabled` | boolean | false | allow the app to apply NAT rules |
 
-**Purpose:** Stores miscellaneous app settings.
+Managed by the app.
 
-**Format:** JSON object
+### `remote.json`
 
-**Edit by hand?** No. Managed by the app.
+Web panel bind settings. Created on first start.
 
----
+```json
+{"enabled": true, "host": "0.0.0.0", "port": 8787}
+```
 
-### `~/.config/sunbeam/remote.json`
+Changing `host` or `port` takes effect on the next start.
 
-**Purpose:** Web panel bind settings and whether it is enabled.
+### `remote-clients.json`
 
-**Format:** JSON object
-
-**Edit by hand?** No.
-
----
-
-### `~/.config/sunbeam/remote-clients.json`
-
-**Purpose:** Registered devices that have paired with the web panel.
-
-**Format:** JSON array of client objects
-
-**Example:**
+Paired web-panel clients. Contains a SHA-256 hash of each token, never the token.
 
 ```json
 [
   {
-    "id": "abc123def456",
-    "name": "iPad Pro",
-    "token_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "paired_at": "2024-01-15T10:30:00Z",
-    "last_seen": "2024-01-15T14:22:35Z"
+    "id": "0f3c…",
+    "name": "iPad",
+    "token_sha256": "…",
+    "created_at": 1765000000.0,
+    "last_seen": 1765000100.0,
+    "auto_pair": true,
+    "link": "usb"
   }
 ]
 ```
 
-**To revoke a client:** Delete the entry with matching ID or use the app's Settings panel.
+Revoke from the app; do not hand-edit while the server is running.
 
-**Edit by hand?** No. Use the app to revoke clients.
+### `audit.log`
 
----
+One JSON object per line, with `at`, `actor`, `action`, and a size-limited `detail`.
+Append-only. Delete it to start a new log.
 
-### `~/.config/sunbeam/audit.log`
+### `gestures.json`
 
-**Purpose:** Audit log of commands executed via the web panel (optional).
+Gesture bindings from the gesture editor.
 
-**Format:** Plaintext, one line per event
-
-**Example:**
-
-```
-2024-01-15 10:30:15 iPad Pro executed stream.start
-2024-01-15 14:22:35 iPad Pro executed display.mode (payload: {"mode": "only"})
+```json
+{"bindings": [{"name": "Desktop", "zone": "center", "fingers": 4, "action": "show_desktop"}]}
 ```
 
-**Edit by hand?** No. Append-only. Delete to start fresh.
+The bindings are stored and validated; no host-side touch listener fires them yet.
 
----
+### `profiles.json`
 
-### `~/.config/sunshine/vdisplay.conf`
+Per-device touch and ergonomics profiles. Managed by the app.
 
-**Purpose:** Virtual display configuration (resolution, layout, comfort scale).
+### `automation.json`
 
-**Format:** Plaintext key=value
+Hotspot automation rules (`lan_lost`, `lan_back`, `schedule`, `while_streaming`).
+Managed by the app.
 
-**Example:**
+### `theme.conf` and `themes/`
+
+`theme.conf` holds the selected theme id (`system` by default). `themes/*.json`
+holds user themes. The app creates the directory on request.
+
+### `sunshine-web.json`
+
+Sunshine web username and password used by the pairing helper, stored in plain text
+with mode `0600`. Managed by the app when you enter Sunshine credentials.
+
+## `~/.config/sunshine/`
+
+### `vdisplay.conf`
+
+Virtual output geometry and layout. Written by `vdisplay`; the app also writes
+`manual` when you choose "Match this device".
 
 ```
-width=1920
-height=1080
+width=2360
+height=1640
 scale=1
 mode=extended
-manual=1
+manual=0
 ui_scale=1.75
 ```
 
-**Keys:**
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `width`, `height` | integer | none | last applied pixel size |
+| `scale` | float | 1 | comfort scale for the laptop panel |
+| `mode` | string | `extended` | `extended`, `only`, or `mirror` |
+| `manual` | 0/1 | 0 | 1 pins `width`/`height`; 0 follows `SUNSHINE_CLIENT_WIDTH`/`HEIGHT` |
+| `ui_scale` | float | 1.75 | scale for desktop streaming; games use `vdisplay start` at scale 1 |
+| `custom_<name>` | `WxH` | none | saved via `vdisplay custom <name> <WxH>` |
+| `kde_profile` | string | none | KDE colour/theme profile applied in solo mode |
 
-| Key | Type | Values | Default | Notes |
-|-----|------|--------|---------|-------|
-| `width` | integer | 800–7680 | (required) | Resolution width in pixels |
-| `height` | integer | 600–4320 | (required) | Resolution height in pixels |
-| `scale` | float | 0.5–3.0 | `1` | Comfort scale for the laptop panel (not the virtual output). Set via `vdisplay ui <scale>`. |
-| `mode` | string | `"extended"`, `"only"`, `"mirror"` | `"extended"` | Display layout: laptop + iPad side-by-side, iPad only (panel off), or mirror. |
-| `manual` | integer | `0`, `1` | `0` | If `1`, use the saved width/height. If `0`, follow the connecting client's resolution. |
-| `ui_scale` | float | 0.5–3.0 | `1.75` | Comfort scale for the virtual output in solo mode (games render at scale 1; this only affects UI readability). |
-| `custom_<name>` | string | `WxH` | (none) | Custom resolution preset, e.g., `custom_mysize=2560x1440` |
-| `kde_profile` | string | profile name | (none) | KDE profile to apply when entering solo mode (optional) |
+Safe to edit. Changes apply on the next stream or the next `vdisplay` command.
 
-**Edit by hand?** Yes, safe to edit. Changes take effect on the next stream.
+### `vd-panel.state`
 
----
+The undo record for a dark panel:
 
-### `~/.cache/sunbeam/`
-
-**Purpose:** Runtime cache (do not edit).
-
-**Files:**
-
-- `telemetry/` — cached sensor readings
-- Other transient files
-
-**Edit by hand?** No. Delete to clear cache.
-
----
-
-## Hotspot Settings Reference
-
-### "Automatic" Resolution
-
-When band and/or channel are set to automatic (channel 0 or width 0), the app resolves them as follows:
-
-**Static defaults (no scan):**
-
-| Band | Channel | Width |
-|------|---------|-------|
-| 2.4 GHz | 6 | 20 MHz |
-| 5 GHz | 36 | 80 MHz |
-| 6 GHz | 5 | 80 MHz |
-
-**With scan data:** The app scans nearby access points and chooses a channel with the least interference, subject to regulatory constraints.
-
-**How to control:**
-
-- Set `channel: 0, width: 0` in `hotspot.json` to use static defaults.
-- Set `channel: 36, width: 0` to fix the channel and auto-choose width.
-- Set `channel: 36, width: 80` to fix both.
-
-### Security Modes
-
-| Mode | Key | Compatibility | Notes |
-|------|-----|---------------|-------|
-| WPA2 | `"wpa2"` | Broad (older devices) | PSK only |
-| WPA3 | `"wpa3"` | Modern only (iPad 11+) | SAE, more secure |
-| WPA2/WPA3 | `"wpa2wpa3"` | All | Fallback to WPA2 if client does not support WPA3 |
-
-iPad Air M1 supports all three. For older devices, use WPA2.
-
-### Channel Width Selection
-
-| Band | Available | Notes |
-|------|-----------|-------|
-| 2.4 GHz | 20 MHz, 40 MHz | 40 MHz may cause interference; 20 MHz is safest. |
-| 5 GHz | 20 MHz, 40 MHz, 80 MHz, 160 MHz | 80 MHz is a good balance; 160 MHz requires DFS or specific channels. |
-| 6 GHz | 20 MHz, 40 MHz, 80 MHz, 160 MHz | Mostly uncontested; 80 MHz is recommended. |
-
----
-
-## Display Configuration Reference
-
-### Display Modes
-
-**Extended:** Laptop panel and iPad side-by-side. Panel stays on, virtual output to the right.
-
-**Only (Solo):** iPad fills the screen. Laptop panel turns off; desktop lives on the virtual output only.
-
-**Mirror:** Both show the same thing (not commonly used).
-
-### Switching to a Mode
-
-```bash
-~/.local/bin/vdisplay mode extended
-~/.local/bin/vdisplay mode only
-~/.local/bin/vdisplay mode mirror
+```
+drm=card0-eDP-1
+bl=intel_backlight
 ```
 
-The layout is remembered in `~/.config/sunshine/vdisplay.conf` as `mode=<name>`.
+`vdisplay` writes it before switching the panel off and deletes it only after the
+panel reads back on. If the laptop is dark, this file names what to restore. See
+[RECOVERY.md](RECOVERY.md).
 
-### Applying a Resolution
+### Guard and runtime marker files
+
+| File | Purpose |
+|---|---|
+| `vd-guard-hold` | a session owns the desktop; the guard must not restore the panel |
+| `vd-started-at` | epoch seconds of the last prep |
+| `vd-orphan.since` | when the virtual output was first seen without a stream |
+| `vd-gone.since` | when the client was first seen missing |
+| `vdisplay.log` | timestamped log of `vdisplay` actions, rotation at 256 KiB |
+| `vdisplay.lock` | `flock` serialising prep, stop, and guard |
+
+Do not edit or create these by hand unless a recovery step says to.
+
+### `sunshine.conf`, `sunshine.log`, `sunshine_state.json`
+
+Sunshine's own configuration, log, and pairing state. `sunshine.conf` is the file the
+Streaming page edits and where `capture` and `output_name` live. The status reader
+also checks a legacy `config.conf` if one exists. The streaming server owns the rest.
+
+## `~/.local/share/sunbeam/`
+
+| Path | Contents |
+|---|---|
+| `venv/` | application environment |
+| `src/` | staged source used by an editable install |
+| `touch-profile.json` | KDE touch settings applied while solo mode is active |
+| `touch-profile-baseline.json` | pristine values, written once |
+| `ipad-crashes/` | crash reports copied from the iPad |
+| `telemetry.csv` | CSV export from the telemetry page |
+
+## `~/.cache/sunbeam/`
+
+| Path | Contents |
+|---|---|
+| `environment.json` | last environment probe |
+| `telemetry/` | transient telemetry data |
+
+Safe to delete; it is rebuilt.
+
+## Runtime files
+
+| Path | Owner | Contents |
+|---|---|---|
+| `$XDG_RUNTIME_DIR/sunbeam-shared-ap.json` | user | state needed to undo a shared access point |
+| `/run/sunbeam/hostapd.conf`, `dnsmasq.conf` | root | shared-access-point configuration, mode 0600 |
+| `/run/sunbeam/hostapd.pid` | root | hostapd pid |
+| `/run/sunbeam-firewall.lock` | root | serialises firewall changes |
+| `/etc/sunbeam/firewall.conf` | root | optional `SSH_ALLOW=<address or CIDR>` for the firewall script |
+
+The shared-access-point state is what `reconcile_stale()` uses at startup to remove an
+access point left by a crash. Deleting it by hand loses the automatic cleanup; use the
+commands in [RECOVERY.md](RECOVERY.md) instead.
+
+## Environment variables
+
+| Variable | Read by | Effect |
+|---|---|---|
+| `SUNBEAM_ALLOWED_HOSTS` | `app/core/remote.py` | comma-separated extra names allowed in the web panel's `Host` header |
+| `SUNBEAM_MDNS_NAME` | `app/core/remote_runtime.py` | name advertised and accepted as a host name; defaults to `<hostname>.local` |
+| `SUNBEAM_MDNS` | `app/core/service.py` | display-only mDNS name shown in the app; falls back to `<hostname>.local` |
+| `SUNBEAM_DATA` | `apple.py`, `touch_profile.py` | data directory; default `~/.local/share/sunbeam` |
+| `SUNBEAM_PAGE` | `app/main.py` | start page index, clamped to 0–7 (for example `3` opens Pairing) |
+| `VDISPLAY_SCRIPT` | `app/core/vdisplay.py` | path to the `vdisplay` script instead of `shutil.which("vdisplay")` |
+| `SUNSHINE_CLIENT_WIDTH`, `SUNSHINE_CLIENT_HEIGHT`, `SUNSHINE_CLIENT_FPS` | `vdisplay` | client size exported by Sunshine to its prep command |
+| `WAYLAND_DISPLAY` | `vdisplay`, `touch_profile.py`, `environment.py` | compositor socket; `vdisplay` falls back to `wayland-1` |
+| `DBUS_SESSION_BUS_ADDRESS` | `touch_profile.py` | session bus used to apply KDE settings |
+| `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` | both | standard base directories |
+
+`vdisplay` also accepts these tuning variables, all optional:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `VD_CANVAS_SCALE` | 1 | scale applied to the virtual output during creation |
+| `VD_FORCE_TEARDOWN` | 0 | `1` lets `vdisplay stop` tear down while a client is streaming |
+| `VD_START_WINDOW` | 20 | seconds after a prep during which `stop` refuses to run |
+| `VD_GRACE` | 45 | seconds a session may be absent before reconcile acts |
+| `VD_CLIENT_GONE` | 5 | seconds the client must be missing on every transport |
+| `VD_ORPHAN_SETTLE` | 15 | seconds an output must look orphaned before removal |
+| `VD_RECONCILE_TEARDOWN` | 0 | `1` lets reconcile remove an output while Sunshine runs |
+| `VDISPLAY_ALLOW_PANEL_OFF` | unset | set internally by `vdisplay start` in solo mode |
+
+The unmerged installer/display branch adds `SUNBEAM_BACKLIGHT_ROOT`,
+`SUNBEAM_DISPLAY_PRIV`, `VD_DRM_ROOT`, `VD_BACKLIGHT_ROOT`, and `VD_PRIV_DEFAULTS`
+(mostly test hooks). They do not exist on this branch.
+
+## Web panel
+
+The panel is served over plain HTTP by aiohttp on `0.0.0.0:8787` by default. There is
+no TLS. Open `http://<address>:8787`; `https://` will not connect.
+
+Authentication:
+
+- Pair with the six-digit code shown in the desktop app. Codes are valid for
+  10 minutes and are rotated on use and after repeated failures.
+- On a link Sunbeam owns — USB tether, direct Ethernet, or its own hotspot — the panel
+  may pair automatically (`auto_pair` in `settings.json`, default on).
+- The browser receives a token and stores it as the `ib_session` cookie; the server
+  stores only `sha256(token)`.
+
+Requests are rejected with 403 when the `Host` header is not an IP literal,
+`localhost`, the machine's hostname, the mDNS name, or an entry in
+`SUNBEAM_ALLOWED_HOSTS`. State-changing requests and the websocket upgrade must also
+have a matching `Origin` when the browser sends one. If you reach the panel through
+another name, add it:
 
 ```bash
-~/.local/bin/vdisplay res 1920x1080
-~/.local/bin/vdisplay preset ipad    # 2360x1640
-~/.local/bin/vdisplay preset 1080p   # 1920x1080
-~/.local/bin/vdisplay preset 1440p   # 2560x1440
-~/.local/bin/vdisplay preset 4k      # 3840x2160
+SUNBEAM_ALLOWED_HOSTS=ipad.local sunbeam
 ```
 
-The resolution is saved to `~/.config/sunshine/vdisplay.conf` as `width=<w> height=<h>`.
+Set it in the systemd unit or desktop launcher to make it persistent.
 
----
+### API
 
-## Web Panel Configuration
+All routes except pairing require `Authorization: Bearer <token>` or the cookie.
 
-### Access
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/state` | current state snapshot |
+| `GET` | `/api/commands` | command names and payload schemas |
+| `POST` | `/api/command` | `{"name": "...", "payload": {...}}` |
+| `GET` | `/api/clients` | paired clients |
+| `POST` | `/api/clients/prune` | forget long-gone clients |
+| `POST` | `/api/revoke` | `{"id": "..."}` |
+| `GET` | `/api/audit?limit=50` | audit log |
+| `GET` | `/api/link` | link this client is measured over |
+| `GET` | `/api/ipad/log?lines=120` | tail of a device log |
+| `GET` | `/api/speed/ping`, `/api/speed/down`, `POST /api/speed/up` | speed test |
+| `POST` | `/api/pair` | pair with a code |
+| `POST` | `/api/pair/auto` | pair on a trusted link |
+| `POST` | `/api/pair/code` | rotate the code (loopback or authenticated) |
+| `GET` | `/api/pair/code` | current code (loopback only) |
+| `GET` | `/ws` | websocket state stream |
 
-The web panel listens on `https://localhost:8787` by default.
-
-Authorized access requires either:
-
-1. **Bearer token:** `Authorization: Bearer <token>` header
-2. **Session cookie:** Automatic after pairing
-
-### Pairing
-
-**Initial pairing:**
-
-1. Find the 6-digit pairing code in the desktop app (Settings → Remote).
-2. Open `https://localhost:8787` in a browser.
-3. Enter the code.
-4. Browser receives a persistent token (stored as a cookie).
-
-**Pairing code validity:** 10 minutes. A new code is minted each time the server restarts.
-
-**Token storage:** Browser stores the token in a session or persistent cookie. The server stores only `sha256(token)`, never the token itself.
-
-### Adding a Remote Client
-
-A client must pair with the app to get access. There is no way to pre-authorize a device without first pairing it.
-
-### Revoking a Client
-
-**Via the app:**
-
-1. Open Settings → Remote.
-2. Find the device in the client list.
-3. Click "Revoke".
-
-**Via configuration:**
-
-Edit `~/.config/sunbeam/remote-clients.json` and delete the entry with the client's ID. Then restart the app.
-
-**Via command line:**
-
-```bash
-# List connected clients
-curl -H "Authorization: Bearer <token>" https://localhost:8787/api/clients
-
-# Revoke by ID
-curl -X POST -H "Authorization: Bearer <token>" \
-  -H "Content-Type: application/json" \
-  -d '{"id":"<client_id>"}' \
-  https://localhost:8787/api/revoke
-```
-
-### API Endpoints
-
-| Method | Path | Auth | Purpose |
-|--------|------|------|---------|
-| `GET` | `/api/state` | Bearer or cookie | Get current app state (read-only snapshot) |
-| `POST` | `/api/command` | Bearer or cookie | Execute a command (payload: `{name, payload}`) |
-| `GET` | `/api/commands` | Bearer or cookie | List available commands and their schemas |
-| `GET` | `/api/clients` | Bearer or cookie | List paired clients (name, ID, last seen) |
-| `POST` | `/api/revoke` | Bearer or cookie | Revoke a client (payload: `{id}`) |
-| `GET` | `/ws` | Bearer or cookie | WebSocket stream of state updates |
-
----
-
-## Notes
-
-**What is safe to edit by hand:**
-
-- `display.conf` — Display connector choice
-- `hotspot.json` — Hotspot settings (will be re-validated on startup)
-- `vdisplay.conf` — Resolution and layout (applies on next stream or manual command)
-
-**What to never edit by hand:**
-
-- `remote.json`, `remote-clients.json` — Server state; use the app to manage.
-- `network.json`, `settings.json` — Internal state; not meant for direct editing.
-- `hotspot-auto.json` — Cached scan results; delete if you want a rescan.
-- `audit.log` — Append-only; delete to start fresh, but do not edit entries.
-- Files in `~/.cache/sunbeam` — Transient; can be deleted anytime.
-
-**When configuration is rewritten:**
-
-The app rewrites config files when:
-
-- A hotspot setting is changed via the UI.
-- A display target is chosen via the UI.
-- The app starts (validation of existing files).
-
-Manual edits are overwritten silently. If you need to preserve a manual change, make it immediately after the app stops and before it starts again.
+Request bodies are capped at 64 KiB, except upload speed tests, which are capped at
+32 MiB.

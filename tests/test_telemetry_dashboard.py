@@ -3,7 +3,6 @@
 import pytest
 import csv
 import io
-from datetime import datetime
 
 from app.core.telemetry.dashboard import (
     Dashboard,

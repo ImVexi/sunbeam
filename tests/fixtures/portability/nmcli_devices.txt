@@ -1,0 +1,4 @@
+wlp0s20f3:wifi:connected:HomeNet
+enp5s0:ethernet:unavailable:
+enx0a1b2c3d4e5f:ethernet:connected:iPad USB
+docker0:bridge:connected:docker0

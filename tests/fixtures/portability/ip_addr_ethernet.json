@@ -1,0 +1,52 @@
+[
+  {
+    "ifindex": 1,
+    "ifname": "lo",
+    "flags": ["LOOPBACK", "UP", "LOWER_UP"],
+    "mtu": 65536,
+    "qdisc": "noqueue",
+    "operstate": "UNKNOWN",
+    "linkmode": "DEFAULT",
+    "group": "default",
+    "txqlen": 1000,
+    "link_type": "loopback",
+    "address": "00:00:00:00:00:00",
+    "addr_info": [
+      {"family": "inet", "local": "127.0.0.1", "prefixlen": 8, "scope": "host", "label": "lo"}
+    ]
+  },
+  {
+    "ifindex": 2,
+    "ifname": "enp5s0",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "qdisc": "fq_codel",
+    "operstate": "UP",
+    "linkmode": "DEFAULT",
+    "group": "default",
+    "txqlen": 1000,
+    "link_type": "ether",
+    "address": "aa:bb:cc:11:22:33",
+    "broadcast": "ff:ff:ff:ff:ff:ff",
+    "addr_info": [
+      {"family": "inet", "local": "192.168.1.20", "prefixlen": 24, "broadcast": "192.168.1.255", "scope": "global", "label": "enp5s0"}
+    ]
+  },
+  {
+    "ifindex": 3,
+    "ifname": "wlp0s20f3",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "qdisc": "noqueue",
+    "operstate": "UP",
+    "linkmode": "DEFAULT",
+    "group": "default",
+    "txqlen": 1000,
+    "link_type": "ether",
+    "address": "aa:bb:cc:44:55:66",
+    "broadcast": "ff:ff:ff:ff:ff:ff",
+    "addr_info": [
+      {"family": "inet", "local": "192.168.1.21", "prefixlen": 24, "broadcast": "192.168.1.255", "scope": "global", "label": "wlp0s20f3"}
+    ]
+  }
+]

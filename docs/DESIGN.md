@@ -30,10 +30,14 @@ reimplement what the driver, kernel, NetworkManager, KWin or Sunshine already de
 
 ## What this replaced
 
-`hotspot_plan.py` (748 lines) computed bands, channels, widths, DFS avoidance and start
-fallback - all of which NetworkManager and hostapd already do, for every card rather than
-the one that was tested. Deleted. The surviving capability code parses the driver's own
-answer and explains exclusions to the user; it does not second-guess them.
+An earlier hotspot planner computed bands, channels, widths, DFS avoidance, and
+start fallback from a table of cards that had been tested. It was wrong for every
+other card. `hotspot_plan.py` now takes the capability matrix parsed from the
+driver's own `iw` output and returns the legal choices plus a reason for each
+refusal; `channelscan.py` only ranks channels that the matrix already allows.
+
+The capability code parses the driver's answer and explains exclusions; it does not
+invent hardware support.
 
 ## Test for future changes
 

@@ -14,9 +14,7 @@ from enum import Enum
 from app.core.wifi_caps import (
     Band,
     ChannelWidth,
-    ChannelChoice,
     CapabilityMatrix,
-    RegFlag,
     ChannelSurvey,
 )
 from app.core.channel_health import (

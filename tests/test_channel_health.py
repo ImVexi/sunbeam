@@ -4,7 +4,6 @@ import pytest
 
 from app.core.channel_health import (
     ChannelHealth,
-    ChannelHealthScore,
     ConfidenceLevel,
 )
 from app.core.wifi_caps import (

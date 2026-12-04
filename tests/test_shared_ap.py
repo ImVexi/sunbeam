@@ -1,4 +1,3 @@
-import tempfile
 
 import pytest
 
@@ -215,7 +214,6 @@ def test_start_persists_state_and_stop_clears_it(tmp_path, monkeypatch):
 
 
 def test_reconcile_stale_undoes_leftovers(tmp_path, monkeypatch):
-    import json
     state = tmp_path / "ap-state.json"
     monkeypatch.setattr(shared_ap, "STATE_PATH", str(state))
     monkeypatch.setattr(shared_ap, "_read_ip_forward", lambda: "0")

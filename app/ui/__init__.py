@@ -161,7 +161,7 @@ class UIController:
         try:
             from PySide6.QmlEngine import QQmlApplicationEngine
         except ImportError as e:
-            raise ImportError(f"PySide6 not installed: {e}")
+            raise ImportError(f"PySide6 not installed: {e}") from e
         
         engine = QQmlApplicationEngine()
         

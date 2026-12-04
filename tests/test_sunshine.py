@@ -1,9 +1,7 @@
 """Unit tests for Sunshine module."""
 
-import pytest
 from app.core.sunshine import (
-    parse_sunshine_config, SunshineConfig, SunshineManager, SunshineStatus,
-    SunshineLogEntry
+    parse_sunshine_config, SunshineConfig, SunshineManager, SunshineStatus
 )
 
 

@@ -1,6 +1,5 @@
 """Unit tests for telemetry exporters."""
 
-import pytest
 from app.core.telemetry.metrics import Metric, MetricStatus, Snapshot
 from app.core.telemetry.exporters import SnapshotExporter
 

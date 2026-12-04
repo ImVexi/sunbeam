@@ -4,13 +4,11 @@ All tests are hermetic: no sockets, no subprocess calls to real system,
 no reading of live system state. All system calls are injected via mocking.
 """
 
-import json
 import pytest
 import tempfile
 import os
 from types import SimpleNamespace
 from app.core.service import AppService
-from app.core.uplinks import UplinkSettings
 
 
 class MockController:
@@ -70,7 +68,7 @@ class TestPriorityReorder:
     
     def test_set_priority_updates_settings(self):
         """set_priority stores the new priority order."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -90,7 +88,7 @@ class TestForceAndResume:
     
     def test_force_uplink_sets_forced_interface(self):
         """force command sets the forced_uplink field."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -105,7 +103,7 @@ class TestForceAndResume:
     
     def test_resume_clears_forced_uplink(self):
         """resume_automatic clears the forced interface."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -128,7 +126,7 @@ class TestPerConnectionToggles:
     
     def test_connection_toggles_start_enabled_by_default(self):
         """Per-connection toggles default to enabled when not set."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -145,7 +143,7 @@ class TestPassthroughSwitch:
     
     def test_passthrough_enable_disable(self):
         """set_passthrough toggles the passthrough_enabled flag."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -164,7 +162,7 @@ class TestPlanBeforeApply:
     
     def test_plan_generates_valid_structure(self):
         """plan returns a valid plan structure."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -182,7 +180,7 @@ class TestStatusRefresh:
     
     def test_state_uplink_block_has_all_fields(self):
         """Uplink state block includes all fields needed by UI."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -209,8 +207,10 @@ def test_panel_reads_the_key_the_state_actually_sends():
     """
     import pathlib
 
-    js = pathlib.Path(__file__).parent.parent / "app" / "web" / "app.js"
-    source = js.read_text()
+    web = pathlib.Path(__file__).parent.parent / "app" / "web"
+    # The client is split into area modules under js/; read the whole bundle so this
+    # check follows the code wherever it moved.
+    source = "\n".join(p.read_text() for p in sorted(web.rglob("*.js")))
 
     assert "state?.uplink;" not in source, "panel still reads the single-uplink key"
     assert "state?.uplinks" in source
@@ -222,7 +222,7 @@ class TestWarnings:
     
     def test_apply_defaults_to_dry_run(self):
         """apply defaults to dry_run mode (no silent changes)."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -241,7 +241,7 @@ class TestResetToAutomatic:
     
     def test_resume_automatic_clears_forced_uplink(self):
         """resume_automatic clears forced interface and restores defaults."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -265,7 +265,7 @@ class TestUnavailableValues:
     
     def test_latency_none_when_not_measured(self):
         """latency field is None when not measured, never fabricated."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -285,7 +285,7 @@ class TestNoFabricatedNumbers:
     
     def test_state_interfaces_come_from_discovery(self):
         """State includes discovered interfaces, not hardcoded names."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))
@@ -310,7 +310,7 @@ class TestNoHardcodedNames:
     
     def test_set_priority_accepts_any_names(self):
         """set_priority accepts any interface names from discovery."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             controller = MockController()
             service = AppService(controller, MockTheme(), MockSunshine(),
                                audit_path=os.path.join(tmpdir, "audit.log"))

@@ -1,0 +1,24 @@
+Output: 1 eDP-1 0e2f4d8b-4f0e-4c5a-9b7d-2d4a1c6e8f01
+	enabled
+	connected
+	priority 1
+	Modes:  1:2560x1600@60.00*!  2:1920x1200@60.00
+	Geometry: 0,0 2560x1600
+	Scale: 1
+	replication source:0
+Output: 2 DP-1 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
+	enabled
+	connected
+	priority 2
+	Modes:  1:2560x1440@144.00*!  2:1920x1080@60.00
+	Geometry: 2560,0 2560x1440
+	Scale: 1
+	replication source:0
+Output: 3 HDMI-A-1 2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d7e
+	disabled
+	connected
+	priority 3
+	Modes:  1:1920x1080@60.00!  2:1280x720@60.00
+	Geometry: 0,0 0x0
+	Scale: 1
+	replication source:0

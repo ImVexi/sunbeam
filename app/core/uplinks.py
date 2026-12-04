@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 import socket
 import subprocess
 import time
@@ -29,6 +31,41 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
+
+# USB gadget drivers a phone or tablet uses when it is tethered. A real USB
+# Ethernet dongle binds a NIC driver (r8152, ax88179_178a, ...) instead, so the
+# driver - not the interface name - decides whether the link is an uplink.
+_USB_GADGET_DRIVERS = frozenset({"cdc_ncm", "cdc_mbim", "ipheth", "rndis_host", "rndis_wlan"})
+_APPLE_USB_VENDOR = "05ac"
+_SYSFS_NET = "/sys/class/net"
+
+
+
+def _read_sysfs(path: str) -> str:
+    try:
+        with open(path) as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def _usb_identity(name: str) -> Tuple[str, str]:
+    """(driver, USB vendor id) for an interface, empty strings when not known.
+
+    Read live from sysfs so classification reflects the device rather than its
+    name. Both are empty for interfaces that do not exist, which is what keeps
+    the name-only fallbacks below testable and useful.
+    """
+    device = f"{_SYSFS_NET}/{name}/device"
+    try:
+        driver = os.path.basename(os.readlink(f"{device}/driver"))
+    except OSError:
+        driver = ""
+    for candidate in (f"{device}/idVendor", f"{device}/../idVendor", f"{device}/../../idVendor"):
+        vendor = _read_sysfs(candidate)
+        if vendor:
+            return driver, vendor.lower()
+    return driver, ""
 
 # Type alias for a subprocess runner: (argv, timeout) -> (returncode, stdout, stderr)
 Runner = Callable[[List[str], int], Tuple[int, str, str]]
@@ -249,19 +286,35 @@ class UplinkSelector:
         return interfaces
     
     def _classify_interface(self, name: str) -> Interface:
-        """Classify a single interface by name and characteristics."""
+        """Classify a single interface by driver, then by name.
+
+        The driver is the reliable signal: the same enx<mac> name is a phone
+        tether (gadget driver) or a USB Ethernet dongle (NIC driver), and only
+        sysfs tells them apart. Name shapes remain as the fallback for
+        interfaces that are not present (tests, unplugged hardware).
+        """
         # Exclude docker, veth
         if name.startswith(("docker", "veth", "br-")):
             return Interface(name, InterfaceType.IGNORED)
-        
+
+        driver, vendor = _usb_identity(name)
+        if vendor == _APPLE_USB_VENDOR and (
+            driver in _USB_GADGET_DRIVERS or driver == "cdc_ether"
+            or (not driver and name.startswith(("usb", "en")))
+        ):
+            # iPhone/iPad tether. Only Apple's vendor id marks a client link:
+            # Android tethering, LTE/5G modems and docks use the same gadget
+            # drivers as real uplinks and fall through to the name rules.
+            return Interface(name, InterfaceType.CLIENT_LINK_USB, metric=0)
+
         # Ethernet uplink
         if name.startswith(("eth", "en")):
             if name.startswith("enp") and "s" in name:  # enp*s* = PCI device
                 return Interface(name, InterfaceType.INTERNET_UPLINK_ETHERNET, metric=0)
             return Interface(name, InterfaceType.INTERNET_UPLINK_ETHERNET, metric=1)
         
-        # WiFi uplink
-        if name.startswith(("wlan", "wlp")):
+        # WiFi uplink. `wlx<mac>` is the udev name when the card has no PCI slot id.
+        if name.startswith(("wlan", "wlp", "wlx")):
             # Check if it's a hotspot (names like wlan-hotspot, etc.)
             if "hotspot" in name.lower() or name.endswith("-ap"):
                 return Interface(name, InterfaceType.CLIENT_LINK_HOTSPOT, metric=1)

@@ -40,3 +40,35 @@ jobs:
         QT_QPA_PLATFORM: offscreen
       run: |
         python -m pytest tests/ -q -p no:cacheprovider --timeout=60 -o addopts=''
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install ruff
+      run: python -m pip install --upgrade pip ruff
+
+    - name: Lint
+      run: ruff check .
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Node 20
+      uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+
+    - name: Install jsdom
+      run: npm install --no-save --no-package-lock jsdom
+
+    - name: Run web client tests
+      run: node tests/web/client.test.mjs

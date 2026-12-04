@@ -9,7 +9,6 @@ Controller is injected as a plain Python object with the required attributes.
 from __future__ import annotations
 
 import asyncio
-import sys
 from typing import Optional
 
 # Import the app service and remote server

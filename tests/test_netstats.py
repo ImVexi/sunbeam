@@ -4,7 +4,6 @@ Tests cover: rate delta math, counter reset, missing interface, default-route in
 detection, kind inference, and formatting thresholds. No network access, no real /proc reads.
 """
 
-import pytest
 from unittest.mock import Mock
 from app.core.netstats import (
     build_connections,
