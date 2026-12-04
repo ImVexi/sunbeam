@@ -31,8 +31,9 @@ class FirewallRule:
     """UFW firewall rule."""
     action: str            # 'allow', 'deny', 'reject'
     protocol: str          # 'tcp', 'udp'
-    port: int              # Port number
+    port: int              # Port number (start of a range)
     direction: str         # 'in', 'out'
+    port_end: Optional[int] = None  # Last port of a range such as 47998:48000/udp
 
 
 class NetworkManager:
@@ -388,19 +389,22 @@ def parse_ufw_status(output: str) -> List[FirewallRule]:
         port_proto = parts[0]
         action = parts[1].lower()
         
-        # Parse port/protocol
+        # Parse port/protocol. ufw prints a range as "47998:48000/udp".
         if '/' in port_proto:
             port_str, protocol = port_proto.rsplit('/', 1)
+            start_text, separator, end_text = port_str.partition(':')
             try:
-                port = int(port_str)
-                # Assume 'in' direction for listed rules
-                rules.append(FirewallRule(
-                    action=action,
-                    protocol=protocol,
-                    port=port,
-                    direction='in'
-                ))
+                port = int(start_text)
+                port_end = int(end_text) if separator else None
             except ValueError:
-                pass
+                continue
+            # Assume 'in' direction for listed rules
+            rules.append(FirewallRule(
+                action=action,
+                protocol=protocol,
+                port=port,
+                direction='in',
+                port_end=port_end,
+            ))
     
     return rules

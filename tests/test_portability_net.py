@@ -73,10 +73,8 @@ def test_ufw_single_port_rules_parse():
     assert (48010, "tcp") in ports
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="portability: net.parse_ufw_status drops range rules such as 47998:48000/udp, so the Sunshine UDP range looks closed",
-)
 def test_ufw_port_range_rule_parses():
     rules = net.parse_ufw_status(fixture("ufw_status_active.txt"))
     assert any(rule.protocol == "udp" for rule in rules)
+    assert any((rule.port, rule.port_end, rule.protocol) == (47998, 48000, "udp")
+               for rule in rules)
