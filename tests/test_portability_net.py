@@ -48,12 +48,13 @@ def test_wlx_mac_wifi_name_is_wifi():
     assert classify("wlx001122334455") == uplinks.InterfaceType.INTERNET_UPLINK_WIFI
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="portability: uplinks classifies enp0s20f0u3c5i2 (tethered iPad on a hub) as an internet uplink",
-)
 def test_hub_usb_gadget_name_is_usb():
     assert classify("enp0s20f0u3c5i2") == uplinks.InterfaceType.CLIENT_LINK_USB
+
+
+def test_usb_port_path_with_a_nic_driver_stays_an_uplink(monkeypatch):
+    monkeypatch.setattr(uplinks, "_usb_identity", lambda name: ("ax88179_178a", "0b95"))
+    assert classify("enp0s20f0u3c5i2") == uplinks.InterfaceType.INTERNET_UPLINK_ETHERNET
 
 
 def test_nmcli_device_rows_parse_with_tether():

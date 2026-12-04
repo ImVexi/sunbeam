@@ -39,8 +39,10 @@ _USB_GADGET_DRIVERS = frozenset({"cdc_ncm", "cdc_mbim", "ipheth", "rndis_host", 
 _APPLE_USB_VENDOR = "05ac"
 _SYSFS_NET = "/sys/class/net"
 
-# udev names a USB Ethernet interface enx<mac> when it has no PCI slot id.
+# udev names a USB Ethernet interface enx<mac> when it has no PCI slot id, and
+# predictable names encode the USB port path as enp<slot>u<port>[c<cfg>][i<intf>].
 _USB_MAC_NAME = re.compile(r"^enx[0-9a-f]{12}$")
+_USB_PATH_NAME = re.compile(r"^en\w*u\d+")
 
 
 def _read_sysfs(path: str) -> str:
@@ -311,8 +313,8 @@ class UplinkSelector:
 
         # Ethernet uplink
         if name.startswith(("eth", "en")):
-            if not driver and _USB_MAC_NAME.match(name):
-                # No device to ask: enx<mac> is a USB-attached Ethernet gadget.
+            if not driver and (_USB_MAC_NAME.match(name) or _USB_PATH_NAME.match(name)):
+                # No device to ask: enx<mac> and enp…u<port>… are USB-attached.
                 return Interface(name, InterfaceType.CLIENT_LINK_USB, metric=0)
             if name.startswith("enp") and "s" in name:  # enp*s* = PCI device
                 return Interface(name, InterfaceType.INTERNET_UPLINK_ETHERNET, metric=0)
