@@ -1,8 +1,9 @@
+'use strict';
 /* Sunbeam web client — entry point.
  * The area modules in this directory register themselves on window.Sunbeam.parts.
- * This file assembles that object into the `app` singleton and boots it once the
- * document is parsed. index.html loads the modules in dependency-free order; they
- * only attach methods, so the order is not significant.
+ * app.js assembles that object into the `app` singleton and boots it once the
+ * document is parsed, so it must stay LAST in index.html: the modules it reads
+ * have to have run first.
  */
 if (!window.Sunbeam || !window.Sunbeam.parts) {
   throw new Error('Sunbeam client modules failed to load');

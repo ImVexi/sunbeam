@@ -886,9 +886,10 @@ class RemoteServer:
                 # Every local script and stylesheet, not just the entry bundle: the
                 # client is split into modules under js/, and each needs the same
                 # version stamp so a tablet reload cannot mix old and new files.
+                # Absolute (http(s):, //) and already-versioned URLs are left alone.
                 html = re.sub(
-                    r'(src|href)="((?!https?:|//)[^"]+\.(?:js|css))"',
-                    lambda m: f'{m.group(1)}="{m.group(2)}?v={stamp}"',
+                    r"""(src|href)=(["'])((?:(?!https?:|//)[^"'])+\.(?:js|css))\2""",
+                    lambda m: f'{m.group(1)}={m.group(2)}{m.group(3)}?v={stamp}{m.group(2)}',
                     html,
                 )
                 return aiohttp.web.Response(
