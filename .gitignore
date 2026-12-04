@@ -18,3 +18,39 @@ htmlcov/
 hotspot-auto.json
 remote-clients.json
 audit.log
+
+# Python caches / envs / build output
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.tox/
+.env
+env/
+*.egg
+*.egg-info/
+build/
+dist/
+
+# Binaries
+*.so
+*.o
+*.a
+*.bin
+*.exe
+*.dll
+*.dylib
+
+# Archives
+*.zip
+*.tar
+*.tar.*
+*.tgz
+*.7z
+*.bundle
+
+# Logs
+*.log
+
+# Raw Wi-Fi captures (committed fixtures are the sample_*/real-capture-* files)
+tests/fixtures/wifi/capture-*/
