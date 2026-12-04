@@ -397,6 +397,13 @@ async function run() {
     check("network backoff doubles up to the cap",
       JSON.stringify(nseq) === JSON.stringify([4000, 8000, 16000, 30000, 30000]), nseq.join(","));
 
+    // A momentarily missing token must not end the polling chain.
+    const savedToken = app.token;
+    app.token = null;
+    app.networkTimer = null;
+    await app.pollNetwork();
+    check("network poll reschedules when the token is briefly null", Boolean(app.networkTimer));
+    app.token = savedToken;
     app.networkActive = false;
     if (app.networkTimer) { clearTimeout(app.networkTimer); app.networkTimer = null; }
     window.fetch = realFetch;

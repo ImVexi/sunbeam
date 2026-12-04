@@ -1439,7 +1439,11 @@ const app = {
 
   async pollNetwork() {
     this.networkTimer = null;
-    if (!this.token || document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') return;   // resumed by visibilitychange
+    if (!this.token) {   // token momentarily null: keep the chain alive
+      this.scheduleNetworkPoll(this.networkInterval);
+      return;
+    }
     if (this.networkBusy) {
       this.scheduleNetworkPoll(this.networkInterval);
       return;
