@@ -133,7 +133,21 @@ function makeWindow({ authenticated }) {
     };
   }
 
-  window.eval(js);
+  // jsdom has no canvas backend, so getContext() returns null and the speed graph's
+  // first draw throws. These tests are about client wiring, not pixels: give the
+  // canvas a no-op 2D context so setup can complete.
+  window.HTMLCanvasElement.prototype.getContext = function () {
+    const noop = () => {};
+    return new Proxy({
+      canvas: this, globalAlpha: 1, lineWidth: 1, strokeStyle: "#000", fillStyle: "#000",
+      font: "10px sans-serif", textAlign: "left", textBaseline: "alphabetic"
+    }, {
+      get(target, prop) { return prop in target ? target[prop] : noop; },
+      set(target, prop, value) { target[prop] = value; return true; }
+    });
+  };
+
+  window.eval(js + "\n;window.__app = app;");
   window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
   return { window, calls, dom };
 }
@@ -177,6 +191,13 @@ async function run() {
     // Streaming page shows Sunshine settings.
     const sunSelects = doc.querySelectorAll("select");
     check("sunshine settings rendered", sunSelects.length >= 2, `${sunSelects.length} selects`);
+
+    // The PIN is rendered when the Pairing page is on screen, not on every state push.
+    const pairingLink = Array.from(doc.querySelectorAll("[data-page]")).find(n => n.dataset.page === "pairing");
+    if (pairingLink) {
+      pairingLink.dispatchEvent(new window.Event("click", { bubbles: true }));
+      await sleep(30);
+    }
     check("pairing PIN rendered", doc.body.textContent.includes("4821"));
   }
 
@@ -273,12 +294,65 @@ async function run() {
       await sleep(20);
     }
     
-    check("speed-result-down element exists", Boolean(doc.getElementById("speed-result-down")));
-    check("speed-result-up element exists", Boolean(doc.getElementById("speed-result-up")));
-    check("speed-result-latency element exists", Boolean(doc.getElementById("speed-result-latency")));
-    check("speed-result-jitter element exists", Boolean(doc.getElementById("speed-result-jitter")));
-    check("speed-test-status element exists", Boolean(doc.getElementById("speed-test-status")));
-    check("speed-test-error-message element exists", Boolean(doc.getElementById("speed-test-error-message")));
+    check("speed-result-down element exists", Boolean(doc.getElementById("speed-value-down")));
+    check("speed-result-up element exists", Boolean(doc.getElementById("speed-value-up")));
+    check("speed-result-latency element exists", Boolean(doc.getElementById("speed-tile-latency")));
+    check("speed-result-jitter element exists", Boolean(doc.getElementById("speed-tile-jitter")));
+    check("speed-test-status element exists", Boolean(doc.getElementById("speed-phase")));
+    check("speed-test-error-message element exists", Boolean(doc.getElementById("speed-note")));
+  }
+
+  // 8. Polling: 2 s floor, pauses when hidden, never overlaps, backs off on errors.
+  {
+    const { window, calls } = makeWindow({ authenticated: true });
+    await sleep(60);
+    const doc = window.document;
+    const app = window.__app;
+    const stateCalls = () => calls.filter((c) => c.url.includes("/api/state")).length;
+
+    check("telemetry poll interval is at least 2 s", app.liveInterval >= 2000,
+      `liveInterval=${app.liveInterval}`);
+    check("network poll interval is at least 2 s", app.networkInterval === undefined || app.networkInterval >= 2000);
+
+    app.currentPage = "telemetry";
+    const before = stateCalls();
+    app.startLiveRefresh();
+    await sleep(80);
+    const afterFirst = stateCalls();
+    check("live refresh fetches once on activation", afterFirst > before);
+
+    // A hidden document must not poll: stop the chain and advance past two intervals.
+    Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
+    doc.dispatchEvent(new window.Event("visibilitychange"));
+    app.startLiveRefresh();
+    await sleep(2200);
+    check("hidden document pauses telemetry polling", stateCalls() === afterFirst,
+      `${stateCalls() - afterFirst} request(s) while hidden`);
+
+    // Overlap guard: while a request is in flight, refreshLive queues nothing.
+    Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "visible" });
+    app.liveActive = true;
+    app.currentPage = "telemetry";
+    app.liveBusy = true;
+    const beforeBusy = stateCalls();
+    await app.refreshLive();
+    check("in-flight request is not overlapped", stateCalls() === beforeBusy);
+    app.liveBusy = false;
+    app.stopLiveRefresh();
+
+    // Errors back off beyond the 2 s floor and never exceed the cap.
+    const realFetch = window.fetch;
+    window.fetch = async () => { throw new Error("offline"); };
+    app.liveActive = true;
+    app.currentPage = "telemetry";
+    app.liveBusy = false;
+    app.liveBackoff = 0;
+    await app.refreshLive();
+    check("failed poll backs off past the 2 s floor",
+      app.liveBackoff > app.liveInterval && app.liveBackoff <= app.liveMaxBackoff,
+      `backoff=${app.liveBackoff}`);
+    app.stopLiveRefresh();
+    window.fetch = realFetch;
   }
 
   console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) failed`);

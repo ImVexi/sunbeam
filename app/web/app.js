@@ -32,9 +32,13 @@ const app = {
           if (this.currentPage === 'telemetry') {
             this.startLiveRefresh();
           }
+          if (this.currentPage === 'network') {
+            this.startNetworkLive();
+          }
         } else {
-          // Pause live refresh when tab is hidden to save bandwidth/battery
+          // Pause polling when the tab is hidden to save bandwidth and battery
           this.stopLiveRefresh();
+          this.stopNetworkLive();
         }
       });
       window.addEventListener('focus', () => this.checkForUpdates('focus'));
@@ -450,8 +454,10 @@ const app = {
 
   async checkForUpdates(reason) {
     if (!this.token || document.visibilityState !== 'visible') return;
+    if (this.updateCheckBusy) return;
     // A failed reload must not become a reload loop; one attempt per half minute.
     if (Date.now() - (this.lastAutoReload || 0) < 30000) return;
+    this.updateCheckBusy = true;
     try {
       const res = await fetch('/api/state', {
         headers: { 'Authorization': `Bearer ${this.token}` },
@@ -469,25 +475,58 @@ const app = {
       }
     } catch (err) {
       // Offline or mid-reconnect: the next check will try again.
+    } finally {
+      this.updateCheckBusy = false;
     }
   },
 
+  // Polling is a chain of timeouts rather than a fixed interval: a slow snapshot must not
+  // stack requests, and a failing backend should be asked less often, not twice a second.
+  // 2 s is the floor — the websocket already pushes state after commands, so this poll only
+  // covers telemetry values that change without one.
+  liveInterval: 2000,
+  liveMaxBackoff: 30000,
+  networkInterval: 2000,
+
   startLiveRefresh() {
-    if (this.liveTimer) return;
-    this.liveTimer = setInterval(() => this.refreshLive(), 500);
+    if (this.liveActive) {
+      // Returning from hidden: resume the chain without resetting the backoff.
+      if (!this.liveTimer && document.visibilityState === 'visible') {
+        this.scheduleLiveRefresh(0);
+      }
+      return;
+    }
+    this.liveActive = true;
+    this.liveBackoff = 0;
+    if (document.visibilityState === 'visible') this.scheduleLiveRefresh(0);
   },
 
   stopLiveRefresh() {
+    this.liveActive = false;
     if (this.liveTimer) {
-      clearInterval(this.liveTimer);
+      clearTimeout(this.liveTimer);
       this.liveTimer = null;
     }
   },
 
+  scheduleLiveRefresh(delay) {
+    if (!this.liveActive) return;
+    if (this.liveTimer) clearTimeout(this.liveTimer);
+    this.liveTimer = setTimeout(() => this.refreshLive(), delay);
+  },
+
   async refreshLive() {
-    if (this.currentPage !== 'telemetry' || !this.token || document.visibilityState !== 'visible') return;
-    if (this.liveBusy) return;   // never queue requests behind a slow one
+    this.liveTimer = null;
+    if (!this.liveActive || this.currentPage !== 'telemetry' || !this.token
+        || document.visibilityState !== 'visible') {
+      return;   // paused; visibilitychange starts the chain again on return
+    }
+    if (this.liveBusy) {   // never queue requests behind a slow one
+      this.scheduleLiveRefresh(this.liveInterval);
+      return;
+    }
     this.liveBusy = true;
+    let ok = false;
     try {
       const res = await fetch('/api/state', {
         headers: { 'Authorization': `Bearer ${this.token}` },
@@ -495,13 +534,21 @@ const app = {
       });
       if (res.ok) {
         this.state = await res.json();
+        ok = true;
+        this.liveBackoff = 0;
         this.loadTelemetryPage();
       }
     } catch (err) {
-      // Transient failures are expected on a flaky link; the next tick retries.
+      // Transient failures are expected on a flaky link; retry with backoff below.
     } finally {
       this.liveBusy = false;
     }
+    if (!ok) {
+      this.liveBackoff = Math.min(
+        this.liveInterval * Math.pow(2, (this.liveBackoff ? 1 : 0) + 1),
+        this.liveMaxBackoff);
+    }
+    this.scheduleLiveRefresh(ok ? this.liveInterval : this.liveBackoff);
   },
 
   activatePage(page) {
@@ -1282,23 +1329,42 @@ const app = {
   },
 
   startNetworkLive() {
-    if (this.networkTimer) return;
+    if (this.networkActive) {
+      if (!this.networkTimer && document.visibilityState === 'visible') {
+        this.scheduleNetworkPoll(0);
+      }
+      return;
+    }
     // Two seconds: the card is a status readout, and a channel change made anywhere
     // else (nmcli, another tab) should show up without a manual reload.
-    this.networkTimer = setInterval(() => this.pollNetwork(), 2000);
+    this.networkActive = true;
+    this.networkBackoff = 0;
+    if (document.visibilityState === 'visible') this.scheduleNetworkPoll(0);
   },
 
   stopNetworkLive() {
+    this.networkActive = false;
     if (this.networkTimer) {
-      clearInterval(this.networkTimer);
+      clearTimeout(this.networkTimer);
       this.networkTimer = null;
     }
   },
 
+  scheduleNetworkPoll(delay) {
+    if (!this.networkActive) return;
+    if (this.networkTimer) clearTimeout(this.networkTimer);
+    this.networkTimer = setTimeout(() => this.pollNetwork(), delay);
+  },
+
   async pollNetwork() {
+    this.networkTimer = null;
     if (!this.token || document.visibilityState !== 'visible') return;
-    if (this.networkBusy) return;
+    if (this.networkBusy) {
+      this.scheduleNetworkPoll(this.networkInterval);
+      return;
+    }
     this.networkBusy = true;
+    let ok = false;
     try {
       const res = await fetch('/api/state', {
         headers: { 'Authorization': `Bearer ${this.token}` },
@@ -1306,13 +1372,20 @@ const app = {
       });
       if (res.ok) {
         this.state = await res.json();
+        ok = true;
+        this.networkBackoff = 0;
         this.renderNetworkPage();
       }
     } catch (err) {
-      // Transient failures are expected; the next tick retries.
+      // Transient failures are expected; retry with backoff below.
     } finally {
       this.networkBusy = false;
     }
+    if (!ok) {
+      this.networkBackoff = Math.min(
+        2000 * Math.pow(2, (this.networkBackoff ? 1 : 0) + 1), 30000);
+    }
+    this.scheduleNetworkPoll(ok ? this.networkInterval : this.networkBackoff);
   },
 
   initSessionCard() {
