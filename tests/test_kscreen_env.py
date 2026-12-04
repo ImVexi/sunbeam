@@ -1,5 +1,4 @@
 """kscreen-doctor call sites run under the C locale."""
-import os
 
 from app.core import environment, kscreen
 
