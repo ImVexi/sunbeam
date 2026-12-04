@@ -43,6 +43,10 @@
 
     <!-- Main app UI -->
     <div id="app" class="app-layout hidden">
+      <div id="backend-banner" class="backend-banner" role="alert" hidden>
+        <span id="backend-banner-text">Cannot reach Sunbeam. Check that the laptop is awake and on the same network.</span>
+        <button id="backend-retry" class="btn btn-secondary btn-compact" type="button">Retry</button>
+      </div>
       <!-- Header for small screens -->
       <header class="app-header">
         <button id="nav-toggle" class="nav-toggle" aria-label="Toggle navigation" aria-expanded="false">
@@ -50,7 +54,7 @@
         </button>
         <h1 class="app-title" id="page-title">Overview</h1>
         <div class="header-status">
-          <div id="connection-pill" class="connection-pill live" aria-label="Connection status">Live</div>
+          <div id="connection-pill" class="connection-pill live" role="status" aria-live="polite">Live</div>
         </div>
       </header>
 

@@ -20,6 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "../../app/web");
 const html = readFileSync(path.join(webRoot, "index.html"), "utf8");
 const js = readFileSync(path.join(webRoot, "app.js"), "utf8");
+const css = readFileSync(path.join(webRoot, "styles.css"), "utf8");
 
 let failures = 0;
 function check(name, condition, detail = "") {
@@ -69,7 +70,7 @@ const STATE = {
   gestures: [{ zone: "left edge", fingers: 3, action: "next workspace", safe: true }],
 };
 
-function makeWindow({ authenticated, state = STATE }) {
+function makeWindow({ authenticated, state = STATE, failing = false }) {
   const dom = new JSDOM(html, { url: "http://127.0.0.1:8787/", runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
   const calls = [];
@@ -79,6 +80,7 @@ function makeWindow({ authenticated, state = STATE }) {
 
   window.fetch = async (url, options = {}) => {
     calls.push({ url: String(url), options });
+    if (failing) throw new Error("network down");
     const target = String(url);
     if (target.includes("/api/state")) {
       if (!authenticated) return { status: 401, ok: false, json: async () => ({ ok: false }) };
@@ -373,6 +375,54 @@ async function run() {
       `backoff=${app.liveBackoff}`);
     app.stopLiveRefresh();
     window.fetch = realFetch;
+  }
+
+  // 10. A dead backend gets a banner, a retry path, and 44 px/aria coverage.
+  {
+    const { window } = makeWindow({ authenticated: true, failing: true });
+    await sleep(80);
+    const doc = window.document;
+    const banner = doc.getElementById("backend-banner");
+    check("backend banner exists", Boolean(banner));
+    check("backend banner is shown when the backend is unreachable",
+      Boolean(banner) && !banner.hidden);
+    check("banner says Sunbeam cannot be reached",
+      Boolean(banner) && /cannot reach sunbeam/i.test(banner.textContent));
+
+    // Retry with the transport restored: the banner clears.
+    window.fetch = async (url) => {
+      if (String(url).includes("/api/state")) {
+        return { status: 200, ok: true, json: async () => STATE };
+      }
+      return { status: 200, ok: true, json: async () => ({ ok: true }) };
+    };
+    doc.getElementById("backend-retry").dispatchEvent(new window.Event("click", { bubbles: true }));
+    await sleep(80);
+    check("retry clears the backend banner", Boolean(banner) && banner.hidden);
+  }
+
+  {
+    const { window } = makeWindow({ authenticated: true });
+    await sleep(60);
+    const doc = window.document;
+    const iconOnly = Array.from(doc.querySelectorAll("button")).filter(
+      (btn) => btn.textContent.trim() === "" && btn.getAttribute("aria-label"));
+    check("icon-only buttons exist and are labelled", iconOnly.length >= 1);
+    const unlabelled = Array.from(doc.querySelectorAll("button")).filter(
+      (btn) => btn.textContent.trim() === "" && !btn.getAttribute("aria-label"));
+    check("no icon-only button is missing an aria-label", unlabelled.length === 0,
+      `${unlabelled.length} unlabelled`);
+    const pill = doc.getElementById("connection-pill");
+    check("connection status is announced", pill?.getAttribute("aria-live") === "polite");
+  }
+
+  {
+    const touchBlock = css.slice(css.indexOf("@media (max-width: 900px)", css.lastIndexOf("@media (max-width: 900px)")));
+    check("compact buttons grow to 44 px on iPad widths",
+      touchBlock.includes(".btn-compact") && touchBlock.includes("min-height: 44px"));
+    check("toggle switch has a 44 px hit area", /\.toggle-switch::after\s*{[^}]*inset:\s*-8px/.test(css));
+    check("narrow nav links are 44 px tall", !/\.nav-link\s*{[^}]*min-height:\s*40px/.test(css));
+    check("unreachable banner styles exist", css.includes(".backend-banner[hidden]"));
   }
 
   console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) failed`);

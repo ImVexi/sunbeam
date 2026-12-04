@@ -41,6 +41,7 @@ const app = {
   pendingCommand: null,
   disruptiveCommands: new Set(['stream.stop', 'display.mode', 'sunshine.restart', 'revoke', 'network.hotspot_mode']),
   speedTestRunning: false,
+  backendFailures: 0,
 
   async init() {
     this.setupEventListeners();
@@ -98,6 +99,10 @@ const app = {
       sidebar.classList.toggle('open');
       document.getElementById('nav-toggle').setAttribute('aria-expanded', !isOpen);
     });
+
+    // Backend unreachable banner
+    const retryButton = document.getElementById('backend-retry');
+    if (retryButton) retryButton.addEventListener('click', () => this.retryBackend());
 
     // Auth form
     document.getElementById('auth-form').addEventListener('submit', e => this.handleAuth(e));
@@ -431,6 +436,40 @@ const app = {
     document.getElementById('app').classList.remove('hidden');
   },
 
+  setBackendBanner(visible) {
+    const banner = document.getElementById('backend-banner');
+    if (banner) banner.hidden = !visible;
+  },
+
+  noteBackendFailure(immediate = false) {
+    this.backendFailures += 1;
+    // A single dropped poll is normal on Wi-Fi; only two in a row (or a failed load)
+    // mean the backend is actually unreachable.
+    if (immediate || this.backendFailures >= 2) this.setBackendBanner(true);
+  },
+
+  noteBackendSuccess() {
+    this.backendFailures = 0;
+    this.setBackendBanner(false);
+  },
+
+  async retryBackend() {
+    const btn = document.getElementById('backend-retry');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Retrying…';
+    }
+    this.wsReconnectAttempts = 0;
+    await this.loadState();
+    if (this.token && (!this.ws || this.ws.readyState > 1)) {
+      this.connectWebSocket();
+    }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Retry';
+    }
+  },
+
   async handleAuth(e) {
     e.preventDefault();
     const code = document.getElementById('auth-code').value.trim();
@@ -568,10 +607,14 @@ const app = {
         this.state = await res.json();
         ok = true;
         this.liveBackoff = 0;
+        this.noteBackendSuccess();
         this.loadTelemetryPage();
+      } else {
+        this.noteBackendFailure();
       }
     } catch (err) {
       // Transient failures are expected on a flaky link; retry with backoff below.
+      this.noteBackendFailure();
     } finally {
       this.liveBusy = false;
     }
@@ -646,10 +689,14 @@ const app = {
       }
 
       this.state = await res.json();
+      this.noteBackendSuccess();
       this.applyState();
+      return true;
     } catch (err) {
       console.error('Failed to load state:', err);
-      this.showToast('Connection error', 'error');
+      this.noteBackendFailure(true);
+      this.showToast(`Connection error: ${err.message || 'cannot reach Sunbeam'}`, 'error');
+      return false;
     }
   },
 
@@ -1409,10 +1456,14 @@ const app = {
         this.state = await res.json();
         ok = true;
         this.networkBackoff = 0;
+        this.noteBackendSuccess();
         this.renderNetworkPage();
+      } else {
+        this.noteBackendFailure();
       }
     } catch (err) {
       // Transient failures are expected; retry with backoff below.
+      this.noteBackendFailure();
     } finally {
       this.networkBusy = false;
     }
@@ -2280,6 +2331,7 @@ const app = {
 
     this.ws.addEventListener('open', () => {
       this.wsReconnectAttempts = 0;
+      this.noteBackendSuccess();
       this.updateConnectionPill('live');
     });
 
@@ -2308,7 +2360,8 @@ const app = {
 
   scheduleReconnect() {
     if (this.wsReconnectAttempts >= this.wsReconnectMaxAttempts) {
-      this.showToast('Connection lost. Please refresh.', 'error');
+      this.setBackendBanner(true);
+      this.showToast('Cannot reach Sunbeam. Retry when the laptop is back.', 'error');
       return;
     }
 
