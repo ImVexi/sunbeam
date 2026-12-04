@@ -28,7 +28,9 @@ from typing import List, Mapping, Optional
 OUTPUT_RE = re.compile(r"^Output:\s+(\d+)\s+(\S+)(?:\s+(\S+))?\s*$")
 # kscreen-doctor translates every label. The header is still recognizable by its
 # shape: an unindented label, an index, the connector name and an optional uuid.
-OUTPUT_SHAPE_RE = re.compile(r"^(?:[^\s:]+):\s+(\d+)\s+(\S+)(?:\s+(\S+))?\s*$")
+# Connector names always contain a dash (eDP-1, HDMI-A-1, Virtual-Monitor), which
+# keeps prose such as "Note: 5 apples" from opening a bogus output.
+OUTPUT_SHAPE_RE = re.compile(r"^(?:[^\s:]+):\s+(\d+)\s+([A-Za-z][\w.]*-\S+)(?:\s+(\S+))?\s*$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 PRIORITY_RE = re.compile(r"^\s+priority\s+(\d+)\s*$")
 GEOMETRY_RE = re.compile(r"^\s+Geometry:\s+(-?\d+),(-?\d+)\s+(\d+)x(\d+)\s*$")
@@ -37,6 +39,11 @@ GEOMETRY_SHAPE_RE = re.compile(r"^\s+[^\s:]+:\s+(-?\d+),(-?\d+)\s+(\d+)x(\d+)\s*
 SCALE_RE = re.compile(r"^\s+Scale:\s+([\d.]+)\s*$")
 REPLICATION_RE = re.compile(r"^\s+replication source:\s*(\d+)\s*$")
 MODE_RE = re.compile(r"(\d+):(\d+)x(\d+)@([\d.]+)(\*?)(!?)")
+# An indented `<label>: <mode> <mode> ...` line made only of mode tokens. The label
+# is localized, so it is matched by shape rather than by the word "Modes".
+MODES_LINE_RE = re.compile(
+    r"^\s+[^\s:]+:\s+(?:\d+:\d+x\d+@[\d.]+\*?!?\s*)+$"
+)
 
 # kscreen-doctor localizes its output. Every invocation must pin the C locale so
 # field labels stay parseable; doctor_env() is the one place that decision lives.
@@ -149,7 +156,7 @@ def parse_kscreen_doctor_output(text: str) -> List[KScreenOutput]:
         if stripped == "connected":
             current.connected = True
             continue
-        if stripped.startswith("Modes:") or MODE_RE.search(stripped):
+        if MODES_LINE_RE.match(line):
             for m in MODE_RE.finditer(stripped):
                 current.modes.append(
                     KScreenMode(
