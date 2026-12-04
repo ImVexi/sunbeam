@@ -306,3 +306,25 @@ def test_stop_without_lock_still_lights_the_panel_but_does_not_tear_down(vd):
     finally:
         holder.kill()
         holder.wait()
+
+
+# --- helper candidates: only the sudoers-granted path is guaranteed ------------
+
+def test_stale_env_helper_does_not_block_granted_helper(vd, tmp_path):
+    stale = vd.bin / "stale-priv"
+    _exe(stale, "#!/bin/sh\nexit 1\n")
+    vd.state.write_text(f"drm=card0-eDP-1\nbl=intel_backlight\npid={_dead_pid()}\n")
+    r = vd.call("panel-restore", SUNBEAM_DISPLAY_PRIV=str(stale),
+                VD_PRIV_DEFAULTS=str(vd.helper))
+    assert r.returncode == 0, r.stderr
+    assert vd.status() == "connected" and vd.bl_power() == "0"
+
+
+def test_granted_helper_is_tried_before_env_override(vd):
+    vd.state.write_text(f"drm=card0-eDP-1\nbl=intel_backlight\npid={_dead_pid()}\n")
+    other = vd.bin / "other-priv"
+    _exe(other, "#!/bin/sh\necho other >> \"$FAKE_LOG/other.log\"\nexit 1\n")
+    r = vd.call("panel-restore", SUNBEAM_DISPLAY_PRIV=str(other),
+                VD_PRIV_DEFAULTS=str(vd.helper))
+    assert r.returncode == 0, r.stderr
+    assert not (vd.log / "other.log").exists()

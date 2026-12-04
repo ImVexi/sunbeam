@@ -366,30 +366,45 @@ panel_paths() {
     done
 }
 
+display_priv_candidates() {
+    # Every existing helper, granted one first. Only /usr/local/lib/sunbeam/display-priv
+    # is named in sudoers, so a stale env var or legacy file must never be the only try.
+    # VD_PRIV_DEFAULTS replaces the built-in list (test hook).
+    local c defaults="${VD_PRIV_DEFAULTS:-/usr/local/lib/sunbeam/display-priv /usr/local/bin/sunbeam-display-priv}"
+    local first rest
+    first="${defaults%% *}"; rest="${defaults#"$first"}"
+    for c in "$first" "${SUNBEAM_DISPLAY_PRIV:-}" $rest; do
+        [ -n "$c" ] && [ -x "$c" ] && printf '%s\n' "$c"
+    done | awk '!seen[$0]++'
+}
+
 display_priv() {
-    # The one privileged helper the installer's sudoers rule grants. Never `sudo sh -c`:
-    # sudoers does not allow it, so those writes failed and were hidden by `|| true`.
-    local c
-    for c in "${SUNBEAM_DISPLAY_PRIV:-}" /usr/local/bin/sunbeam-display-priv /usr/local/lib/sunbeam/display-priv; do
-        [ -n "$c" ] && [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
-    done
-    return 1
+    # First usable helper (used in messages).
+    display_priv_candidates | sed -n 1p | grep . 
 }
 
 priv_panel() {
-    # priv_panel <drm dir name, e.g. card0-eDP-1> on|off. Tries the current helper
-    # spelling first, then the older one; the caller reads sysfs back to judge the result.
-    local conn="${1#*-}" state="$2" h
-    h="$(display_priv)" || { echo "display-priv helper not found" >&2; return 1; }
-    sudo -n "$h" panel "$conn" "$state" 2>/dev/null \
-        || sudo -n "$h" connector "$conn" "$state" 2>/dev/null
+    # priv_panel <drm dir name, e.g. card0-eDP-1> on|off. Tries each helper in turn,
+    # the card-qualified name first (hybrid GPUs can have eDP-1 on two cards), then the
+    # plain one. The caller reads sysfs back to judge the result.
+    local full="$1" state="$2" plain="${1#*-}" h found=1
+    while IFS= read -r h; do
+        found=0
+        sudo -n "$h" panel "$plain" "$state" 2>/dev/null && return 0
+        sudo -n "$h" connector "$plain" "$state" 2>/dev/null && return 0
+    done < <(display_priv_candidates)
+    [ "$found" = 1 ] && echo "display-priv helper not found" >&2
+    return 1
 }
 
 priv_backlight() {
-    # priv_backlight <backlight name> <0|4>
-    local h; h="$(display_priv)" || return 1
-    sudo -n "$h" backlight "$1" "$2" 2>/dev/null \
-        || sudo -n "$h" backlight "$2" 2>/dev/null
+    # priv_backlight <backlight name> <0|4>: named form first, one-argument form second.
+    local h
+    while IFS= read -r h; do
+        sudo -n "$h" backlight "$1" "$2" 2>/dev/null && return 0
+        sudo -n "$h" backlight "$2" 2>/dev/null && return 0
+    done < <(display_priv_candidates)
+    return 1
 }
 
 panel_off() {
