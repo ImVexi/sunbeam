@@ -373,7 +373,39 @@ async function run() {
     check("failed poll backs off past the 2 s floor",
       app.liveBackoff > app.liveInterval && app.liveBackoff <= app.liveMaxBackoff,
       `backoff=${app.liveBackoff}`);
+    // Backoff keeps doubling to the cap: 4000, 8000, 16000, 30000.
+    const seq = [];
+    app.liveBackoff = 0;
+    for (let i = 0; i < 5; i++) {
+      app.liveBusy = false;
+      await app.refreshLive();
+      seq.push(app.liveBackoff);
+    }
+    check("live backoff doubles up to the cap",
+      JSON.stringify(seq) === JSON.stringify([4000, 8000, 16000, 30000, 30000]), seq.join(","));
     app.stopLiveRefresh();
+
+    app.networkActive = true;
+    app.networkBackoff = 0;
+    app.networkBusy = false;
+    const nseq = [];
+    for (let i = 0; i < 5; i++) {
+      app.networkBusy = false;
+      await app.pollNetwork();
+      nseq.push(app.networkBackoff);
+    }
+    check("network backoff doubles up to the cap",
+      JSON.stringify(nseq) === JSON.stringify([4000, 8000, 16000, 30000, 30000]), nseq.join(","));
+
+    // A momentarily missing token must not end the polling chain.
+    const savedToken = app.token;
+    app.token = null;
+    app.networkTimer = null;
+    await app.pollNetwork();
+    check("network poll reschedules when the token is briefly null", Boolean(app.networkTimer));
+    app.token = savedToken;
+    app.networkActive = false;
+    if (app.networkTimer) { clearTimeout(app.networkTimer); app.networkTimer = null; }
     window.fetch = realFetch;
   }
 

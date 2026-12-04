@@ -620,8 +620,7 @@ const app = {
     }
     if (!ok) {
       this.liveBackoff = Math.min(
-        this.liveInterval * Math.pow(2, (this.liveBackoff ? 1 : 0) + 1),
-        this.liveMaxBackoff);
+        (this.liveBackoff || this.liveInterval) * 2, this.liveMaxBackoff);
     }
     this.scheduleLiveRefresh(ok ? this.liveInterval : this.liveBackoff);
   },
@@ -1440,7 +1439,11 @@ const app = {
 
   async pollNetwork() {
     this.networkTimer = null;
-    if (!this.token || document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') return;   // resumed by visibilitychange
+    if (!this.token) {   // token momentarily null: keep the chain alive
+      this.scheduleNetworkPoll(this.networkInterval);
+      return;
+    }
     if (this.networkBusy) {
       this.scheduleNetworkPoll(this.networkInterval);
       return;
@@ -1469,7 +1472,7 @@ const app = {
     }
     if (!ok) {
       this.networkBackoff = Math.min(
-        2000 * Math.pow(2, (this.networkBackoff ? 1 : 0) + 1), 30000);
+        (this.networkBackoff || this.networkInterval) * 2, 30000);
     }
     this.scheduleNetworkPoll(ok ? this.networkInterval : this.networkBackoff);
   },
