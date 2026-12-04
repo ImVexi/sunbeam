@@ -33,10 +33,6 @@ def test_docker_bridge_and_veth_are_ignored():
     assert classify("veth9c1d2e3f") == uplinks.InterfaceType.IGNORED
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="portability: uplinks classifies wlx<mac> as IGNORED; the Wi-Fi uplink is invisible on such a card",
-)
 def test_wlx_mac_wifi_name_is_wifi():
     assert classify("wlx001122334455") == uplinks.InterfaceType.INTERNET_UPLINK_WIFI
 
