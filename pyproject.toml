@@ -32,4 +32,4 @@ packages = [
 ]
 
 [tool.setuptools.package-data]
-app = ["*.qml", "qml/*.qml", "qml/components/*.qml", "qml/pages/*.qml", "web/*.html", "web/*.css", "web/*.js", "web/*.md"]
+app = ["*.qml", "qml/*.qml", "qml/components/*.qml", "qml/pages/*.qml", "web/*.html", "web/*.css", "web/*.js", "web/js/*.js", "web/js/pages/*.js", "web/*.md", "web/*.svg", "web/*.json", "web/*.webmanifest", "web/icons/*.png"]
