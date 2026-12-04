@@ -45,11 +45,10 @@ def test_vaapi_encoder_from_intel_vainfo():
     assert gpu.vaapi_hevc is True
 
 
-@pytest.mark.parametrize("encoder", ["hevc_nvenc", "h264_nvenc", "hevc_amdvce", "h264_amdvce"])
-@pytest.mark.xfail(
-    strict=True,
-    reason="portability: SunshineManager.parse_log only recognises *_vaapi encoder names, so NVIDIA/AMD logs report no encoder",
-)
+@pytest.mark.parametrize("encoder", [
+    "hevc_nvenc", "h264_nvenc", "hevc_amdvce", "h264_amdvce",
+    "hevc_amf", "hevc_qsv", "h264_qsv", "libx264", "libx265", "libsvtav1",
+])
 def test_sunshine_log_encoder_names_on_nvidia_and_amd(tmp_path, encoder):
     log = tmp_path / "sunshine.log"
     log.write_text(
