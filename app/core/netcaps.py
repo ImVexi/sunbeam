@@ -176,7 +176,9 @@ def parse_iw_list(text: str) -> dict:
 def parse_reg(text: str) -> dict:
     """Country code and the allowed frequency ranges from `iw reg get`."""
     country = ""
-    match = re.search(r"country\s+([A-Z]{2})", text)
+    # `iw reg get` prints "country 00: DFS-UNSET" for the world regulatory domain;
+    # 00 is a valid two-character code, not a missing domain.
+    match = re.search(r"country\s+([A-Z0-9]{2})", text)
     if match:
         country = match.group(1)
     ranges = []

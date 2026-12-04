@@ -81,10 +81,6 @@ def test_world_regulatory_domain_is_parsed_by_wifi_caps():
     assert reg.country_code == "00"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="portability: netcaps.parse_reg matches [A-Z]{2} only, so country 00 (world) is parsed as no domain at all",
-)
 def test_world_regulatory_domain_is_parsed_by_netcaps():
     assert netcaps.parse_reg(fixture("iw_reg_00.txt"))["country"] == "00"
 
