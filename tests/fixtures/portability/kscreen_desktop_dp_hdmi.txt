@@ -1,0 +1,16 @@
+Output: 1 DP-1 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
+	enabled
+	connected
+	priority 1
+	Modes:  1:2560x1440@144.00*!  2:2560x1440@60.00  3:1920x1080@60.00
+	Geometry: 0,0 2560x1440
+	Scale: 1
+	replication source:0
+Output: 2 HDMI-A-1 2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d7e
+	enabled
+	connected
+	priority 2
+	Modes:  1:1920x1080@60.00*!  2:1280x720@60.00
+	Geometry: 2560,0 1920x1080
+	Scale: 1
+	replication source:0

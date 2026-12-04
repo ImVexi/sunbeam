@@ -1,0 +1,8 @@
+Output: 1 LVDS-1 3b2a1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+	enabled
+	connected
+	priority 1
+	Modes:  1:1366x768@60.00*!  2:1280x720@60.00
+	Geometry: 0,0 1366x768
+	Scale: 1
+	replication source:0

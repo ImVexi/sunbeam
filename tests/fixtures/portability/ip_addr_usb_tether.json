@@ -1,0 +1,36 @@
+[
+  {
+    "ifindex": 1,
+    "ifname": "lo",
+    "flags": ["LOOPBACK", "UP", "LOWER_UP"],
+    "mtu": 65536,
+    "link_type": "loopback",
+    "address": "00:00:00:00:00:00",
+    "addr_info": [
+      {"family": "inet", "local": "127.0.0.1", "prefixlen": 8, "scope": "host"}
+    ]
+  },
+  {
+    "ifindex": 2,
+    "ifname": "wlp0s20f3",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "link_type": "ether",
+    "address": "aa:bb:cc:44:55:66",
+    "addr_info": [
+      {"family": "inet", "local": "192.168.1.21", "prefixlen": 24, "scope": "global"}
+    ]
+  },
+  {
+    "ifindex": 4,
+    "ifname": "enx0a1b2c3d4e5f",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "link_type": "ether",
+    "address": "0a:1b:2c:3d:4e:5f",
+    "addr_info": [
+      {"family": "inet", "local": "10.42.1.1", "prefixlen": 24, "scope": "global"},
+      {"family": "inet6", "local": "fe80::81b:2cff:fe3d:4e5f", "prefixlen": 64, "scope": "link"}
+    ]
+  }
+]

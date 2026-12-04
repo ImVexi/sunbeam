@@ -1,0 +1,8 @@
+Output: 1 DSI-1 9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d
+	enabled
+	connected
+	priority 1
+	Modes:  1:1920x1200@60.00*!  2:1920x1080@60.00
+	Geometry: 0,0 1920x1200
+	Scale: 1
+	replication source:0
