@@ -169,10 +169,17 @@ class VDisplay:
         with open(self._conf, "w", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
 
-    def _call(self, *args: str, timeout: int = 120) -> str:
+    def _call(self, *args: str, timeout: int = 120, env: Mapping[str, str] | None = None) -> str:
         if not self._script:
             raise VDisplayError("vdisplay not found")
-        proc = self._run([self._script, *args], capture_output=True, text=True, timeout=timeout)
+        kwargs = {}
+        if env:
+            # Per-invocation: os.environ is process-wide, and a flag set there is
+            # inherited by every other thread's call made in the same window.
+            import os as _os
+
+            kwargs["env"] = {**_os.environ, **env}
+        proc = self._run([self._script, *args], capture_output=True, text=True, timeout=timeout, **kwargs)
         if getattr(proc, "returncode", 1) != 0:
             raise VDisplayError((proc.stderr or proc.stdout or "vdisplay failed").strip())
         return proc.stdout.strip()
@@ -228,13 +235,4 @@ class VDisplay:
             return self._call("stop", timeout=90)
         # A person pressed a button: the streaming refusal is for timers that guess, not
         # for the hand that owns the machine.
-        import os as _os
-        previous = _os.environ.get("VD_FORCE_TEARDOWN")
-        _os.environ["VD_FORCE_TEARDOWN"] = "1"
-        try:
-            return self._call("stop", timeout=90)
-        finally:
-            if previous is None:
-                _os.environ.pop("VD_FORCE_TEARDOWN", None)
-            else:
-                _os.environ["VD_FORCE_TEARDOWN"] = previous
+        return self._call("stop", timeout=90, env={"VD_FORCE_TEARDOWN": "1"})
