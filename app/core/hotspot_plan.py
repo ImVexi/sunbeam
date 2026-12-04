@@ -8,7 +8,7 @@ disabled or explained comes from this file, so the rules live in one testable pl
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from app.core import netcaps
 

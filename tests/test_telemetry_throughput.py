@@ -5,8 +5,6 @@ the active link by reading /sys/class/net interface byte counters over measured
 intervals, using monotonic clock.
 """
 
-import pytest
-from types import SimpleNamespace
 from app.core.telemetry.collectors.throughput import (
     ThroughputCollector,
 )

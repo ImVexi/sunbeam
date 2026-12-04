@@ -1,6 +1,5 @@
 """Unit tests for connection module."""
 
-import pytest
 from app.core.connection import (
     Connection, 
     ConnectionKind, 

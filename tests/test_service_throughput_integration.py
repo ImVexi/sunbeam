@@ -10,11 +10,9 @@ Tests the AppService._get_local_link_mbps() method which:
 All file I/O is injected; no real /sys reads.
 """
 
-import pytest
 import ipaddress
-from types import SimpleNamespace
 from app.core.telemetry.collectors.throughput import ThroughputCollector
-from app.core.telemetry.metrics import Metric, MetricStatus
+from app.core.telemetry.metrics import MetricStatus
 
 
 class MockReadPath:

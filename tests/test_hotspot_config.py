@@ -12,19 +12,13 @@ to ensure tests reflect actual hardware capabilities and regulatory constraints.
 
 import pytest
 from pathlib import Path
-from typing import Dict, Any, List
-from unittest.mock import Mock, patch
 
 from app.core.wifi_caps import (
     parse_iw_list,
     parse_iw_reg_get,
-    parse_iw_dev,
-    parse_iw_survey,
     CapabilityMatrixBuilder,
     Band,
     ChannelWidth,
-    RegFlag,
-    RegulatoryDomain,
     HotspotSettings,
     validate_hotspot,
     ChannelSurvey,
@@ -38,11 +32,8 @@ from app.core.channel_health import (
 
 from app.core.hotspot_config import (
     HotspotConfig,
-    WifiMode,
-    SecurityMode,
 )
 
-from app.core.net import NetworkManager
 
 
 class TestHotspotConfigRealFixture:

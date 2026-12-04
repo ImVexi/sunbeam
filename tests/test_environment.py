@@ -2,13 +2,11 @@
 
 import json
 import pytest
-from pathlib import Path
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import patch
 
 from app.core.environment import (
     ToolStatus,
     GPUInfo,
-    DisplayOutputInfo,
     WiFiInterfaceInfo,
     EnvironmentReport,
     probe_environment,
@@ -552,7 +550,6 @@ class TestCaching:
 def test_child_process_env_drops_qt_platform(monkeypatch):
     """A headless self-check sets QT_QPA_PLATFORM=offscreen; exporting it to kscreen-doctor
     makes the tool report zero displays. Children must never inherit it."""
-    import os as _os
     from app.core.environment import _child_env
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")

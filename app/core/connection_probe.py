@@ -166,7 +166,6 @@ def _is_usb_interface(
     device_type = props.get('GENERAL.TYPE', '').lower()
     if device_type == 'ethernet':
         # Check hardware info for USB
-        hwaddr = props.get('GENERAL.HWADDR', '')
         driver = props.get('GENERAL.DRIVER', '')
         
         # If sysfs indicates USB, consider this USB

@@ -1,0 +1,33 @@
+# Lint configuration: bug-catching rules only. This is not a style pass — formatting is
+# left to the editor, and every rule selected here flags something that can change
+# behaviour (undefined names, dead imports, shadowed definitions, bare raises).
+
+target-version = "py310"
+line-length = 120
+
+[lint]
+select = [
+    "E9",    # syntax/runtime errors (undefined names, duplicate dict keys, ...)
+    "F63",   # invalid escape sequences and comparisons
+    "F7",    # statements that have no effect
+    "F82",   # undefined names in __all__ / forward references
+    "F401",  # unused imports
+    "F811",  # redefinition of an unused name
+    "F841",  # local variable assigned but never used
+    "B006",  # mutable default arguments
+    "B904",  # raise ... from inside except
+]
+
+[lint.per-file-ignores]
+# Files owned by open PRs. Fixing lint here would conflict on rebase, so the findings are
+# suppressed until those PRs land; remove the entry then and fix the code.
+"app/main.py" = ["F841"]  # pending open PR
+"app/core/service.py" = ["F401", "F841", "B904"]  # pending open PR
+"app/core/hotspot_runtime.py" = ["F401"]  # pending open PR
+"app/core/net.py" = ["F401"]  # pending open PR
+"app/core/sunshine.py" = ["F401", "F841"]  # pending open PR
+"app/core/sunshine_pair.py" = ["F401"]  # pending open PR
+"app/core/uplinks.py" = ["F401"]  # pending open PR
+# Tests often keep intermediate results around while debugging a failure; the value is
+# still exercised by the call itself, so an unused binding is not a defect worth churn.
+"tests/**" = ["F841"]

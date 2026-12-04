@@ -7,7 +7,6 @@ test result summarization, and Wi-Fi configuration ranking for channel measureme
 from __future__ import annotations
 
 import random
-from typing import Optional
 
 
 # Cache for generated payloads to avoid regenerating the same size

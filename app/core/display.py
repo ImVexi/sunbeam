@@ -6,23 +6,17 @@ caller's job, through an injected runner, so the module stays testable without a
 
 from __future__ import annotations
 
-import re
 import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, List, Optional, Tuple
 
 from .connectors import (
-    OFF,
-    ON,
-    argv_set_status,
-    default_target,
     disable_candidates,
     find as find_connector,
     plan_restore,
     plan_solo,
     scan_connectors,
-    verify_state,
 )
 from .kscreen import (
     KScreenOutput,

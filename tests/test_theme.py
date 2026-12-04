@@ -1,7 +1,6 @@
 """Tests for the theme system: loading, merging, validation, import, selection."""
 
 import json
-import os
 
 import pytest
 

@@ -11,9 +11,6 @@ Tests that the UI:
 All I/O is injected: mock fetch responses, mock document visibility.
 """
 
-import pytest
-from types import SimpleNamespace
-from unittest.mock import Mock, MagicMock, patch, call
 
 
 class MockFetchResponse:

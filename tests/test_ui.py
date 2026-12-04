@@ -266,8 +266,9 @@ class TestUIControllerQMLEngine:
         offscreen platform is not available.
         """
         try:
-            from PySide6.QtGui import QGuiApplication
-            from PySide6.QmlEngine import QQmlApplicationEngine
+            # Imported only to prove PySide6 is present; the engine comes from the app.
+            from PySide6.QtGui import QGuiApplication  # noqa: F401
+            from PySide6.QmlEngine import QQmlApplicationEngine  # noqa: F401
         except ImportError:
             pytest.skip("PySide6 not installed")
         
@@ -298,8 +299,9 @@ class TestUIControllerQMLEngine:
     def test_build_engine_finds_qml_file(self):
         """Test that build_engine() finds the main.qml file."""
         try:
-            from PySide6.QtGui import QGuiApplication
-            from PySide6.QmlEngine import QQmlApplicationEngine
+            # Imported only to prove PySide6 is present; the engine comes from the app.
+            from PySide6.QtGui import QGuiApplication  # noqa: F401
+            from PySide6.QmlEngine import QQmlApplicationEngine  # noqa: F401
         except ImportError:
             pytest.skip("PySide6 not installed")
         
@@ -515,7 +517,7 @@ class TestQMLControllerProfiles:
             os.environ["QT_QPA_PLATFORM"] = "offscreen"
             
             from app.main import build_engine
-            from PySide6.QtCore import QObject
+            from PySide6.QtCore import QObject  # noqa: F401  (availability probe)
             
             engine = build_engine()
             root_objects = engine.rootObjects()

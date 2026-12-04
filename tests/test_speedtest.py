@@ -5,7 +5,6 @@ including single-sample case, summarise by_method averaging, rank_configs dedupl
 and build_plan determinism. No network access.
 """
 
-import pytest
 from app.core.speedtest import (
     payload,
     throughput_mbps,

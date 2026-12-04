@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 THEME_VERSION = 1
@@ -206,7 +206,7 @@ class ThemeManager:
         try:
             radius = float(radius)
         except (TypeError, ValueError):
-            raise ThemeError(f"{source}: radius must be a number")
+            raise ThemeError(f"{source}: radius must be a number") from None
         if not 0 <= radius <= 24:
             raise ThemeError(f"{source}: radius must be between 0 and 24")
         return Theme(id=raw.get("id") or name.lower().replace(" ", "-"), name=name,
@@ -263,7 +263,8 @@ class ThemeManager:
 
     def import_file(self, path: str) -> Dict[str, object]:
         """Validate a theme file, copy it in, and return the new theme's summary."""
-        theme = self.load_file(path)
+        # Load first so an unreadable file raises before we write anything.
+        self.load_file(path)
         stem = os.path.splitext(os.path.basename(path))[0]
         if stem in BUILTIN or stem == "system":
             stem = stem + "-custom"
