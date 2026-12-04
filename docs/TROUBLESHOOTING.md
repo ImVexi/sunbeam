@@ -1,5 +1,10 @@
 # Troubleshooting
 
+## First step: `sunbeam doctor`
+
+Run `sunbeam doctor` (or `python -m app.main doctor` from a source checkout). It checks the distro, session, required tools, NetworkManager, Wi-Fi AP support, interfaces and subnet conflicts, the iPad USB link, GPU encoders, displays, Sunshine, the sudo helper and firewall rules. MACs, hostnames, user names, SSIDs and public IPs are redacted, so the output can be pasted into a bug report. `--json` prints machine-readable output. Exit code is 1 only when a check fails.
+
+
 Start with the state, not a guess:
 
 ```bash
