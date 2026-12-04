@@ -850,3 +850,78 @@ def test_self_check_fails_when_app_not_importable(tmp_path: Path) -> None:
     shutil.rmtree(next((venv / "lib").glob("python*/site-packages/app")))
     result = _source(INSTALL, "run_self_check", env)
     assert result.returncode != 0
+
+
+# ---------------------------------------------------------------------------
+# User-level rollback
+# ---------------------------------------------------------------------------
+
+def _user_env(tmp_path: Path) -> tuple[dict, Path]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _systemctl_stub(bin_dir, tmp_path / "systemctl.log")
+    home = tmp_path / "home"
+    home.mkdir()
+    return _base_env(tmp_path, bin_dir, home), home
+
+
+def test_fresh_install_failure_leaves_no_user_level_files(tmp_path: Path) -> None:
+    env, home = _user_env(tmp_path)
+    body = """
+USER_PHASE=true
+create_directories || exit 11
+mkdir -p "$VENV_DIR/bin"; VENV_TOUCHED=true; echo x > "$VENV_DIR/bin/python"
+AUTOSTART_MODE=true
+create_desktop_entry || exit 12
+install_vdisplay
+install_systemd_user_unit || exit 13
+test -e "$BIN_DIR/sunbeam" || exit 14
+rollback_user_changes
+"""
+    result = _source(INSTALL, body, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    leftovers = sorted(str(p.relative_to(home)) for p in home.rglob("*"))
+    assert leftovers == [], leftovers
+
+
+def test_failed_reinstall_restores_previous_files_and_venv(tmp_path: Path) -> None:
+    env, home = _user_env(tmp_path)
+    launcher = home / ".local/bin/sunbeam"
+    desktop = home / ".local/share/applications/sunbeam.desktop"
+    venv = home / ".local/share/sunbeam/venv"
+    for path, text in ((launcher, "old-launcher"), (desktop, "old-desktop"), (venv / "bin/python", "old-venv")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    body = """
+USER_PHASE=true
+create_directories || exit 11
+# emulate build_venv's move-aside and a half-built replacement
+VENV_BACKUP="$APP_DIR/venv.bak.$$"; mv "$VENV_DIR" "$VENV_BACKUP"; VENV_TOUCHED=true
+mkdir -p "$VENV_DIR/bin"; echo new > "$VENV_DIR/bin/python"
+create_desktop_entry || exit 12
+rollback_user_changes
+"""
+    result = _source(INSTALL, body, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert launcher.read_text() == "old-launcher"
+    assert desktop.read_text() == "old-desktop"
+    assert (venv / "bin/python").read_text() == "old-venv"
+    assert not list((home / ".local/share/sunbeam").glob("venv.bak*"))
+
+
+def test_successful_install_keeps_user_files(tmp_path: Path) -> None:
+    env, home = _user_env(tmp_path)
+    body = """
+USER_PHASE=true
+create_directories && create_desktop_entry || exit 12
+end_user_phase
+rollback_user_changes
+"""
+    result = _source(INSTALL, body, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (home / ".local/bin/sunbeam").exists()
+
+
+def test_do_install_wires_user_rollback() -> None:
+    text = INSTALL.read_text(encoding="utf-8")
+    assert "rollback_user_changes" in text.split("do_install() {", 1)[1].split("_do_install() {", 1)[0]

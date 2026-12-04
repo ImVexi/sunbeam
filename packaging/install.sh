@@ -62,6 +62,16 @@ SUDOERS_BACKUP=""
 CREATED_FIREWALL_SCRIPT=false
 CREATED_FIREWALL_HOOK=false
 
+# User-level rollback bookkeeping: files/dirs created by THIS run are removed, files
+# that existed before are backed up and restored. Nothing pre-existing is deleted.
+USER_PHASE=false
+USER_NEW_FILES=()
+USER_NEW_DIRS=()
+USER_BACKUPS=()
+USER_BACKUP_DIR=""
+USER_UNITS_CREATED=()
+VENV_TOUCHED=false
+
 # Color output for readability
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
@@ -306,21 +316,97 @@ check_system_dependencies() {
     return 0
 }
 
+# Record a user-level file BEFORE writing it. Pre-existing files are copied aside so a
+# failed run restores them; new ones are removed on rollback.
+user_track_file() {
+    local path="$1" idx
+    [[ "${USER_PHASE}" == true ]] || return 0
+    if [[ -e "${path}" || -L "${path}" ]]; then
+        if [[ -z "${USER_BACKUP_DIR}" ]]; then
+            USER_BACKUP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sunbeam-user-bak.XXXXXX")" || return 0
+        fi
+        idx=${#USER_BACKUPS[@]}
+        if cp -p "${path}" "${USER_BACKUP_DIR}/${idx}" 2>/dev/null; then
+            USER_BACKUPS+=("${path}|${USER_BACKUP_DIR}/${idx}")
+        fi
+    else
+        USER_NEW_FILES+=("${path}")
+    fi
+}
+
+# mkdir -p that remembers every directory it had to create.
+user_mkdir_p() {
+    local dir="$1" missing=() d
+    d="${dir}"
+    while [[ -n "${d}" && "${d}" != "/" && ! -d "${d}" ]]; do
+        missing+=("${d}")
+        d="$(dirname "${d}")"
+    done
+    mkdir -p "${dir}" || return 1
+    if [[ "${USER_PHASE}" == true ]]; then
+        # Shallowest first, so reverse-order removal deletes children before parents.
+        local i
+        for (( i=${#missing[@]}-1; i>=0; i-- )); do
+            USER_NEW_DIRS+=("${missing[i]}")
+        done
+    fi
+    return 0
+}
+
+# Undo user-level changes made by this run. Safe to call more than once.
+rollback_user_changes() {
+    [[ "${USER_PHASE}" == true ]] || return 0
+    USER_PHASE=false
+    log_warn "Install failed; removing user-level files created by this run..."
+
+    local u
+    for u in "${USER_UNITS_CREATED[@]}"; do
+        systemctl --user disable --now "${u}" >/dev/null 2>&1 || true
+    done
+
+    local f i pair orig bak
+    for (( i=${#USER_NEW_FILES[@]}-1; i>=0; i-- )); do
+        rm -f "${USER_NEW_FILES[i]}" 2>/dev/null || true
+    done
+    for pair in "${USER_BACKUPS[@]}"; do
+        orig="${pair%%|*}"; bak="${pair#*|}"
+        cp -p "${bak}" "${orig}" 2>/dev/null || log_warn "Could not restore ${orig}"
+    done
+    if [[ "${VENV_TOUCHED}" == true ]]; then
+        restore_previous_venv
+    fi
+    for (( i=${#USER_NEW_DIRS[@]}-1; i>=0; i-- )); do
+        rmdir "${USER_NEW_DIRS[i]}" 2>/dev/null || true
+    done
+    [[ -n "${USER_BACKUP_DIR}" ]] && rm -rf "${USER_BACKUP_DIR}"
+    if (( ${#USER_UNITS_CREATED[@]} > 0 )); then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+    log_warn "User-level changes rolled back."
+}
+
+# Install finished: drop the backups.
+end_user_phase() {
+    USER_PHASE=false
+    [[ -n "${USER_BACKUP_DIR}" ]] && rm -rf "${USER_BACKUP_DIR}"
+    USER_BACKUP_DIR=""
+}
+
 # Create installation directories
 create_directories() {
     log_info "Creating installation directories..."
 
-    if ! mkdir -p "${APP_DIR}" 2>/dev/null; then
+    if ! user_mkdir_p "${APP_DIR}" 2>/dev/null; then
         log_error "Failed to create app directory: ${APP_DIR}"
         return 1
     fi
 
-    if ! mkdir -p "${BIN_DIR}" 2>/dev/null; then
+    if ! user_mkdir_p "${BIN_DIR}" 2>/dev/null; then
         log_error "Failed to create bin directory: ${BIN_DIR}"
         return 1
     fi
 
-    if ! mkdir -p "${DESKTOP_DIR}" 2>/dev/null; then
+    if ! user_mkdir_p "${DESKTOP_DIR}" 2>/dev/null; then
         log_error "Failed to create desktop directory: ${DESKTOP_DIR}"
         return 1
     fi
@@ -342,6 +428,7 @@ restore_previous_venv() {
         mv "${VENV_BACKUP}" "${VENV_DIR}" || log_error "Could not restore previous venv from ${VENV_BACKUP}"
     fi
     VENV_BACKUP=""
+    VENV_TOUCHED=false
 }
 
 # Verify an installed venv the way a user would run it: from a neutral directory,
@@ -389,6 +476,8 @@ build_venv() {
             return 1
         fi
     fi
+    # From here a rollback must put the previous venv back (or remove the new one).
+    VENV_TOUCHED=true
 
     log_info "Building the virtual environment at ${VENV_DIR}..."
     rm -rf "${staged_src}"
@@ -433,6 +522,7 @@ finalize_venv() {
         rm -rf "${VENV_BACKUP}"
     fi
     VENV_BACKUP=""
+    VENV_TOUCHED=false
 }
 
 # Install the vdisplay helper. The crash-recovery guard is a systemd timer, i.e. an
@@ -443,7 +533,8 @@ install_vdisplay() {
     if [[ ! -f "$src" ]]; then
         return 1
     fi
-    mkdir -p "${BIN_DIR}"
+    user_mkdir_p "${BIN_DIR}" || return 1
+    user_track_file "${BIN_DIR}/vdisplay"
     install -m 0755 "$src" "${BIN_DIR}/vdisplay" || return 1
     log_info "Virtual display helper installed at: ${BIN_DIR}/vdisplay"
 
@@ -452,6 +543,16 @@ install_vdisplay() {
         return 0
     fi
 
+    # vdisplay writes these itself; record them first so a rollback removes them.
+    local unit_dir="${SYSTEMD_USER_UNIT_DIR}"
+    user_mkdir_p "${unit_dir}/sunshine.service.d" || true
+    user_mkdir_p "${HOME}/.config/sunshine" || true
+    user_track_file "${HOME}/.config/sunshine/vdisplay.lock"
+    user_track_file "${HOME}/.config/sunshine/vdisplay.log"
+    [[ -e "${unit_dir}/sunbeam-guard.timer" ]] || USER_UNITS_CREATED+=("sunbeam-guard.timer")
+    user_track_file "${unit_dir}/sunbeam-guard.service"
+    user_track_file "${unit_dir}/sunbeam-guard.timer"
+    user_track_file "${unit_dir}/sunshine.service.d/sunbeam-recover.conf"
     if "${BIN_DIR}/vdisplay" install >/dev/null 2>&1; then
         log_info "Crash-recovery guard installed (sunbeam-guard.timer)"
     else
@@ -464,6 +565,8 @@ create_desktop_entry() {
     log_info "Creating desktop entry at ${DESKTOP_FILE}..."
 
     local wrapper_script="${BIN_DIR}/${APP_NAME}"
+    user_track_file "${wrapper_script}"
+    user_track_file "${DESKTOP_FILE}"
 
     # Create wrapper script for launching from desktop.
     # Call the venv's entry point by absolute path: `sunbeam` after activation
@@ -760,6 +863,7 @@ EOF
 # trap. It never deletes a path that existed before the install started.
 rollback_system_changes() {
     if [[ "${SYSTEM_PHASE}" != true ]]; then
+        rollback_user_changes
         return 0
     fi
     SYSTEM_PHASE=false
@@ -784,6 +888,7 @@ rollback_system_changes() {
     fi
 
     log_warn "System-wide changes rolled back."
+    rollback_user_changes
 }
 
 begin_system_phase() {
@@ -830,7 +935,9 @@ install_systemd_user_unit() {
 
     log_info "Installing systemd user unit for autostart..."
 
-    mkdir -p "${SYSTEMD_USER_UNIT_DIR}" 2>/dev/null
+    user_mkdir_p "${SYSTEMD_USER_UNIT_DIR}" 2>/dev/null
+    [[ -e "${SYSTEMD_UNIT_FILE}" ]] || USER_UNITS_CREATED+=("sunbeam.service")
+    user_track_file "${SYSTEMD_UNIT_FILE}"
 
     if ! cat > "${SYSTEMD_UNIT_FILE}" << EOF
 [Unit]
@@ -889,8 +996,8 @@ run_self_check() {
         return 1
     fi
 
-    out=$( cd / && QT_QPA_PLATFORM=offscreen PYTHONSAFEPATH=1 timeout 120 "${launcher}" --self-check 2>&1 )
-    rc=$?
+    # `&& rc=0 || rc=$?` keeps a non-zero launcher status from tripping the ERR trap.
+    out=$( cd / && QT_QPA_PLATFORM=offscreen PYTHONSAFEPATH=1 timeout 120 "${launcher}" --self-check 2>&1 ) && rc=0 || rc=$?
     printf '%s\n' "${out}"
     case "${rc}" in
         0) ;;
@@ -913,8 +1020,24 @@ run_self_check() {
     return 0
 }
 
-# Perform installation
+# Perform installation. Any failure rolls back user-level files created by this run
+# and restores the previous venv and files.
 do_install() {
+    local rc=0
+    _do_install || rc=$?
+    if [[ ${rc} -ne 0 ]]; then
+        # rollback_system_changes also rolls back user-level files; outside the system
+        # phase only the user-level part applies.
+        if [[ "${SYSTEM_PHASE}" == true ]]; then
+            rollback_system_changes
+        else
+            rollback_user_changes
+        fi
+    fi
+    return "${rc}"
+}
+
+_do_install() {
     log_info "Starting Sunbeam installation..."
 
     require_normal_user install || return 1
@@ -938,6 +1061,7 @@ do_install() {
     # Check system dependencies (warning only, not fatal)
     check_system_dependencies
 
+    USER_PHASE=true
     if ! create_directories; then
         return 1
     fi
@@ -981,13 +1105,15 @@ do_install() {
     fi
 
     write_install_manifest
-    end_system_phase
 
-    # Run self-check; a launcher that cannot start is a failed install.
+    # Self-check while the system phase is still open: if the app cannot start, the
+    # system-wide changes are rolled back along with the user-level ones.
     if ! run_self_check; then
         log_error "Installation failed the post-install self-check; Sunbeam will not start."
         return 1
     fi
+    end_system_phase
+    end_user_phase
 
     # The new venv has imported successfully and the entry point exists; the old one
     # is no longer needed.
