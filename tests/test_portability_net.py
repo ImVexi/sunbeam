@@ -23,6 +23,17 @@ def classify(name: str):
     return uplinks.UplinkSelector()._classify_interface(name).type
 
 
+def test_enx_mac_usb_name_is_usb():
+    assert classify("enx0a1b2c3d4e5f") == uplinks.InterfaceType.CLIENT_LINK_USB
+
+
+def test_enx_with_a_real_nic_driver_stays_an_uplink(monkeypatch):
+    # The same udev name is a USB Ethernet dongle when a NIC driver binds it;
+    # only the driver tells a dongle with internet from a phone tether.
+    monkeypatch.setattr(uplinks, "_usb_identity", lambda name: ("r8152", "0bda"))
+    assert classify("enx0a1b2c3d4e5f") == uplinks.InterfaceType.INTERNET_UPLINK_ETHERNET
+
+
 def test_predictable_wifi_name_is_an_uplink():
     assert classify("wlp0s20f3") == uplinks.InterfaceType.INTERNET_UPLINK_WIFI
 
@@ -35,14 +46,6 @@ def test_docker_bridge_and_veth_are_ignored():
 
 def test_wlx_mac_wifi_name_is_wifi():
     assert classify("wlx001122334455") == uplinks.InterfaceType.INTERNET_UPLINK_WIFI
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="portability: uplinks classifies enx<mac> (USB Ethernet gadget) as an internet uplink instead of a client link",
-)
-def test_enx_mac_usb_name_is_usb():
-    assert classify("enx0a1b2c3d4e5f") == uplinks.InterfaceType.CLIENT_LINK_USB
 
 
 @pytest.mark.xfail(
