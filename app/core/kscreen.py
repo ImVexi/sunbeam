@@ -19,17 +19,54 @@ else falls back to `connected`.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Mapping, Optional
 
 OUTPUT_RE = re.compile(r"^Output:\s+(\d+)\s+(\S+)(?:\s+(\S+))?\s*$")
+# kscreen-doctor translates every label. The header is still recognizable by its
+# shape: an unindented label, an index, the connector name and an optional uuid.
+# Connector names always contain a dash (eDP-1, HDMI-A-1, Virtual-Monitor), which
+# keeps prose such as "Note: 5 apples" from opening a bogus output.
+OUTPUT_SHAPE_RE = re.compile(r"^(?:[^\s:]+):\s+(\d+)\s+([A-Za-z][\w.]*-\S+)(?:\s+(\S+))?\s*$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 PRIORITY_RE = re.compile(r"^\s+priority\s+(\d+)\s*$")
 GEOMETRY_RE = re.compile(r"^\s+Geometry:\s+(-?\d+),(-?\d+)\s+(\d+)x(\d+)\s*$")
+# Localized geometry keeps the same numbers, only the label changes.
+GEOMETRY_SHAPE_RE = re.compile(r"^\s+[^\s:]+:\s+(-?\d+),(-?\d+)\s+(\d+)x(\d+)\s*$")
 SCALE_RE = re.compile(r"^\s+Scale:\s+([\d.]+)\s*$")
 REPLICATION_RE = re.compile(r"^\s+replication source:\s*(\d+)\s*$")
 MODE_RE = re.compile(r"(\d+):(\d+)x(\d+)@([\d.]+)(\*?)(!?)")
+# An indented `<label>: <mode> <mode> ...` line made only of mode tokens. The label
+# is localized, so it is matched by shape rather than by the word "Modes".
+MODES_LINE_RE = re.compile(
+    r"^\s+[^\s:]+:\s+(?:\d+:\d+x\d+@[\d.]+\*?!?\s*)+$"
+)
+
+# kscreen-doctor localizes its output. Every invocation must pin the C locale so
+# field labels stay parseable; doctor_env() is the one place that decision lives.
+DOCTOR_ENV_OVERRIDES = {"LC_ALL": "C", "LANG": "C"}
+
+
+def doctor_env(base: Optional[Mapping[str, str]] = None) -> dict:
+    """Environment for kscreen-doctor: the caller's, with a forced C locale."""
+    env = dict(os.environ if base is None else base)
+    env.update(DOCTOR_ENV_OVERRIDES)
+    return env
+
+
+def run_kscreen_doctor(binary: str = "kscreen-doctor", runner=None, timeout: int = 5):
+    """Run `kscreen-doctor -o` under the C locale.
+
+    kscreen.py itself has no other subprocess call; callers that shell out
+    should pass doctor_env() (or use this helper) so a translated desktop
+    cannot change the tokens the parser matches.
+    """
+    runner = runner or subprocess.run
+    return runner([binary, "-o"], capture_output=True, text=True,
+                  timeout=timeout, env=doctor_env())
 
 
 @dataclass
@@ -95,7 +132,7 @@ def parse_kscreen_doctor_output(text: str) -> List[KScreenOutput]:
         line = ANSI_RE.sub("", raw_line).rstrip("\n")
         stripped = line.strip()
 
-        match = OUTPUT_RE.match(line)
+        match = OUTPUT_RE.match(line) or OUTPUT_SHAPE_RE.match(line)
         if match:
             flush()
             current = KScreenOutput(
@@ -119,7 +156,7 @@ def parse_kscreen_doctor_output(text: str) -> List[KScreenOutput]:
         if stripped == "connected":
             current.connected = True
             continue
-        if stripped.startswith("Modes:"):
+        if MODES_LINE_RE.match(line):
             for m in MODE_RE.finditer(stripped):
                 current.modes.append(
                     KScreenMode(
@@ -133,7 +170,7 @@ def parse_kscreen_doctor_output(text: str) -> List[KScreenOutput]:
                 )
             continue
 
-        m = GEOMETRY_RE.match(line)
+        m = GEOMETRY_RE.match(line) or GEOMETRY_SHAPE_RE.match(line)
         if m:
             current.x, current.y = int(m.group(1)), int(m.group(2))
             current.width, current.height = int(m.group(3)), int(m.group(4))

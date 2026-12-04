@@ -559,6 +559,16 @@ def _child_env() -> dict:
     return env
 
 
+def _env_for(cmd: list[str]) -> dict:
+    """Child environment for cmd; kscreen-doctor additionally gets the C locale."""
+    env = _child_env()
+    if cmd and os.path.basename(str(cmd[0])) == "kscreen-doctor":
+        from app.core.kscreen import doctor_env
+
+        env = doctor_env(env)
+    return env
+
+
 def _default_runner(cmd: list[str]) -> str:
     """Default runner using subprocess."""
     import subprocess
@@ -569,7 +579,7 @@ def _default_runner(cmd: list[str]) -> str:
             text=True,
             timeout=5,
             check=False,
-            env=_child_env(),
+            env=_env_for(cmd),
         )
         # Some tools (vainfo, kscreen-doctor) print useful output and still exit non-zero
         # when they cannot open a display. Discarding that output loses real capability data.
@@ -883,7 +893,7 @@ def _run_for_parser(argv, **kwargs):
 
     try:
         completed = subprocess.run(
-            argv, capture_output=True, text=True, timeout=5, check=False, env=_child_env()
+            argv, capture_output=True, text=True, timeout=5, check=False, env=_env_for(list(argv))
         )
         return Result(completed.stdout or completed.stderr or "")
     except (OSError, subprocess.SubprocessError):

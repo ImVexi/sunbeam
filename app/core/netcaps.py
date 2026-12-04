@@ -117,7 +117,9 @@ def parse_iw_list(text: str) -> dict:
             continue
         widths = [20, 40]
         has_eht = "EHT Iftypes" in body or re.search(r"BW\s*=\s*(160|320)", body) is not None
-        if "VHT Capabilities" in body or has_eht:
+        # VHT is not printed for 6 GHz, where HE is the baseline: an HE Iftype on a
+        # 6 GHz band therefore implies 80 MHz even though no VHT block appears.
+        if "VHT Capabilities" in body or has_eht or "HE Iftypes" in body:
             widths.append(80)
         # A width implies the narrower ones: 320 MHz hardware also runs 160.
         if has_eht or "160 MHz" in body:
@@ -176,7 +178,9 @@ def parse_iw_list(text: str) -> dict:
 def parse_reg(text: str) -> dict:
     """Country code and the allowed frequency ranges from `iw reg get`."""
     country = ""
-    match = re.search(r"country\s+([A-Z]{2})", text)
+    # `iw reg get` prints "country 00: DFS-UNSET" for the world regulatory domain;
+    # 00 is a valid two-character code, not a missing domain.
+    match = re.search(r"country\s+([A-Z0-9]{2})", text)
     if match:
         country = match.group(1)
     ranges = []
@@ -327,8 +331,11 @@ class Detector:
             "concurrent_bands": parsed["concurrent_bands"],
         })
 
-        reg = parse_reg(self._text(["/usr/sbin/iw", "reg", "get"]) if self._which("iw") else "")
-        if not reg.get("country"):
+        # Run the iw we actually found: distros install it in /usr/bin, /usr/sbin or
+        # /sbin, and a hardcoded /usr/sbin/iw fails on the ones that use another path.
+        iw_bin = shutil.which("iw") or "iw"
+        reg = parse_reg(self._text([iw_bin, "reg", "get"]))
+        if not reg.get("country") and iw_bin != "iw":
             reg = parse_reg(self._text(["iw", "reg", "get"]))
         caps["country"] = reg.get("country", "")
 
