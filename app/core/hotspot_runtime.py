@@ -444,8 +444,12 @@ class HotspotRuntime:
         security = settings.get("security") or "wpa2wpa3"
         hidden = bool(settings.get("hidden"))
 
+        # Build under a temporary name when a profile is live, so a failure at `add`
+        # leaves the running access point untouched instead of deleted.
+        exists = self._connection_exists()
+        new_name = f"{self.connection_name}-new" if exists else self.connection_name
         argv = ["nmcli", "connection", "add", "type", "wifi", "ifname", self.interface,
-                "con-name", self.connection_name, "ssid", ssid,
+                "con-name", new_name, "ssid", ssid,
                 "802-11-wireless.mode", "ap",
                 "802-11-wireless.band", band_code(band),
                 "ipv4.method", "shared", "ipv6.method", "ignore"]
@@ -466,9 +470,18 @@ class HotspotRuntime:
                      "802-11-wireless-security.pmf",
                      "required" if security == "wpa3" else "optional"])
 
-        if self._connection_exists():
-            self._call(["nmcli", "connection", "delete", self.connection_name])
+        if exists:
+            # A stale temp profile from an interrupted run must not collide.
+            try:
+                self._call(["nmcli", "connection", "delete", new_name])
+            except HotspotError:
+                pass
         self._call(argv)
+        if exists:
+            # The new profile exists and is valid: only now retire the old one.
+            self._call(["nmcli", "connection", "delete", self.connection_name])
+            self._call(["nmcli", "connection", "modify", new_name,
+                        "connection.id", self.connection_name])
         # An access point on a DFS channel waits for a clear-channel check before it
         # beacons, and NetworkManager sits on the command until that finishes. Hold it to
         # 35 s and say so, rather than letting the request hang until something upstream
@@ -503,7 +516,15 @@ class HotspotRuntime:
         except HotspotError:
             previous = ""
 
-        status = self.enable(settings)
+        try:
+            status = self.enable(settings)
+        except HotspotError as exc:
+            # A failed bring-up must not strand the radio with no uplink and no AP.
+            self.disable()
+            restored = self.restore_uplink(previous)
+            raise HotspotError(
+                f"{exc}" + (" The previous connection was restored." if restored else "")
+            ) from exc
         if probe is not None:
             try:
                 healthy = bool(probe())

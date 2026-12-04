@@ -198,3 +198,27 @@ class TestResolveAuto:
 
     def test_unknown_band_falls_back_to_5ghz_plan(self):
         assert hotspot_runtime.resolve_auto("", 0, 0) == (36, 80)
+
+
+def test_failed_add_leaves_the_live_profile_in_place():
+    """The old profile is retired only after the replacement has been created."""
+    nm = FakeNM(exists=True, fail_on=("connection add",))
+    with pytest.raises(HotspotError):
+        HotspotRuntime(runner=nm).enable({"ssid": "Sunbeam", "password": "longenough"})
+    assert ["nmcli", "connection", "delete", "sunbeam-hotspot"] not in nm.calls
+
+
+def test_replacement_is_built_under_a_temp_name_then_swapped():
+    nm = FakeNM(exists=True)
+    HotspotRuntime(runner=nm).enable({"ssid": "Sunbeam", "password": "longenough"})
+    add = next(c for c in nm.calls if c[:3] == ["nmcli", "connection", "add"])
+    assert add[add.index("con-name") + 1] == "sunbeam-hotspot-new"
+    assert ["nmcli", "connection", "modify", "sunbeam-hotspot-new", "connection.id", "sunbeam-hotspot"] in nm.calls
+
+
+def test_apply_restores_uplink_when_enable_fails():
+    nm = FakeNM(active="Home:wlan0:802-11-wireless:activated", fail_on=("connection up sunbeam",))
+    rt = HotspotRuntime(runner=nm)
+    with pytest.raises(HotspotError) as err:
+        rt.apply({"ssid": "Sunbeam", "password": "longenough"})
+    assert ["nmcli", "connection", "up", "Home"] in nm.calls

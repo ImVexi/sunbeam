@@ -1546,7 +1546,13 @@ class AppService:
         try:
             if mode == "off":
                 self.shared.stop(quiet=True)
-                self._hotspot_disable({})
+                result = self._hotspot_disable({})
+                if isinstance(result, dict) and result.get("active"):
+                    # disable() swallows errors; believing it would persist "off" while
+                    # the access point is still beaconing.
+                    raise RuntimeError("the hotspot is still broadcasting; mode not changed")
+                # The radio stops being an AP here: put it back on a network.
+                self._restore_uplink_band()
             elif mode == "dedicated":
                 self.shared.stop(quiet=True)
                 bring_up("dedicated")
