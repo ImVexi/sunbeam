@@ -331,8 +331,11 @@ class Detector:
             "concurrent_bands": parsed["concurrent_bands"],
         })
 
-        reg = parse_reg(self._text(["/usr/sbin/iw", "reg", "get"]) if self._which("iw") else "")
-        if not reg.get("country"):
+        # Run the iw we actually found: distros install it in /usr/bin, /usr/sbin or
+        # /sbin, and a hardcoded /usr/sbin/iw fails on the ones that use another path.
+        iw_bin = shutil.which("iw") or "iw"
+        reg = parse_reg(self._text([iw_bin, "reg", "get"]))
+        if not reg.get("country") and iw_bin != "iw":
             reg = parse_reg(self._text(["iw", "reg", "get"]))
         caps["country"] = reg.get("country", "")
 
