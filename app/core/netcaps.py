@@ -117,7 +117,9 @@ def parse_iw_list(text: str) -> dict:
             continue
         widths = [20, 40]
         has_eht = "EHT Iftypes" in body or re.search(r"BW\s*=\s*(160|320)", body) is not None
-        if "VHT Capabilities" in body or has_eht:
+        # VHT is not printed for 6 GHz, where HE is the baseline: an HE Iftype on a
+        # 6 GHz band therefore implies 80 MHz even though no VHT block appears.
+        if "VHT Capabilities" in body or has_eht or "HE Iftypes" in body:
             widths.append(80)
         # A width implies the narrower ones: 320 MHz hardware also runs 160.
         if has_eht or "160 MHz" in body:
