@@ -210,6 +210,7 @@ class RemoteServer:
         self._last_state: dict = {}
         self._state_cache: Optional[dict] = None
         self._state_gen = 0
+        self._state_lock = threading.Lock()  # guards _last_state/_state_error (worker threads)
         self._state_cache_at = 0.0
         self._state_task: Optional[asyncio.Future] = None
         self._state_error: Optional[str] = None
@@ -966,15 +967,18 @@ class RemoteServer:
             state = self.service.state()
         except Exception as error:  # noqa: BLE001 - a UI feed must not die on one card
             signature = f"{type(error).__name__}: {error}"
-            if signature != self._state_error:
-                logging.getLogger(__name__).exception("state build failed")
+            with self._state_lock:
+                is_new = signature != self._state_error
                 self._state_error = signature
-            stale = dict(self._last_state or {})
+                stale = dict(self._last_state or {})
+            if is_new:
+                logging.getLogger(__name__).exception("state build failed")
             stale["stale"] = True
             stale["stale_reason"] = signature
             return stale
-        self._last_state = state
-        self._state_error = None
+        with self._state_lock:
+            self._last_state = state
+            self._state_error = None
         return state
 
     def _on_service_event(self, event: dict) -> None:

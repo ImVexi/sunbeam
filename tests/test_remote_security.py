@@ -305,3 +305,18 @@ async def test_http_command_invalidates_state_cache(srv, service):
                           headers={"Authorization": "Bearer " + token}) as r:
             assert r.status == 200
     assert (await srv.state_async())["n"] > before["n"]
+
+
+def test_safe_state_writes_are_guarded_by_lock(srv):
+    import threading
+    done = threading.Event()
+    srv._state_lock.acquire()
+    try:
+        t = threading.Thread(target=lambda: (srv._safe_state(), done.set()))
+        t.start()
+        assert not done.wait(0.3)  # blocked on the lock while it is held
+        assert srv._last_state == {}
+    finally:
+        srv._state_lock.release()
+    t.join(2)
+    assert done.is_set() and srv._last_state
