@@ -273,3 +273,36 @@ def test_no_socket_still_restores_a_dark_panel(vd):
     vd.state.write_text("drm=card0-eDP-1\nbl=intel_backlight\n")
     r = vd.call("reconcile")
     assert vd.status() == "connected" and not vd.state.exists()
+
+
+# --- lock timeout must not be ignored ------------------------------------------
+
+def _hold_lock(vd):
+    lockf = vd.home / ".config" / "sunshine" / "vdisplay.lock"
+    return subprocess.Popen(["flock", str(lockf), "sleep", "30"])
+
+
+def test_mutating_command_refuses_when_lock_is_held(vd):
+    holder = _hold_lock(vd)
+    try:
+        import time
+        time.sleep(0.3)
+        r = vd.call("mode", "extended", VD_LOCK_WAIT="1")
+        assert r.returncode != 0 and "lock" in r.stderr
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_stop_without_lock_still_lights_the_panel_but_does_not_tear_down(vd):
+    vd.state.write_text("drm=card0-eDP-1\nbl=intel_backlight\n")
+    holder = _hold_lock(vd)
+    try:
+        import time
+        time.sleep(0.3)
+        r = vd.call("stop", VD_LOCK_WAIT="1")
+        assert r.returncode != 0
+        assert vd.status() == "connected" and not vd.state.exists()
+    finally:
+        holder.kill()
+        holder.wait()

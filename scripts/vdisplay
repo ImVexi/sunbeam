@@ -90,10 +90,19 @@ take_lock() {
     # Serialise every state change. The guard runs on a timer and can fire at the same
     # moment a prep does; without this, a teardown can delete the output the prep just
     # created. Waits, because a teardown takes at most a couple of seconds.
-    local wait="${1:-20}"
+    local wait="${VD_LOCK_WAIT:-${1:-20}}"
     mkdir -p "$(dirname "$LOCKF")" 2>/dev/null || true
     exec 9>"$LOCKF" || return 1
     flock -w "$wait" 9
+}
+
+need_lock() {
+    # Every state change is serialised. Carrying on after a timeout is how two callers
+    # tear down and rebuild the output at once, so refuse instead and say why.
+    take_lock 20 && return 0
+    vd_log "lock timeout: another vdisplay call holds $LOCKF; refusing $cmd"
+    echo "vdisplay: another call holds the lock; refusing '$cmd' (try again)" >&2
+    exit 1
 }
 
 sunshine_control() {
@@ -849,7 +858,7 @@ reconcile() {
 cmd="${1:-status}"; shift || true
 case "$cmd" in
     res)
-        take_lock 20 || true
+        need_lock
         res="${1:?size required}"; shift || true
         scale=1
         if [ "${1:-}" = "--scale" ]; then scale="${2:-1}"; fi
@@ -860,7 +869,7 @@ case "$cmd" in
         recreate "$w" "$h" "$scale"
         ;;
     preset)
-        take_lock 20 || true
+        need_lock
         name="${1:?preset required}"
         size="$(preset_size "$name")" || { echo "unknown preset: $name" >&2; exit 2; }
         w="${size%%x*}"; h="${size#*x}"
@@ -868,7 +877,7 @@ case "$cmd" in
         recreate "$w" "$h" "$(conf_or scale 1)"
         ;;
     custom)
-        take_lock 20 || true
+        need_lock
         name="${1:?name}"; size="${2:?WxH}"
         w="${size%%x*}"; h="${size#*x}"
         conf_set "custom_${name}" "$size"
@@ -876,7 +885,7 @@ case "$cmd" in
         recreate "$w" "$h" "$(conf_or scale 1)"
         ;;
     client)
-        take_lock 20 || true
+        need_lock
         w="${SUNSHINE_CLIENT_WIDTH:-}"; h="${SUNSHINE_CLIENT_HEIGHT:-}"
         if [ -z "$w" ] || [ -z "$h" ]; then
             echo "no client size in environment (SUNSHINE_CLIENT_WIDTH/HEIGHT)" >&2; exit 3
@@ -891,7 +900,7 @@ case "$cmd" in
         # fidelity. Games use the plain form and get the native canvas at scale 1.
         # Hold the lock for the whole prep: the guard must not tear down an output that is
         # one line away from being ready.
-        take_lock 20 || true
+        need_lock
         _t0="$(now_ms)"
         ui_scale=1
         [ "${1:-}" = "--ui" ] && ui_scale="$(conf_or ui_scale 1.75)"
@@ -948,7 +957,14 @@ case "$cmd" in
     stop)
         # Called from Sunshine's undo command, and from the guard when undo never ran.
         # Lock so a prep in flight cannot be torn down mid-handshake.
-        take_lock 20 || vd_log "stop: lock timeout, proceeding"
+        if ! take_lock 20; then
+            # Do not tear down unlocked, but never leave the panel dark because of it:
+            # lighting it is idempotent and safe whoever holds the lock.
+            vd_log "stop: lock timeout, restoring panel only"
+            panel_on || true
+            echo "vdisplay: lock busy; panel restored, output left for the lock holder" >&2
+            exit 1
+        fi
         teardown "stop"
         ;;
     install)
@@ -999,11 +1015,11 @@ UNIT2
         ;;
     panel-off)
         # Manual solo switch. Refuses unless VDISPLAY_ALLOW_PANEL_OFF=1 (see panel_off).
-        take_lock 20 || true
+        need_lock
         panel_off && arm_panel_guard
         ;;
     panel-restore)
-        take_lock 20 || true
+        need_lock
         panel_on
         ;;
     persist)
@@ -1042,7 +1058,7 @@ UNIT2
         m="${1:?extended|only|mirror}"
         # Solo is the one caller allowed to switch the panel off.
         [ "$m" = "only" ] && export VDISPLAY_ALLOW_PANEL_OFF=1
-        take_lock 20 || true
+        need_lock
         _t0="$(now_ms)"
         conf_set mode "$m"
         apply_layout
