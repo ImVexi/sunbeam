@@ -39,10 +39,6 @@ _USB_GADGET_DRIVERS = frozenset({"cdc_ncm", "cdc_mbim", "ipheth", "rndis_host", 
 _APPLE_USB_VENDOR = "05ac"
 _SYSFS_NET = "/sys/class/net"
 
-# udev names a USB Ethernet interface enx<mac> when it has no PCI slot id, and
-# predictable names encode the USB port path as enp<slot>u<port>[c<cfg>][i<intf>].
-_USB_MAC_NAME = re.compile(r"^enx[0-9a-f]{12}$")
-_USB_PATH_NAME = re.compile(r"^en\w*u\d+")
 
 
 def _read_sysfs(path: str) -> str:
@@ -302,20 +298,17 @@ class UplinkSelector:
             return Interface(name, InterfaceType.IGNORED)
 
         driver, vendor = _usb_identity(name)
-        if driver in _USB_GADGET_DRIVERS:
-            return Interface(name, InterfaceType.CLIENT_LINK_USB, metric=0)
-        if driver == "cdc_ether" and vendor == _APPLE_USB_VENDOR:
-            return Interface(name, InterfaceType.CLIENT_LINK_USB, metric=0)
-        if vendor == _APPLE_USB_VENDOR and name.startswith(("usb", "en")):
-            # iPhone/iPad tether: Apple's vendor id is conclusive even when the
-            # driver symlink is unreadable.
+        if vendor == _APPLE_USB_VENDOR and (
+            driver in _USB_GADGET_DRIVERS or driver == "cdc_ether"
+            or (not driver and name.startswith(("usb", "en")))
+        ):
+            # iPhone/iPad tether. Only Apple's vendor id marks a client link:
+            # Android tethering, LTE/5G modems and docks use the same gadget
+            # drivers as real uplinks and fall through to the name rules.
             return Interface(name, InterfaceType.CLIENT_LINK_USB, metric=0)
 
         # Ethernet uplink
         if name.startswith(("eth", "en")):
-            if not driver and (_USB_MAC_NAME.match(name) or _USB_PATH_NAME.match(name)):
-                # No device to ask: enx<mac> and enp…u<port>… are USB-attached.
-                return Interface(name, InterfaceType.CLIENT_LINK_USB, metric=0)
             if name.startswith("enp") and "s" in name:  # enp*s* = PCI device
                 return Interface(name, InterfaceType.INTERNET_UPLINK_ETHERNET, metric=0)
             return Interface(name, InterfaceType.INTERNET_UPLINK_ETHERNET, metric=1)

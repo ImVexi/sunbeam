@@ -23,7 +23,27 @@ def classify(name: str):
     return uplinks.UplinkSelector()._classify_interface(name).type
 
 
-def test_enx_mac_usb_name_is_usb():
+def test_enx_mac_name_without_sysfs_is_an_ethernet_uplink():
+    # Name alone never proves a phone tether; only Apple's vendor id does.
+    assert classify("enx0a1b2c3d4e5f") == uplinks.InterfaceType.INTERNET_UPLINK_ETHERNET
+
+
+def _identity(monkeypatch, driver, vendor):
+    monkeypatch.setattr(uplinks, "_usb_identity", lambda name: (driver, vendor))
+
+
+def test_non_apple_cdc_ncm_is_an_uplink(monkeypatch):
+    _identity(monkeypatch, "cdc_ncm", "2c7c")  # LTE/5G modem
+    assert classify("enx0a1b2c3d4e5f") == uplinks.InterfaceType.INTERNET_UPLINK_ETHERNET
+
+
+def test_android_rndis_tether_is_an_uplink(monkeypatch):
+    _identity(monkeypatch, "rndis_host", "18d1")
+    assert classify("enp0s20f0u2") == uplinks.InterfaceType.INTERNET_UPLINK_ETHERNET
+
+
+def test_apple_cdc_ncm_is_a_client_link(monkeypatch):
+    _identity(monkeypatch, "cdc_ncm", "05ac")
     assert classify("enx0a1b2c3d4e5f") == uplinks.InterfaceType.CLIENT_LINK_USB
 
 
@@ -48,8 +68,13 @@ def test_wlx_mac_wifi_name_is_wifi():
     assert classify("wlx001122334455") == uplinks.InterfaceType.INTERNET_UPLINK_WIFI
 
 
-def test_hub_usb_gadget_name_is_usb():
+def test_authors_ipad_interface_is_a_client_link(monkeypatch):
+    _identity(monkeypatch, "cdc_ncm", "05ac")
     assert classify("enp0s20f0u3c5i2") == uplinks.InterfaceType.CLIENT_LINK_USB
+
+
+def test_authors_ipad_name_without_sysfs_keeps_original_ethernet_class():
+    assert classify("enp0s20f0u3c5i2") == uplinks.InterfaceType.INTERNET_UPLINK_ETHERNET
 
 
 def test_usb_port_path_with_a_nic_driver_stays_an_uplink(monkeypatch):
