@@ -542,6 +542,7 @@ apply_layout() {
             kdo "output.${v}.position.0,0" >/dev/null 2>&1 || true
             kdo "output.${v}.priority.1" >/dev/null 2>&1 || true
             panel_off || return 1
+            arm_panel_guard
             ;;
     esac
     verify_layout "$mode" "$v" "$p"
@@ -584,13 +585,16 @@ verify_layout() {
 }
 
 arm_panel_guard() {
-    # If the panel stays dark and nothing claims the stream, bring it back on its own.
-    local p="$1" v="$2" hold="$HOME/.config/sunshine/vd-guard-hold"
-    [ -n "$p" ] || return 0
-    rm -f "$hold"
-    systemd-run --user --collect --unit "vd-guard-$(date +%s)" --on-active=120 \
-        /bin/bash -c "[ -f '$hold' ] || kscreen-doctor output.${p}.enable output.${p}.priority.1 output.${v}.priority.2" \
-        >/dev/null 2>&1 || true
+    # Last resort, as docs/TABLET-SETUP.md promises: if the panel is dark and nothing
+    # claims the stream within VD_GUARD_SECS (120), a timer puts the panel back through
+    # the same verified path as every other restore. A live stream keeps vd-guard-hold
+    # alive (start touches it, reconcile refreshes it), which disarms this.
+    local hold="$HOME/.config/sunshine/vd-guard-hold" self secs="${VD_GUARD_SECS:-120}"
+    self="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+    stream_active || rm -f "$hold"
+    systemd-run --user --collect --unit "vd-guard-$(date +%s)" --on-active="$secs" \
+        /bin/bash -c "[ -f '$hold' ] || '$self' panel-restore" \
+        >/dev/null 2>&1 || vd_log "arm_panel_guard: systemd-run failed; relying on the guard timer"
 }
 
 preset_size() {
@@ -952,6 +956,15 @@ UNIT2
     reconcile)
         # Idempotent, non-blocking recovery for the guard timer and ExecStopPost.
         reconcile
+        ;;
+    panel-off)
+        # Manual solo switch. Refuses unless VDISPLAY_ALLOW_PANEL_OFF=1 (see panel_off).
+        take_lock 20 || true
+        panel_off && arm_panel_guard
+        ;;
+    panel-restore)
+        take_lock 20 || true
+        panel_on
         ;;
     persist)
         # Persist whatever is currently live, so the next connect starts from it.

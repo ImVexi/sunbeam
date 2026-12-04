@@ -88,7 +88,8 @@ class Env:
         _exe(self.bin / "sudo", FAKE_SUDO)
         self.helper = self.bin / "fake-display-priv"
         _exe(self.helper, FAKE_HELPER)
-        for name in ("systemctl", "pkill", "pgrep", "ss", "iw", "pw-dump", "systemd-run", "notify-send"):
+        _exe(self.bin / "systemd-run", '#!/bin/sh\necho "$@" >> "$FAKE_LOG/systemd-run.log"\nexit 0\n')
+        for name in ("systemctl", "pkill", "pgrep", "ss", "iw", "pw-dump", "notify-send"):
             _exe(self.bin / name, "#!/bin/sh\nexit 1\n" if name in ("pgrep", "pw-dump") else "#!/bin/sh\nexit 0\n")
         self.state = self.home / ".config" / "sunshine" / "vd-panel.state"
         self.state.parent.mkdir(parents=True)
@@ -184,3 +185,30 @@ def test_panel_off_reports_failure_when_sudo_refuses(vd):
     assert r.returncode != 0
     assert "panel off failed" in r.stderr
     assert vd.status() == "connected"
+
+
+# --- 4: documented safety nets exist -------------------------------------------
+
+def test_panel_off_refused_without_allow_flag(vd):
+    (vd.edp / "status").write_text("connected\n")
+    r = vd.call("panel-off")
+    assert r.returncode != 0
+    assert "VDISPLAY_ALLOW_PANEL_OFF" in r.stderr
+    assert vd.status() == "connected"
+    assert not (vd.log / "helper.log").exists()
+
+
+def test_solo_arms_the_guard_timer(vd):
+    (vd.edp / "status").write_text("connected\n")
+    (vd.log / "virtual").write_text("")
+    r = vd.call("mode", "only")
+    assert r.returncode == 0, r.stderr
+    armed = (vd.log / "systemd-run.log").read_text()
+    assert "--on-active=120" in armed and "panel-restore" in armed
+
+
+def test_panel_restore_command_brings_panel_back(vd):
+    vd.state.write_text("drm=card0-eDP-1\nbl=intel_backlight\n")
+    r = vd.call("panel-restore")
+    assert r.returncode == 0, r.stderr
+    assert vd.status() == "connected" and not vd.state.exists()
