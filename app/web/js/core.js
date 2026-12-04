@@ -1,0 +1,212 @@
+/* Sunbeam web client — core state, page switching and shared helpers.
+ * Loaded as a classic script; registers its slice on window.Sunbeam.parts. */
+(function (global) {
+  'use strict';
+  const ns = global.Sunbeam || (global.Sunbeam = {});
+  ns.parts = ns.parts || {};
+  Object.assign(ns.parts, {
+    token: localStorage.getItem('ib_session') || null,
+
+    ws: null,
+
+    wsReconnectAttempts: 0,
+
+    wsReconnectMaxAttempts: 10,
+
+    wsReconnectDelay: 1000,
+
+    state: null,
+
+    currentPage: 'overview',
+
+    pendingCommand: null,
+
+    disruptiveCommands: new Set(['stream.stop', 'display.mode', 'sunshine.restart', 'revoke', 'network.hotspot_mode']),
+
+    speedTestRunning: false,
+
+    backendFailures: 0,
+
+    showAuthWall() {
+      document.getElementById('auth-wall').classList.remove('hidden');
+      document.getElementById('app').classList.add('hidden');
+    },
+
+    showApp() {
+      document.getElementById('auth-wall').classList.add('hidden');
+      document.getElementById('app').classList.remove('hidden');
+    },
+
+    setBackendBanner(visible) {
+      const banner = document.getElementById('backend-banner');
+      if (banner) banner.hidden = !visible;
+    },
+
+    noteBackendFailure(immediate = false) {
+      this.backendFailures += 1;
+      // A single dropped poll is normal on Wi-Fi; only two in a row (or a failed load)
+      // mean the backend is actually unreachable.
+      if (immediate || this.backendFailures >= 2) this.setBackendBanner(true);
+    },
+
+    noteBackendSuccess() {
+      this.backendFailures = 0;
+      this.setBackendBanner(false);
+    },
+
+    toast(message, ms = 4000) {
+      let el = document.getElementById('app-toast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'app-toast';
+        el.className = 'toast';
+        document.body.appendChild(el);
+      }
+      el.textContent = message;
+      el.classList.add('show');
+      clearTimeout(this._toastTimer);
+      this._toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+    },
+
+    activatePage(page) {
+      document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+      document.getElementById(`page-${page}`).classList.add('active');
+
+      document.querySelectorAll('[data-page]').forEach(el => {
+        el.classList.toggle('active', el.dataset.page === page);
+      });
+
+      document.getElementById('page-title').textContent = this.capitalize(page);
+
+      if (page === 'telemetry') {
+        this.startLiveRefresh();
+        this.checkForUpdates('page');
+      } else {
+        this.stopLiveRefresh();
+      }
+
+      if (page === 'network') {
+        this.startNetworkLive();
+      } else {
+        this.stopNetworkLive();
+      }
+
+      if (page === 'pairing') {
+        // Fetch once on entry: the PIN and the client list are not in the state push.
+        this.loadPairingPage(true);
+      }
+    },
+
+    navigateTo(page) {
+      if (this.currentPage === page) return;
+
+      this.activatePage(page);
+      this.currentPage = page;
+
+      // Close sidebar on mobile
+      if (window.innerWidth <= 900) {
+        document.getElementById('sidebar').classList.remove('open');
+        document.getElementById('nav-toggle').setAttribute('aria-expanded', 'false');
+      }
+
+      // Update tab bar
+      if (window.innerWidth <= 700) {
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.page === page);
+        });
+      }
+    },
+
+    applyState() {
+      if (!this.state) return;
+
+      // Apply theme
+      const theme = this.state.theme?.active;
+      if (theme) {
+        Object.entries({
+          '--radius': `${theme.radius}px`,
+          '--bg': theme.bg,
+          '--surface': theme.surface,
+          '--surface-alt': theme.surfaceAlt,
+          '--surface-hover': theme.surfaceHover,
+          '--border': theme.border,
+          '--border-strong': theme.borderStrong,
+          '--text': theme.text,
+          '--text-dim': theme.textDim,
+          '--text-faint': theme.textFaint,
+          '--accent': theme.accent,
+          '--accent-text': theme.accentText,
+          '--good': theme.good,
+          '--warn': theme.warn,
+          '--bad': theme.bad,
+          '--good-text': readableOn(theme.good),
+          '--warn-text': readableOn(theme.warn),
+          '--bad-text': readableOn(theme.bad),
+          '--shadow': theme.shadow
+        }).forEach(([key, val]) => {
+          document.documentElement.style.setProperty(key, val);
+        });
+
+        // Update theme-color meta tag for browser chrome
+        document.getElementById('theme-color-meta').setAttribute('content', theme.accent);
+      }
+
+      // Update all pages
+      this.loadOverviewPage();
+      this.loadDisplayPage();
+      this.loadStreamingPage();
+      this.loadPairingPage();
+      this.loadInputPage();
+      this.renderNetworkPage();
+      this.renderUplinkStatus();
+      this.loadTelemetryPage();
+      this.loadIpadPage();
+      this.loadTouchState();
+      this.loadSettingsPage();
+    },
+
+    capitalize(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .split(/[._-]/)
+        .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
+    },
+
+    num(value) {
+      if (value === null || value === undefined || value === '') return null;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : null;
+    },
+
+    escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    },
+
+    modeLabel(mode) {
+      if (mode === 'only') return 'iPad only';
+      if (mode === 'extended') return 'Extended';
+      if (mode === 'idle') return 'Idle';
+      return mode || '—';
+    },
+
+    formatRate(bps) {
+      if (!bps || bps === 0) return '0 bps';
+      const gbps = 1000000000;
+      const mbps = 1000000;
+      const kbps = 1000;
+    
+      if (bps >= gbps) {
+        return (bps / gbps).toFixed(1) + ' Gbps';
+      } else if (bps >= mbps) {
+        return (bps / mbps).toFixed(1) + ' Mbps';
+      } else if (bps >= kbps) {
+        return (bps / kbps).toFixed(0) + ' kbps';
+      } else {
+        return Math.round(bps) + ' bps';
+      }
+    }
+  });
+})(window);

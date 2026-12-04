@@ -35,12 +35,12 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import secrets
 import threading
 import time
-from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set
 
 import aiohttp.web
 
@@ -520,7 +520,7 @@ class RemoteServer:
         try:
             limit = int(request.query.get("limit", 50))
         except (TypeError, ValueError):
-            raise aiohttp.web.HTTPBadRequest(text="limit must be a number")
+            raise aiohttp.web.HTTPBadRequest(text="limit must be a number") from None
         # A negative limit reached `list[-limit:]`, which silently returns everything.
         limit = max(1, min(limit, 1000))
         entries = self.service.audit_log(limit)
@@ -547,7 +547,7 @@ class RemoteServer:
             try:
                 wanted = int(request.query.get("bytes", 4_000_000))
             except (TypeError, ValueError):
-                raise aiohttp.web.HTTPBadRequest(text="bytes must be a number")
+                raise aiohttp.web.HTTPBadRequest(text="bytes must be a number") from None
         except ValueError:
             wanted = 4_000_000
         wanted = max(1024, min(wanted, SPEED_MAX_BYTES))
@@ -883,8 +883,14 @@ class RemoteServer:
             if full_path.name == "index.html":
                 stamp = self._asset_stamp()
                 html = full_path.read_text(encoding="utf-8")
-                html = html.replace('href="styles.css"', f'href="styles.css?v={stamp}"')
-                html = html.replace('src="app.js"', f'src="app.js?v={stamp}"')
+                # Every local script and stylesheet, not just the entry bundle: the
+                # client is split into modules under js/, and each needs the same
+                # version stamp so a tablet reload cannot mix old and new files.
+                html = re.sub(
+                    r'(src|href)="((?!https?:|//)[^"]+\.(?:js|css))"',
+                    lambda m: f'{m.group(1)}="{m.group(2)}?v={stamp}"',
+                    html,
+                )
                 return aiohttp.web.Response(
                     text=html,
                     headers={"Content-Type": "text/html",
@@ -901,7 +907,7 @@ class RemoteServer:
                 full_path, headers=headers
             )
         except (ValueError, OSError):
-            raise aiohttp.web.HTTPNotFound()
+            raise aiohttp.web.HTTPNotFound() from None
 
     def _asset_stamp(self) -> str:
         """Fingerprint of the client bundle, used to version its URLs."""
@@ -911,7 +917,15 @@ class RemoteServer:
         import hashlib
 
         digest = hashlib.md5()
-        for name in ("app.js", "styles.css"):
+        names = ["app.js", "styles.css"]
+        js_root = Path(self.web_root) / "js"
+        if js_root.is_dir():
+            # The client is split by area; the stamp must cover every module or a
+            # changed page script would keep its old URL.
+            names.extend(
+                str(p.relative_to(self.web_root)) for p in sorted(js_root.rglob("*.js"))
+            )
+        for name in names:
             try:
                 digest.update((Path(self.web_root) / name).read_bytes())
             except OSError:
