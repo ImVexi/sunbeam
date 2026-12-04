@@ -89,7 +89,9 @@ class Env:
         self.helper = self.bin / "fake-display-priv"
         _exe(self.helper, FAKE_HELPER)
         _exe(self.bin / "systemd-run", '#!/bin/sh\necho "$@" >> "$FAKE_LOG/systemd-run.log"\nexit 0\n')
-        for name in ("systemctl", "pkill", "pgrep", "ss", "iw", "pw-dump", "notify-send"):
+        _exe(self.bin / "pgrep", '#!/bin/sh\ncase "$*" in *sunshine*) exit 0 ;; esac\nexit 1\n')
+        _exe(self.bin / "ip", '#!/bin/sh\ncase "$*" in\n *"route show default"*) echo "default via 10.0.0.1 dev wlan0" ;;\n *neigh*) [ -f "$FAKE_LOG/neigh" ] && cat "$FAKE_LOG/neigh" ;;\nesac\nexit 0\n')
+        for name in ("systemctl", "pkill", "ss", "iw", "pw-dump", "notify-send"):
             _exe(self.bin / name, "#!/bin/sh\nexit 1\n" if name in ("pgrep", "pw-dump") else "#!/bin/sh\nexit 0\n")
         self.state = self.home / ".config" / "sunshine" / "vd-panel.state"
         self.state.parent.mkdir(parents=True)
@@ -141,8 +143,8 @@ def test_reconcile_restores_panel_when_app_that_darkened_it_is_dead(vd):
     vd.state.write_text(f"drm=card0-eDP-1\nbl=intel_backlight\npid={_dead_pid()}\n")
     r = vd.call("reconcile")
     assert r.returncode == 0, r.stderr
-    log = (vd.home / ".config" / "sunshine" / "vdisplay.log").read_text()
-    assert "panel record owner is gone" in log
+    assert vd.status() == "connected" and vd.bl_power() == "0"
+    assert not vd.state.exists()
 
 
 # --- 2: record survives a failed restore --------------------------------------
@@ -211,4 +213,63 @@ def test_panel_restore_command_brings_panel_back(vd):
     vd.state.write_text("drm=card0-eDP-1\nbl=intel_backlight\n")
     r = vd.call("panel-restore")
     assert r.returncode == 0, r.stderr
+    assert vd.status() == "connected" and not vd.state.exists()
+
+
+# --- 5: client detection is not tied to wlan0/usb0 ------------------------------
+
+def _idle_reconcile(vd, neigh=None):
+    (vd.log / "virtual").write_text("")
+    (vd.edp / "status").write_text("connected\n")
+    if neigh:
+        (vd.log / "neigh").write_text(neigh)
+    first = vd.call("reconcile", VD_CLIENT_GONE="0")
+    second = vd.call("reconcile", VD_CLIENT_GONE="0")
+    log = vd.home / ".config" / "sunshine" / "vdisplay.log"
+    return first, second, log.read_text() if log.exists() else ""
+
+
+def test_idle_client_on_ap0_keeps_the_display(vd):
+    _, _, log = _idle_reconcile(vd, "192.168.4.23 dev ap0 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n")
+    assert "tearing down" not in log
+    assert "no client" not in log
+
+
+def test_no_client_anywhere_still_tears_down(vd):
+    _, _, log = _idle_reconcile(vd)
+    assert "tearing down" in log
+
+
+def test_uplink_neighbours_do_not_count_as_clients(vd):
+    # The router on the default-route interface is not a Moonlight client.
+    _, _, log = _idle_reconcile(vd, "10.0.0.1 dev wlan0 lladdr aa:bb:cc:dd:ee:00 REACHABLE\n")
+    assert "tearing down" in log
+
+
+def test_wayland_socket_is_discovered_not_hardcoded(vd, tmp_path):
+    # Move the socket to wayland-0: the script must still find the compositor.
+    vd.sock.close()
+    (vd.run / "wayland-1").unlink()
+    vd.sock = socket.socket(socket.AF_UNIX)
+    vd.sock.bind(str(vd.run / "wayland-0"))
+    (vd.log / "virtual").write_text("")
+    r = vd.call("reconcile")
+    log = vd.home / ".config" / "sunshine" / "vdisplay.log"
+    assert "no wayland socket" not in (log.read_text() if log.exists() else "")
+
+
+def test_no_socket_is_reported_not_silent(vd):
+    vd.sock.close()
+    (vd.run / "wayland-1").unlink()
+    r = vd.call("reconcile")
+    assert "no wayland socket" in r.stderr
+    log = (vd.home / ".config" / "sunshine" / "vdisplay.log").read_text()
+    assert "no wayland socket" in log
+
+
+def test_no_socket_still_restores_a_dark_panel(vd):
+    vd.sock.close()
+    (vd.run / "wayland-1").unlink()
+    vd.state.write_text("drm=card0-eDP-1\nbl=intel_backlight\n")
+    r = vd.call("reconcile")
     assert vd.status() == "connected" and not vd.state.exists()

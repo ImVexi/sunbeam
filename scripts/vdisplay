@@ -25,6 +25,20 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vdisplay.conf"
 SYSTEMD_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT="$SYSTEMD_DIR/krfb-virtualmonitor.service"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+find_wayland_display() {
+    # The compositor socket is wayland-0 on some sessions and wayland-1 on others; do not
+    # guess. Honour WAYLAND_DISPLAY when its socket exists, otherwise take the first
+    # wayland-* socket in the runtime dir. Prints nothing when there is none.
+    local s want="${WAYLAND_DISPLAY:-}"
+    [ -n "$want" ] && [ -S "$XDG_RUNTIME_DIR/$want" ] && { printf '%s\n' "$want"; return 0; }
+    for s in "$XDG_RUNTIME_DIR"/wayland-*; do
+        [ -S "$s" ] && { basename "$s"; return 0; }
+    done
+    return 1
+}
+WAYLAND_DISPLAY="$(find_wayland_display || true)"
+# Keep a value even when there is no socket yet (boot): callers test for the socket.
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
 
@@ -128,13 +142,26 @@ client_present() {
     # Is there a client on a transport at all? A connected-but-idle Moonlight client and
     # a client that walked out of range look identical from inside the stream: both have
     # no capture, no media flow, no control socket. The transport is what tells them
-    # apart, so ask the access point and the USB link instead of the stream.
-    local stations carrier
-    stations="$(iw dev wlan0 station dump 2>/dev/null | grep -c '^Station' || true)"
-    [ "${stations:-0}" -gt 0 ] && return 0
-    for iface in usb0 usb1; do
-        [ -r "/sys/class/net/$iface/carrier" ] || continue
-        carrier="$(cat "/sys/class/net/$iface/carrier" 2>/dev/null || echo 0)"
+    # apart. Interface names are not stable (the hotspot AP is ap0, a USB tether is
+    # enx.../enp0s20f0u3c5i2), so ask every interface instead of naming two of them.
+    local iface carrier uplink n
+    # 1. A station associated to any wireless interface we are the access point for.
+    for iface in $(iw dev 2>/dev/null | awk '$1=="Interface"{print $2}'); do
+        n="$(iw dev "$iface" station dump 2>/dev/null | grep -c '^Station' || true)"
+        [ "${n:-0}" -gt 0 ] && return 0
+    done
+    # 2. A live neighbour on any interface that is not the uplink: those are clients.
+    uplink="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1)}}' | sort -u)"
+    while read -r iface state; do
+        case "$state" in REACHABLE|DELAY|PROBE|STALE) ;; *) continue ;; esac
+        case " $(echo $uplink) " in *" $iface "*) continue ;; esac
+        case "$iface" in lo|docker*|veth*|virbr*|br-*) continue ;; esac
+        return 0
+    done < <(ip -4 neigh show 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev") d=$(i+1); print d, $NF}')
+    # 3. A USB link with carrier, by name pattern (usb0, enx..., enp0s20f0u3...).
+    for iface in /sys/class/net/usb* /sys/class/net/enx* /sys/class/net/en*u[0-9]* /sys/class/net/rndis* /sys/class/net/ncm*; do
+        [ -r "$iface/carrier" ] || continue
+        carrier="$(cat "$iface/carrier" 2>/dev/null || echo 0)"
         [ "$carrier" = "1" ] && return 0
     done
     return 1
@@ -253,7 +280,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-Environment=WAYLAND_DISPLAY=wayland-1
+Environment=WAYLAND_DISPLAY=$WAYLAND_DISPLAY
 ExecStart=/usr/bin/krfb-virtualmonitor --resolution $res
 Restart=always
 RestartSec=3
@@ -688,8 +715,21 @@ reconcile() {
     # Non-blocking: if a prep/stop owns the lock, that call is already setting the state.
     flock -n 9 || exit 0
     # At boot this can fire before the compositor is up; the next tick will do.
-    [ -S "${XDG_RUNTIME_DIR}/wayland-1" ] || exit 0
-    kdo -o >/dev/null 2>&1 || exit 0
+    # Restoring a dark panel needs sysfs, not the compositor: try it first, always.
+    local early_rc=0
+    [ -f "$PANEL_STATE" ] && { panel_state_owner_dead || ! find_wayland_display >/dev/null; } \
+        && { panel_on >/dev/null 2>&1 || early_rc=1; }
+    WAYLAND_DISPLAY="$(find_wayland_display || true)"
+    if [ -z "$WAYLAND_DISPLAY" ]; then
+        # At boot this can fire before the compositor is up; the next tick will do. Say
+        # so in the log rather than exiting 0 in silence, and report a panel that is
+        # still dark.
+        vd_log "reconcile: no wayland socket in $XDG_RUNTIME_DIR (early panel restore rc=$early_rc)"
+        echo "reconcile: no wayland socket in $XDG_RUNTIME_DIR" >&2
+        exit "$early_rc"
+    fi
+    export WAYLAND_DISPLAY
+    kdo -o >/dev/null 2>&1 || { vd_log "reconcile: kscreen-doctor not answering"; exit 0; }
 
     # A dead desktop shell is a failure in its own right, session or not.
     if ! systemctl --user is-active --quiet plasma-plasmashell.service; then
