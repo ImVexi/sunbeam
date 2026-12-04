@@ -175,8 +175,105 @@ def probe_environment(runner: Optional[Callable] = None, read_path: Optional[Cal
         report.display_output_count = len(outputs)
     except Exception:
         pass
-    
+
+    # Warnings the UI can act on: a missing tool names the feature it breaks and the
+    # command that installs it, instead of leaving the user with a raw exception later.
+    report.warnings = build_warnings(report)
+
     return report
+
+
+# Package names differ per distro family; an unknown distro falls back to the Debian
+# package name so the hint still names something installable.
+FEATURE_LABELS = {
+    "streaming": "streaming",
+    "display": "display control",
+    "hotspot": "the hotspot",
+    "clipboard": "clipboard sync",
+    "telemetry": "telemetry",
+}
+
+TOOL_PACKAGES = {
+    "sunshine": {"arch": "sunshine", "debian": "sunshine", "fedora": "sunshine"},
+    "kscreen-doctor": {"arch": "kscreen", "debian": "kscreen", "fedora": "kscreen"},
+    "nmcli": {"arch": "networkmanager", "debian": "network-manager", "fedora": "NetworkManager"},
+    "iw": {"arch": "iw", "debian": "iw", "fedora": "iw"},
+    "ethtool": {"arch": "ethtool", "debian": "ethtool", "fedora": "ethtool"},
+    "wl-copy": {"arch": "wl-clipboard", "debian": "wl-clipboard", "fedora": "wl-clipboard"},
+    "vainfo": {"arch": "libva-utils", "debian": "vainfo", "fedora": "libva-utils"},
+    "ydotool": {"arch": "ydotool", "debian": "ydotool", "fedora": "ydotool"},
+    "pactl": {"arch": "libpulse", "debian": "pulseaudio-utils", "fedora": "pulseaudio-utils"},
+}
+
+INSTALL_COMMANDS = {
+    "arch": "sudo pacman -S",
+    "debian": "sudo apt install",
+    "fedora": "sudo dnf install",
+}
+
+
+def _distro_family(distro: str) -> str:
+    name = (distro or "").lower()
+    if any(token in name for token in ("arch", "cachy", "manjaro", "endeavour", "garuda")):
+        return "arch"
+    if any(token in name for token in ("debian", "ubuntu", "mint", "pop!_os", "pop os", "kali")):
+        return "debian"
+    if any(token in name for token in ("fedora", "rhel", "centos", "nobara", "rocky")):
+        return "fedora"
+    return "unknown"
+
+
+def install_hint(tool: str, distro: str) -> str:
+    """The command that installs ``tool`` on ``distro``."""
+    family = _distro_family(distro)
+    packages = TOOL_PACKAGES.get(tool, {})
+    package = packages.get(family) or packages.get("debian") or tool
+    command = INSTALL_COMMANDS.get(family)
+    if command is None:
+        return f"install the '{package}' package with your package manager"
+    return f"{command} {package}"
+
+
+def build_warnings(report: EnvironmentReport) -> list[str]:
+    """Actionable messages for anything that will stop a feature from working.
+
+    Missing tools are grouped by tool (one package often serves several features) and
+    only reported when the probe actually looked for them, so a partial report does not
+    invent failures.
+    """
+    warnings: list[str] = []
+    features_for: dict[str, list[str]] = {}
+    for feature in ("streaming", "display", "hotspot", "clipboard", "telemetry"):
+        for tool in required_tools_for(feature):
+            status = report.tools.get(tool)
+            if status is None or status.available:
+                continue
+            features_for.setdefault(tool, []).append(FEATURE_LABELS.get(feature, feature))
+
+    for tool, features in features_for.items():
+        if len(features) == 1:
+            need = features[0]
+        else:
+            need = ", ".join(features[:-1]) + " and " + features[-1]
+        warnings.append(
+            f"{tool} is required for {need} but was not found. "
+            f"Install it with: {install_hint(tool, report.distro)}"
+        )
+
+    if report.session_type == "x11":
+        warnings.append(
+            "This is an X11 session; virtual displays and display switching need Wayland. "
+            "Log out and choose a Wayland session (for example Plasma Wayland), then re-check."
+        )
+
+    kscreen = report.tools.get("kscreen-doctor")
+    if report.display_output_count == 0 and kscreen is not None and kscreen.available:
+        warnings.append(
+            "No display outputs were detected. Check that the monitor is connected and that "
+            "kscreen-doctor -o lists it, then re-check."
+        )
+
+    return warnings
 
 
 def required_tools_for(feature: str) -> list[str]:
@@ -333,7 +430,7 @@ def from_json(json_str: str) -> EnvironmentReport:
         for out_data in data.get("display_outputs", [])
     ]
     
-    return EnvironmentReport(
+    report = EnvironmentReport(
         session_type=data.get("session_type", "unknown"),
         desktop=data.get("desktop", "unknown"),
         distro=data.get("distro", "unknown"),
@@ -345,6 +442,11 @@ def from_json(json_str: str) -> EnvironmentReport:
         display_output_count=data.get("display_output_count", 0),
         warnings=data.get("warnings", []),
     )
+    # Cache entries written before warnings existed carried an empty list forever (the
+    # cache outlives an app update). Rebuild them from the tools in the cached report.
+    if not report.warnings and report.tools:
+        report.warnings = build_warnings(report)
+    return report
 
 
 def should_reprobe(cached: Optional[EnvironmentReport], current_key_facts: dict) -> bool:

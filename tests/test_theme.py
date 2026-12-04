@@ -7,10 +7,58 @@ import pytest
 
 from app.core.theme import (
     DARK,
+    LIGHT,
     REQUIRED_COLORS,
     ThemeError,
     ThemeManager,
 )
+
+
+def _luminance(colour: str) -> float:
+    value = colour.lstrip("#")[:6]
+    channels = [int(value[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+
+    def linear(channel: float) -> float:
+        return channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (linear(channel) for channel in channels)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(first: str, second: str) -> float:
+    a, b = _luminance(first), _luminance(second)
+    lighter, darker = max(a, b), min(a, b)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+@pytest.mark.parametrize("palette", [DARK, LIGHT], ids=["dark", "light"])
+@pytest.mark.parametrize("token", ["text", "textDim", "textFaint"])
+def test_body_text_tokens_reach_wcag_aa(palette, token):
+    """Normal-size labels are used down to 11 px, so they need the 4.5:1 threshold."""
+    for background in ("bg", "surface", "surfaceAlt"):
+        ratio = contrast(palette[token], palette[background])
+        assert ratio >= 4.5, f"{token} on {background}: {ratio:.2f}:1"
+
+
+@pytest.mark.parametrize("palette", [DARK, LIGHT], ids=["dark", "light"])
+@pytest.mark.parametrize("token", ["good", "warn", "bad"])
+def test_status_text_is_readable_on_surfaces(palette, token):
+    ratio = contrast(palette[token], palette["surface"])
+    assert ratio >= 4.5, f"{token} on surface: {ratio:.2f}:1"
+
+
+@pytest.mark.parametrize("palette", [DARK, LIGHT], ids=["dark", "light"])
+def test_accent_text_contrasts_with_accent(palette):
+    assert contrast(palette["accentText"], palette["accent"]) >= 4.5
+
+
+def test_foreground_for_filled_status_buttons_reaches_aa():
+    """The web client picks black or white for warn/good/bad fills; both must pass."""
+    for palette in (DARK, LIGHT):
+        for token in ("good", "warn", "bad"):
+            best = max(contrast("#ffffff", palette[token]),
+                       contrast("#0f1115", palette[token]))
+            assert best >= 4.5, f"{token}: best foreground only {best:.2f}:1"
 
 
 @pytest.fixture

@@ -20,8 +20,74 @@ AP_INTERFACE = "ap0"
 CONFIG_PATH = "/run/sunbeam/hostapd.conf"
 DNSMASQ_PATH = "/run/sunbeam/dnsmasq.conf"
 DEFAULT_ADDRESS = "10.42.0.1"
+STATE_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "sunbeam-shared-ap.json")
 
 DFS_CHANNELS_5GHZ = set(range(52, 65)) | set(range(100, 145))
+
+
+def _private_base() -> Optional[str]:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    return runtime if runtime and os.path.isdir(runtime) and os.access(runtime, os.W_OK) else None
+
+
+def _read_ip_forward() -> str:
+    try:
+        with open("/proc/sys/net/ipv4/ip_forward", encoding="utf-8") as handle:
+            return handle.read().strip() or "0"
+    except OSError:
+        return "0"
+
+
+def _save_state(data: dict) -> None:
+    """Write the state file atomically with mode 0600 (best effort)."""
+    import json
+
+    tmp = STATE_PATH + ".tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        os.replace(tmp, STATE_PATH)
+    except OSError:
+        pass
+
+
+def _load_state() -> Optional[dict]:
+    import json
+
+    try:
+        with open(STATE_PATH, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _clear_state() -> None:
+    try:
+        os.unlink(STATE_PATH)
+    except OSError:
+        pass
+
+
+def reconcile_stale(runner: Optional["Runner"] = None) -> bool:
+    """Undo an access point left behind by a crashed or killed process.
+
+    Call once at service startup. Returns True when leftovers were found (and cleaned).
+    """
+    state = _load_state()
+    if not state:
+        return False
+    ap = SharedAp(uplink=state.get("uplink") or "wlan0", runner=runner)
+    ap.ap = state.get("ap") or ap.ap
+    ap.stop(quiet=True)
+    if state.get("ip_forward_previous") == "0":
+        try:
+            ap._sudo(["sysctl", "-w", "net.ipv4.ip_forward=0"])
+        except SharedApError:
+            pass
+    _clear_state()
+    return True
 
 
 def _is_wireless(name: str) -> bool:
@@ -60,6 +126,34 @@ def free_ap_interface() -> str:
         if not os.path.exists(f"/sys/class/net/{candidate}"):
             return candidate
     return AP_INTERFACE
+
+
+def validate_ssid(ssid: str) -> str:
+    """Return the cleaned SSID or raise. Control characters would inject hostapd directives."""
+    if not isinstance(ssid, str):
+        raise SharedApError("hotspot name must be text")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in ssid):
+        raise SharedApError("hotspot name must not contain control characters")
+    ssid = ssid.strip()
+    if not ssid:
+        raise SharedApError("hotspot needs a name")
+    if len(ssid.encode("utf-8")) > 32:
+        raise SharedApError("hotspot name must be at most 32 bytes")
+    return ssid
+
+
+def validate_passphrase(password: str) -> str:
+    """WPA2 passphrase: 8-63 printable ASCII characters, or exactly 64 hex digits."""
+    if not isinstance(password, str):
+        raise SharedApError("hotspot password must be text")
+    if re.fullmatch(r"[0-9A-Fa-f]{64}", password):
+        return password
+    if not 8 <= len(password) <= 63:
+        raise SharedApError("hotspot password must be 8-63 characters (or 64 hex digits)")
+    if not all(0x20 <= ord(ch) <= 0x7E for ch in password):
+        raise SharedApError("hotspot password must be printable ASCII with no control characters")
+    return password
+
 
 Runner = Callable[[Sequence[str], int], "tuple[int, str, str]"]
 
@@ -146,10 +240,8 @@ class SharedAp:
     # -- lifecycle -----------------------------------------------------------
 
     def start(self, ssid: str, password: str) -> SharedApStatus:
-        if len(password) < 8:
-            raise SharedApError("hotspot password must be at least 8 characters")
-        if not ssid.strip():
-            raise SharedApError("hotspot needs a name")
+        ssid = validate_ssid(ssid)
+        validate_passphrase(password)
 
         channel, band = self.uplink_channel()
         if is_dfs(channel):
@@ -210,6 +302,14 @@ class SharedAp:
         self._write(DNSMASQ_PATH, dnsmasq)
         self._sudo(["dnsmasq", "--conf-file=" + DNSMASQ_PATH])
 
+        previous_forward = _read_ip_forward()
+        # Persist before changing anything so a crash from here on is recoverable.
+        _save_state({
+            "ap": self.ap, "uplink": self.uplink,
+            "hostapd_pidfile": "/run/sunbeam/hostapd.pid",
+            "ip_forward_previous": previous_forward,
+            "iptables": [" ".join(rule) for rule in self._rules()],
+        })
         self._sudo(["sysctl", "-w", "net.ipv4.ip_forward=1"])
         self._share_rules(add=True)
 
@@ -235,19 +335,27 @@ class SharedAp:
         # A missing interface means the teardown is already complete.
         attempt(["iw", "dev", self.ap, "del"], True)
         self._status = SharedApStatus(uplink=self.uplink)
+        if not quiet or self._state_is_ours():
+            _clear_state()
         return self._status
 
-    # -- internals -----------------------------------------------------------
+    # -- internals
 
-    def _share_rules(self, add: bool, tolerant: bool = False) -> None:
-        flag = "-A" if add else "-D"
-        rules = [
+    def _state_is_ours(self) -> bool:
+        state = _load_state()
+        return bool(state) and state.get("ap") == self.ap
+
+    def _rules(self, flag: str = "-A") -> list:
+        return [
             ["iptables", flag, "POSTROUTING", "-t", "nat", "-s", "10.42.0.0/24",
              "-o", self.uplink, "-j", "MASQUERADE"],
             ["iptables", flag, "FORWARD", "-i", self.ap, "-o", self.uplink, "-j", "ACCEPT"],
             ["iptables", flag, "FORWARD", "-i", self.uplink, "-o", self.ap,
              "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "ACCEPT"],
         ]
+
+    def _share_rules(self, add: bool, tolerant: bool = False) -> None:
+        rules = self._rules("-A" if add else "-D")
         for rule in rules:
             try:
                 self._sudo(rule)
@@ -257,9 +365,15 @@ class SharedAp:
 
     def _write(self, path: str, content: str) -> None:
         """/run belongs to root, so stage the file then install it with the right mode."""
+        import shutil
         import tempfile
 
-        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False, encoding="utf-8") as handle:
-            handle.write(content)
-            staged = handle.name
-        self._sudo(["install", "-m", "600", staged, path])
+        staging = tempfile.mkdtemp(prefix="sunbeam-ap-", dir=_private_base())  # mode 0700
+        try:
+            staged = os.path.join(staging, os.path.basename(path))
+            fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(content)
+            self._sudo(["install", "-m", "600", staged, path])
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)

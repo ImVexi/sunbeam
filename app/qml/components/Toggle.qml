@@ -6,12 +6,37 @@ Item {
     property string label: ""
     signal toggled(bool value)
 
+    function activate() {
+        checked = !checked;
+        toggled(checked);
+    }
+
     implicitWidth: 44
-    implicitHeight: 24
+    implicitHeight: 44
+    activeFocusOnTab: true
+
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: label !== "" ? label : "Toggle"
+    Accessible.checkable: true
+    Accessible.checked: checked
+
+    Keys.onReturnPressed: toggle.activate()
+    Keys.onSpacePressed: toggle.activate()
+
+    // Focus ring sits outside the track so the switch keeps its compact shape.
+    Rectangle {
+        anchors.fill: parent
+        radius: 10
+        color: "transparent"
+        border.color: controller.theme.accent
+        border.width: toggle.activeFocus ? 2 : 0
+    }
 
     Rectangle {
         id: track
-        anchors.fill: parent
+        width: 44
+        height: 24
+        anchors.centerIn: parent
         radius: 12
         color: toggle.checked ? controller.theme.accent : controller.theme.surfaceAlt
         border.color: toggle.checked ? controller.theme.accent : controller.theme.borderStrong
@@ -32,9 +57,7 @@ Item {
     MouseArea {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
-        onClicked: {
-            toggle.checked = !toggle.checked
-            toggle.toggled(toggle.checked)
-        }
+        onPressed: toggle.forceActiveFocus()
+        onClicked: toggle.activate()
     }
 }

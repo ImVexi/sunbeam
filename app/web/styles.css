@@ -9,13 +9,16 @@
   --border: #d0d0d0;
   --border-strong: #999999;
   --text: #000000;
-  --text-dim: #666666;
-  --text-faint: #999999;
+  --text-dim: #5b6472;
+  --text-faint: #5f6875;
   --accent: #0066cc;
   --accent-text: #ffffff;
-  --good: #4caf50;
-  --warn: #ff9800;
-  --bad: #f44336;
+  --good: #1e7f4f;
+  --warn: #9a6b12;
+  --bad: #b3261e;
+  --good-text: #ffffff;
+  --warn-text: #ffffff;
+  --bad-text: #ffffff;
   --shadow: rgba(0, 0, 0, 0.1);
 
   /* Respects prefers-color-scheme before theme is loaded */
@@ -32,9 +35,15 @@
     --border-strong: #666666;
     --text: #ffffff;
     --text-dim: #b0b0b0;
-    --text-faint: #808080;
+    --text-faint: #a3a3a3;
     --accent: #4da6ff;
     --accent-text: #000000;
+    --good: #7ee2a8;
+    --warn: #e0af68;
+    --bad: #e08a9a;
+    --good-text: #0f1115;
+    --warn-text: #0f1115;
+    --bad-text: #0f1115;
     --shadow: rgba(0, 0, 0, 0.3);
     color-scheme: dark;
   }
@@ -192,18 +201,43 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   font-size: 0.75rem;
   font-weight: 600;
   background-color: var(--good);
-  color: white;
+  color: var(--good-text);
   white-space: nowrap;
 }
 
 .connection-pill.reconnecting {
   background-color: var(--warn);
+  color: var(--warn-text);
   animation: pulse 1s infinite;
 }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
+}
+
+/* Backend reachability. Shown only after a failed request or a websocket give-up; the
+   retry button re-runs startup instead of asking the user to reload the whole app. */
+.backend-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  background-color: var(--bad);
+  color: var(--bad-text);
+  font-weight: 600;
+  text-align: center;
+}
+
+.backend-banner[hidden] {
+  display: none !important;
+}
+
+.backend-banner .btn {
+  flex: 0 0 auto;
+  min-height: 44px;
 }
 
 /* Sidebar */
@@ -348,7 +382,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 
   .nav-link {
     padding: 0.5rem 0.75rem;
-    min-height: 40px;
+    min-height: 44px;
   }
 
   .tab-bar {
@@ -534,7 +568,7 @@ select {
 
 .btn-warn {
   background-color: var(--warn);
-  color: white;
+  color: var(--warn-text);
 }
 
 .btn-warn:hover {
@@ -543,7 +577,7 @@ select {
 
 .btn-danger {
   background-color: var(--bad);
-  color: white;
+  color: var(--bad-text);
 }
 
 .btn-danger:hover {
@@ -778,6 +812,15 @@ table tbody tr:hover {
   top: 2px;
   left: 2px;
   transition: left 0.2s;
+}
+
+/* 48x28 is below the 44 px touch minimum; extend the reachable area upward and down
+   without changing the visual switch. */
+.toggle-switch::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 999px;
 }
 
 .toggle-switch:focus {
@@ -1798,10 +1841,23 @@ table tbody tr:hover {
 /* `display: flex` on the banner beats the hidden attribute; put it back. */
 .touch-banner[hidden] { display: none !important; }
 
-.text-warn { color: #e0a33a; }
+.text-warn { color: var(--warn); }
 
 .inline-field { display: flex; gap: 0.5rem; align-items: center; }
 .inline-field .text-input { flex: 1; }
+
+/* Touch layouts: compact controls keep a full 44 px target (WCAG 2.5.5). */
+@media (max-width: 900px) {
+  .btn-compact,
+  .btn-small,
+  .segmented-btn,
+  .nav-link,
+  .tab-btn,
+  .text-input,
+  select {
+    min-height: 44px;
+  }
+}
 
 #pairing-settings-card.attention { border-color: #e0a33a; box-shadow: 0 0 0 1px #e0a33a inset; }
 

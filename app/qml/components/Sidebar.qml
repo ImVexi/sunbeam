@@ -64,11 +64,20 @@ Rectangle {
 
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: 34
+                    implicitHeight: 44
                     radius: 7
                     color: sidebar.current === index ? controller.theme.surfaceAlt : "transparent"
-                    border.color: sidebar.current === index ? controller.theme.border : "transparent"
-                    border.width: 1
+                    border.color: activeFocus ? controller.theme.accent
+                        : sidebar.current === index ? controller.theme.border : "transparent"
+                    border.width: activeFocus ? 2 : 1
+                    activeFocusOnTab: true
+
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: modelData.label
+                    Accessible.selected: sidebar.current === index
+
+                    Keys.onReturnPressed: sidebar.navigate(index)
+                    Keys.onSpacePressed: sidebar.navigate(index)
 
                     Text {
                         anchors.left: parent.left
@@ -83,6 +92,7 @@ Rectangle {
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
+                        onPressed: parent.forceActiveFocus()
                         onClicked: sidebar.navigate(index)
                     }
                 }
@@ -100,11 +110,20 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 34
+            implicitHeight: 44
             radius: 7
             color: sidebar.current === 7 ? controller.theme.surfaceAlt : "transparent"
-            border.color: sidebar.current === 7 ? controller.theme.border : "transparent"
-            border.width: 1
+            border.color: activeFocus ? controller.theme.accent
+                : sidebar.current === 7 ? controller.theme.border : "transparent"
+            border.width: activeFocus ? 2 : 1
+            activeFocusOnTab: true
+
+            Accessible.role: Accessible.PageTab
+            Accessible.name: "Settings"
+            Accessible.selected: sidebar.current === 7
+
+            Keys.onReturnPressed: sidebar.navigate(7)
+            Keys.onSpacePressed: sidebar.navigate(7)
 
             Text {
                 anchors.left: parent.left
@@ -119,6 +138,7 @@ Rectangle {
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
+                onPressed: parent.forceActiveFocus()
                 onClicked: sidebar.navigate(7)
             }
         }
