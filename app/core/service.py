@@ -33,6 +33,8 @@ VERSION = "1.1.0"
 log = logging.getLogger(__name__)
 from app.core import automation as automation_rules
 from app.core import clientpath, hotspot_plan, hotspot_runtime, netcaps, netstats, shared_ap, wifi_caps
+from app.core import power_presets
+from app.core.session_history import SessionHistory, SessionTracker
 from app.core.sunshine import recommend_settings as sunshine_recommend
 from app.core.uplinks import UplinkSelector, UplinkSettings
 from app.core.telemetry.collectors.throughput import ThroughputCollector
@@ -130,7 +132,16 @@ class AppService:
         self._pair_state: dict = {}
         # Throughput collectors for each interface (created on demand in connections())
         self._throughput_collectors: Dict[str, ThroughputCollector] = {}
+        self._history = SessionHistory()
+        self._history_tracker = SessionTracker()
+        self._device_profiles = None
+        self._usb_watch = None
         self._events = self._start_events()
+        if self._settings.get("autostart_usb"):
+            try:
+                self._start_usb_watch()
+            except Exception:
+                self._usb_watch = None
         # Only one process per user runs the background loops (B12); other instances
         # serve their UI/web surface and leave pairing, touch and vdisplay upkeep alone.
         from app.core import instance_lock
@@ -146,6 +157,11 @@ class AppService:
         self._section_log_interval: float = 300.0
         self._handlers = {
             "app.refresh": self._refresh,
+            "config.export": self._config_export,
+            "config.import": self._config_import,
+            "history.list": self._history_list,
+            "power.preset": self._power_preset,
+            "audio.rnnoise": self._audio_rnnoise,
             "stream.start": self._stream_start,
             "stream.stop": self._stream_stop,
             "display.mode": self._display_mode,
@@ -688,10 +704,66 @@ class AppService:
             events = SunshineEvents(path=path, mode=mode)
             events.add_callback(lambda _event: setattr(self, "_live_cache", (0.0, None)))
             events.add_callback(self._on_session_launch)
+            events.add_callback(self._history_event)
             events.start()
             return events
         except Exception:
             return None
+
+    def _start_usb_watch(self):
+        from app.core.autostart_usb import LinkWatcher
+        self._usb_watch = LinkWatcher(
+            lambda event: self.execute("stream.start", {}, "usb"),
+            ready=lambda: bool(getattr(self.controller, "sunshine_status", "")) == "running"
+            and not self.stream_running())
+        self._usb_watch.start()
+
+    def _history_event(self, event) -> None:
+        """Fold session events into the local history store."""
+        try:
+            record = self._history_tracker.feed(event)
+        except Exception:
+            return
+        if record is not None:
+            self._history.append(record)
+            self._live_cache = (0.0, None)
+
+    def _config_export(self, payload):
+        from app.core.config_bundle import export_bundle
+        result = export_bundle(str(payload["path"]), app_version=VERSION)
+        return {"path": result.get("path", payload["path"]),
+                "sections": sorted(result.get("sections", {}).keys())}
+
+    def _config_import(self, payload):
+        from app.core.config_bundle import import_bundle, preview_bundle
+        path = str(payload["path"])
+        if payload.get("preview"):
+            return preview_bundle(path)
+        return import_bundle(path, dry_run=bool(payload.get("dry_run")))
+
+    def _history_list(self, payload):
+        limit = int(payload.get("limit", 50) or 50)
+        return self._history.load(limit=max(1, min(limit, 500)))
+
+    def _power_preset(self, payload):
+        return power_presets.choose_preset(power_presets.read_power_state()).to_dict()
+
+    def _audio_section(self):
+        from app.core import rnnoise_filter as rn
+        path = rn.default_config_path()
+        return {"path": str(path), "installed": os.path.exists(path),
+                "plugin_default": rn.DEFAULT_PLUGIN}
+
+    def _audio_rnnoise(self, payload):
+        from app.core import rnnoise_filter as rn
+        if payload.get("uninstall"):
+            return {"removed": rn.uninstall()}
+        settings = rn.RnnoiseSettings(
+            source_node=str(payload.get("source", "")),
+            channels=int(payload.get("channels", 1) or 1),
+            plugin=str(payload.get("plugin") or rn.DEFAULT_PLUGIN))
+        return rn.install(settings, dry_run=bool(payload.get("dry_run")),
+                          exists=os.path.exists)
 
     def _on_session_launch(self, event) -> None:
         """Learn the client's requested mode into its device profile."""
@@ -1226,6 +1298,10 @@ class AppService:
             "touch": self._section("touch", self.touch_state, {}),
             "pairing": self._section("pairing", self.pairing_state, {}),
             "instances": self._section("instances", self._instances_snapshot, []),
+            "power": self._section("power", lambda: power_presets.choose_preset(
+                power_presets.read_power_state()).to_dict(), {}),
+            "history": self._section("history", lambda: self._history.summary(), {}),
+            "audio": self._section("audio", self._audio_section, {}),
             "telemetry": {
                 "rows": self._section("telemetry", self._telemetry_rows, []),
                 "target": getattr(c, "telemetry_target", "laptop"),

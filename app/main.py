@@ -1205,6 +1205,24 @@ def build_engine(runner=None, controller=None):
                 configDir = Property(str, lambda self: __import__("os").path.expanduser("~/.config/sunbeam"),
                                      notify=themeChanged)
 
+                def _remote_qr(self):
+                    """SVG QR of the panel URL plus the current pairing code.
+
+                    The code is short-lived and stays on screen beside it; nothing is
+                    logged. Stock Moonlight cannot pair from a QR, so this is for a
+                    phone camera on the same network.
+                    """
+                    if not (self._remote.running and self._remote.pairing_code):
+                        return ""
+                    from urllib.parse import urlparse
+                    from app.core.qr import pairing_qr
+                    parts = urlparse(self._remote.url)
+                    try:
+                        return pairing_qr(parts.hostname or "", parts.port or 8787,
+                                          self._remote.pairing_code).svg()
+                    except Exception:
+                        return ""
+
                 @Slot(str)
                 def setTheme(self, theme_id):
                     result = self._service.execute("theme.select", {"id": theme_id}, "desktop")
@@ -1392,6 +1410,7 @@ def build_engine(runner=None, controller=None):
                 remoteUrl = Property(str, lambda self: self._remote.url if self._remote.running else "",
                                      notify=themeChanged)
                 remoteCode = Property(str, lambda self: self._remote.pairing_code, notify=themeChanged)
+                remoteQr = Property(str, lambda self: self._remote_qr(), notify=themeChanged)
                 remoteRunning = Property(bool, lambda self: self._remote.running, notify=themeChanged)
                 remoteAlternates = Property(list, lambda self: self._remote.alternate_urls, notify=themeChanged)
                 remoteError = Property(str, lambda self: self._remote.error, notify=themeChanged)

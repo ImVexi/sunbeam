@@ -66,6 +66,17 @@ Item {
                 }
             }
             FormRow {
+                label: "QR"
+                visible: !!controller.remoteQr
+                description: "Point a phone camera here to open the panel with the code filled in. Typing the code still works."
+                Image {
+                    source: controller.remoteQr ? "data:image/svg+xml;utf8," + encodeURIComponent(controller.remoteQr) : ""
+                    sourceSize.width: 132
+                    sourceSize.height: 132
+                    fillMode: Image.PreserveAspectFit
+                }
+            }
+            FormRow {
                 label: "Code"
                 description: "Copy is available once the web panel is running; the address above says why when it is not."
                 RowLayout {

@@ -1,0 +1,11 @@
+# multi-client worker log (auto/r2-multi)
+- read ROADMAP 6b, P6, vdisplay (1097 lines), service.py, events, device_profiles. Baseline suite 1449 passed (per task).
+- vdisplay: pkill/pgrep patterns narrowed to 'krfb-virtualmonitor --resolution' so unnamed teardown never kills named monitors.
+- vdisplay --name implemented + tests/test_vdisplay_multi.py; committed
+- layout.py + tests (9) committed
+- instances.py + unit template written
+- instances.py/template/tests (13) committed; service commands + snapshot section.
+- docs/MULTI-CLIENT.md + CHANGELOG committed.
+- FULL SUITE: QT_QPA_PLATFORM=offscreen nice -n 10 pytest -q -> 1476 passed, 2 skipped (baseline 1449+27 new). No regressions.
+- git: 5d6fa12 6997587 9fd4fb8 693d362 902ae3c
+- NOT verified live: krfb output naming, dual krfb coexistence, strict-output capture, encoder capacity, pairing-copy acceptance, CONFIGURATION_DIRECTORY.

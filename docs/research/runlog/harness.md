@@ -1,0 +1,10 @@
+# harness runlog 2026-12-06T06:30:32-06:00
+- step1: backup on laptop to ~/.local/share/sunbeam/backup (binary, sha256, config tgz, unit, rollback-sunshine.sh)
+- step1 OK: backups at laptop ~/.local/share/sunbeam/backup/{sunshine.pre-fork(+.sha256),sunshine-config.tgz,sunshine.service.txt,rollback-sunshine.sh}; bash -n OK. ufw already allows 10.0.0.0/24 to 47984:47990,48010/tcp & 47998:48010/udp -> no ufw changes.
+- step2: sudo install fork -> /usr/local/bin/sunshine; appended sunbeam_events_socket/sunbeam_cmd_timeout=20 to sunshine.conf; disabled sunshine-fork.service; sunshine.service active, ports 47984/47989/47990/48010 listening, socket /run/user/1000/sunshine-events.sock exists (only 'Failed to gain CAP_SYS_ADMIN' error, benign/pre-existing).
+- step2: added sunshine_events_socket to ~/.config/sunbeam/settings.json; restarted sunbeam.service (active).
+- step2: Sunbeam panel token for harness minted via loopback /api/pair (client 'e2e-harness'), stored laptop ~/.local/share/sunbeam/e2e/panel-token (0600); revoke later via /api/revoke
+- step3: Moonlight 6.2.0 AppImage copied VM120 -> VM107 /opt/moonlight (hermes scratch /root/.hermes/cache/scratch/ml)
+- step3: fork's /api/pin needs pairing_id (GET /api/pin lists pending). Wrote laptop ~/.local/share/sunbeam/e2e/sunshine-pin.sh PIN NAME (polls pending, POSTs w/ pairing_id, creds from sunshine-web.json). Paired Mint VM107 (Moonlight 6.2.0 AppImage sha256 787b0dcb...2437, via --appimage-extract-and-run, DISPLAY=:0 real Cinnamon session) with PIN 4821: status true; `list` works. Apps: Extend Desktop (second screen) | Solo Desktop (NEVER use) | Steam Big Picture.
+- step3: stream 1920x1080@60 H.264 software decode from Mint :0 for 30s via 'Extend Desktop (second screen)': session.launch/start/stop + stream.stats captured with laptop ~/.local/share/sunbeam/e2e/events-collect.py. encode avg ~9.3ms max 15.2ms, fps 60 target; moonlight dec 38fps. (Events saved in scratch.)
+- step5: fork patch (placeholder app closed on last session.stop) committed bc3581e5, rebuilt on laptop (nice -j3, 55s), installed /usr/local/bin/sunshine, restarted sunshine.service
