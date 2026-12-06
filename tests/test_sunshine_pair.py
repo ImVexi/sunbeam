@@ -150,3 +150,27 @@ def test_clear_sessions_restarts_when_idle(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a[0]))
     assert pairer.clear_sessions()["ok"] is True
     assert calls and calls[0][-2:] == ["restart", "sunshine"]
+
+
+def test_adopt_restarts_sunshine_when_write_fails_with_non_oserror(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    pairer = SunshinePairing()
+    pairer._state_path = tmp_path / "state.json"
+    pairer._state_path.write_text(json.dumps({"root": {"named_devices": []}}))
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **k: calls.append(argv[2]))
+
+    real = type(pairer._state_path).write_text
+
+    def boom(self, data, *a, **k):
+        if self.name == "state.json":
+            raise UnicodeEncodeError("utf-8", "x", 0, 1, "bad")
+        return real(self, data, *a, **k)
+
+    monkeypatch.setattr(type(pairer._state_path), "write_text", boom)
+    monkeypatch.setattr(pairer, "_atomic_write", lambda *a, **k: (_ for _ in ()).throw(
+        UnicodeEncodeError("utf-8", "x", 0, 1, "bad")), raising=False)
+    result = pairer.adopt([("abcd", "pem")], "n")
+    assert result["ok"] is False
+    assert calls[0] == "stop" and calls[-1] == "start"

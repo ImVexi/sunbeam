@@ -251,7 +251,7 @@ class SunshinePairing:
                        capture_output=True)
         try:
             self._state_path.write_text(json.dumps(state, indent=4))
-        except OSError as error:
+        except Exception as error:  # never leave Sunshine stopped, whatever failed
             subprocess.run(["systemctl", "--user", "start", "sunshine"], timeout=25,
                            capture_output=True)
             return {"ok": False, "error": f"cannot write Sunshine state: {error}"}
