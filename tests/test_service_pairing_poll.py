@@ -186,3 +186,18 @@ def test_adopt_disabled_by_switch(monkeypatch, tmp_path):
     calls = []
     service._adopt_trusted_clients(_adopt_pairer([], calls), service.pairing_settings()["auto_pair"])
     assert calls == []
+
+
+def test_trusted_link_accepts_our_hotspot_profile_without_runtime_state(monkeypatch, tmp_path):
+    import subprocess as _sp
+
+    service = _service(monkeypatch, tmp_path)
+    monkeypatch.setattr(_sp, "run", lambda *a, **k: SimpleNamespace(
+        stdout="10.42.0.23 dev wlan0 src 10.42.0.1"))
+    service.network_caps = lambda: {"adapters": [
+        {"interface": "wlan0", "kind": "wifi", "connection": "ipad-bridge-hotspot"}]}
+    service.network_state = lambda: {"hotspot": {"running": False}}
+    assert service.trusted_link("10.42.0.23") == "hotspot (wlan0)"
+    service.network_caps = lambda: {"adapters": [
+        {"interface": "wlan0", "kind": "wifi", "connection": "HomeWiFi"}]}
+    assert service.trusted_link("10.42.0.23") == ""

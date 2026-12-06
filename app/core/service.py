@@ -1386,6 +1386,13 @@ class AppService:
             hotspot = (self.network_state().get("hotspot") or {})
             if hotspot.get("running") and hotspot.get("interface") == device:
                 return f"hotspot ({device})"
+            # An access point brought up under a profile this app owns (including the
+            # pre-rename "ipad-bridge-hotspot") is ours even when the runtime state was
+            # lost, e.g. after an app restart while NetworkManager kept it running.
+            from app.core.hotspot_runtime import CONNECTION_NAME
+            connection = adapter.get("connection") or ""
+            if connection in (CONNECTION_NAME, "ipad-bridge-hotspot"):
+                return f"hotspot ({device})"
         return ""
 
     def network_state(self) -> dict:
