@@ -387,3 +387,21 @@ most four across the server (`429` when busy).
 
 Request bodies are capped at 64 KiB, except upload speed tests, which are capped at
 32 MiB.
+
+### Sunshine capture environment
+
+Sunbeam's Sunshine build captures with `capture = kwin`. That backend needs
+
+```ini
+# ~/.config/systemd/user/sunshine.service.d/10-kwin-grab.conf
+[Service]
+Environment=KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
+```
+
+KWin otherwise asks for screencast permission per capture, and Sunshine has no portal
+session to answer the prompt, so every connect hangs. The variable is deliberately
+scoped to `sunshine.service`: systemd passes it to Sunshine's children (including a
+prep command and the detached Steam process), but not to the rest of the session. Never
+put it in `environment.d/`, a shell profile or the user manager default — that exempts
+every application on the desktop from the permission check. Sunshine's `portal`
+capture backend needs no such exemption; use it if you install an unpatched build.

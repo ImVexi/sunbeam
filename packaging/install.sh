@@ -296,6 +296,15 @@ install_vdisplay() {
                 && systemctl --user daemon-reload 2>/dev/null \
                 && systemctl --user restart sunbeam-guard.timer 2>/dev/null || true
         fi
+        # B36: KWIN_WAYLAND_NO_PERMISSION_CHECKS is required by the kwin capture
+        # backend. It ships as a Sunshine-scoped drop-in, never as a session-wide
+        # environment variable, so only Sunshine's process tree is exempt.
+        local grab="${SOURCE_ROOT}/packaging/systemd/sunshine.service.d/10-kwin-grab.conf"
+        if [[ -f "${grab}" ]]; then
+            mkdir -p "${unit_dir}/sunshine.service.d"
+            install -m 0644 "${grab}" "${unit_dir}/sunshine.service.d/10-kwin-grab.conf" \
+                && systemctl --user daemon-reload 2>/dev/null || true
+        fi
     else
         log_warn "Could not install the crash-recovery guard"
     fi
