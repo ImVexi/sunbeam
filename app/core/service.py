@@ -2266,6 +2266,11 @@ class AppService:
             {"name": "uplink.set_passthrough", "disruptive": False},
             {"name": "uplink.plan", "disruptive": False},
             {"name": "uplink.apply", "disruptive": False},
+            {"name": "instances.list", "disruptive": False},
+            {"name": "instances.add", "disruptive": True},
+            {"name": "instances.remove", "disruptive": True},
+            {"name": "instances.layout.set", "disruptive": True},
+            {"name": "layout.set", "disruptive": True},
         ]
 
     # -- execution -----------------------------------------------------------

@@ -78,7 +78,7 @@ def test_config_rendering(tmp_path):
     row = mgr.add(position="left")
     conf = I.parse_conf(mgr.conf_path(1).read_text())
     assert conf["port"] == "48089" and conf["sunshine_name"] == "box-1"
-    assert conf["output_name"] == "Sunbeam-1" and conf["sunbeam_strict_output"] == "true"
+    assert conf["output_name"] == "Virtual-Sunbeam-1" and conf["sunbeam_strict_output"] == "true"
     assert conf["sunbeam_events_socket"] == "/run/user/1000/sunshine-sunbeam-1.sock"
     assert conf["capture"] == "kms" and conf["encoder"] == "vaapi"
     assert conf["adapter_name"] == "/dev/dri/renderD128"
@@ -132,10 +132,13 @@ def test_layout_set_saves_and_applies(tmp_path):
     mgr, fake = make(tmp_path)
     mgr.add(); mgr.add()
     res = mgr.set_layout({1: "left", 2: "right"})
-    assert res["argv"] == ["kscreen-doctor", "output.Sunbeam-1.position.-1920,0",
-                           "output.Sunbeam-2.position.1536,0"]
+    # KWin rejects negative positions, so "left" moves the panel instead of the output.
+    assert res["argv"] == ["kscreen-doctor", "output.eDP-1.position.1920,0",
+                           "output.Virtual-Sunbeam-1.position.0,0",
+                           "output.Virtual-Sunbeam-2.position.3456,0"]
     assert res["applied"] and res["argv"] in fake.calls
-    assert [r["xy"] for r in mgr.list()] == [[-1920, 0], [1536, 0]]
+    assert [r["xy"] for r in mgr.list()] == [[0, 0], [3456, 0]]
+    assert all(x >= 0 and y >= 0 for x, y in (r["xy"] for r in mgr.list()))
     with pytest.raises(InstanceError):
         mgr.set_layout({1: "diag"})
 
@@ -177,7 +180,8 @@ def test_service_instances_commands(tmp_path):
     assert set(snap[0]) >= {"slot", "unit", "ports", "active", "client", "mode", "output", "position"}
     assert svc.execute("instances.list")["data"]["max"] == 3
     r = svc.execute("instances.layout.set", {"positions": {"1": "above"}})
-    assert r["ok"] and r["data"]["layout"][0]["y"] < 0
+    # "above" moves the panel down; the output itself is never at a negative coordinate.
+    assert r["ok"] and r["data"]["layout"][0]["y"] >= 0 and r["data"]["layout"][0]["x"] >= 0
     assert not svc.execute("instances.layout.set", {})["ok"]
     assert not svc.execute("instances.remove", {})["ok"]
     assert not svc.execute("instances.remove", {"slot": 9})["ok"]

@@ -1,12 +1,14 @@
 """Pure layout planner for the laptop panel plus N virtual outputs.
 
-The panel stays at (0, 0), as `vdisplay` requires (KWin pins it). Every other output is
-placed by its device profile position:
+Every output is placed by its device profile position:
 
-* ``right``: to the right of the panel, then of earlier right outputs, top edges aligned
-  with the panel's (y = 0).
-* ``left``:  to the left, mirrored, top edges aligned (y = 0).
-* ``above``: above the panel, left edge aligned with the panel's (x = 0), stacking upwards.
+* ``right``: to the right of the panel, then of earlier right outputs, top edges aligned.
+* ``left``:  to the left, mirrored, top edges aligned.
+* ``above``: above the panel, left edge aligned, stacking upwards.
+
+KWin rejects a negative output position, so the whole layout is translated at the end so
+that the minimum x/y is zero - for ``left`` and ``above`` that moves the panel rather than
+placing the output at a negative coordinate.
 
 Sizes are *logical* (mode / scale, rounded), which is what KWin positions with. Order of
 the input list decides who sits closest to the panel. Nothing here touches the system.
@@ -15,7 +17,7 @@ the input list decides who sits closest to the panel. Nothing here touches the s
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, List, Mapping, Sequence
+from typing import Iterable, List, Mapping, Optional, Sequence, Tuple
 
 SIDES = ("right", "left", "above")
 
@@ -29,7 +31,12 @@ class Placement:
     height: int  # logical
 
     def kscreen_arg(self) -> str:
-        return f"output.{self.name}.position.{self.x},{self.y}"
+        # krfb-virtualmonitor names its connector after --name, and KWin prefixes
+        # every virtual output with "Virtual-"; kscreen-doctor only accepts the
+        # real connector name.
+        prefix = "" if self.name.startswith(("Virtual-", "eDP", "HDMI", "DP", "panel")) else "Virtual-"
+        name = f"{prefix}{self.name}"
+        return f"output.{name}.position.{self.x},{self.y}"
 
     def to_dict(self) -> dict:
         return {"name": self.name, "x": self.x, "y": self.y,
@@ -46,12 +53,15 @@ def _overlap(a: Placement, b: Placement) -> bool:
             and a.y < b.y + b.height and b.y < a.y + a.height)
 
 
-def plan_layout(panel_w: int, panel_h: int, outputs: Sequence[Mapping]) -> List[Placement]:
-    """Positions for each output dict: name, width, height, scale (opt), position (opt).
+def plan_with_panel(panel_w: int, panel_h: int, outputs: Sequence[Mapping],
+                    panel_name: str = "panel") -> Tuple[Placement, List[Placement]]:
+    """Positions for the panel and each output dict (name, width, height, scale, position).
 
-    The panel size is already logical. Returns placements in input order; raises
-    ValueError on duplicate names or if the result would overlap (it cannot, by
-    construction; the check guards future edits).
+    KWin refuses a negative output position, so a side is realised by moving the panel
+    instead of placing an output at a negative coordinate: the whole layout is built
+    around the panel, then translated so the minimum x/y is zero. The panel is therefore
+    not always at 0,0, which is legal (a primary output may sit anywhere) and is the only
+    way to get a display left of or above the laptop panel on this compositor.
     """
     names = [str(o["name"]) for o in outputs]
     if len(set(names)) != len(names):
@@ -71,15 +81,32 @@ def plan_layout(panel_w: int, panel_h: int, outputs: Sequence[Mapping]) -> List[
             p = Placement(str(o["name"]), right_x, 0, w, h)
             right_x += w
         placed.append(p)
-    panel = Placement("panel", 0, 0, int(panel_w), int(panel_h))
+    panel = Placement(str(panel_name), 0, 0, int(panel_w), int(panel_h))
     boxes = [panel] + placed
+    dx = -min(b.x for b in boxes)
+    dy = -min(b.y for b in boxes)
+    if dx or dy:
+        shifted = [Placement(b.name, b.x + dx, b.y + dy, b.width, b.height) for b in boxes]
+        panel, placed = shifted[0], shifted[1:]
+        boxes = shifted
     for i, a in enumerate(boxes):
         for b in boxes[i + 1:]:
             if _overlap(a, b):
                 raise ValueError(f"layout overlap: {a.name} / {b.name}")
-    return placed
+    return panel, placed
 
 
-def kscreen_args(placements: Iterable[Placement]) -> List[str]:
-    """One kscreen-doctor argv: every position in a single call (KWin drops quick repeats)."""
-    return ["kscreen-doctor", *[p.kscreen_arg() for p in placements]]
+def plan_layout(panel_w: int, panel_h: int, outputs: Sequence[Mapping]) -> List[Placement]:
+    """Placements for the outputs only (see plan_with_panel for the panel itself)."""
+    return plan_with_panel(panel_w, panel_h, outputs)[1]
+
+
+def kscreen_args(placements: Iterable[Placement],
+                 panel: Optional[Placement] = None) -> List[str]:
+    """One kscreen-doctor argv: every position in a single call (KWin drops quick repeats).
+
+    Pass the panel placement too when the layout translated it (left/above), otherwise the
+    panel stays where it is and the outputs can overlap it.
+    """
+    items = ([panel] if panel is not None else []) + list(placements)
+    return ["kscreen-doctor", *[p.kscreen_arg() for p in items]]

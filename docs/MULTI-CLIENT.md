@@ -105,13 +105,26 @@ ufw allow from 10.42.0.0/24 to any port 48300 proto udp comment 'sunbeam slot 3'
 ufw allow from 10.42.0.0/24 to any port 48310 proto tcp comment 'sunbeam slot 3'
 ```
 
-## Verify live (not done)
+## Verify live (2026-12-06, laptop 10.0.0.121, log: `docs/research/runlog/multi-live.md`)
 
-1. `krfb-virtualmonitor --name Sunbeam-1` yields a KWin output actually called `Sunbeam-1`
-   (or `Virtual-Sunbeam-1`; the script accepts both). If neither, `named_out` must change.
-2. Two krfb-virtualmonitor processes coexist; killing one leaves the other.
-3. `sunbeam_strict_output` + `output_name = Sunbeam-n` captures the right output (kwin backend).
-4. Two simultaneous streams: GPU/encoder capacity (Arc 140V unmeasured), duplicated input
-   devices, audio sink ping-pong (P6 §1.4).
-5. Pairing copy: does Moonlight accept the new host without re-pairing?
-6. `CONFIGURATION_DIRECTORY` really redirects appdata for the fork.
+1. `krfb-virtualmonitor --name Sunbeam-1` yields the KWin output **`Virtual-Sunbeam-1`**, not
+   `Sunbeam-1`. `vdisplay` accepts both, `sunshine.conf` (`output_name = Sunbeam-1`,
+   `sunbeam_strict_output = true`) and `layout.kscreen_args` do not: kwingrab reports
+   `No output named 'Sunbeam-1' and sunbeam_strict_output is enabled` (also with
+   `output_name = Virtual-Sunbeam-1`), and `kscreen-doctor output.Sunbeam-1.position.x,y` is
+   silently ignored (`layout.set` still returns `applied: true`). Named outputs must use the
+   `Virtual-` prefix end to end, or the lookup must strip it.
+2. Two krfb-virtualmonitor processes: not reached (1 blocked).
+3. `sunbeam_strict_output` + `output_name = Sunbeam-n`: fails, see 1.
+4. Two simultaneous streams: not reached — slot ports 48084/48089/48090/48110 and
+   48098-48100 are not in ufw (only 47984:47990, 48010, 47998:48010 from 10.0.0.0/24), so a LAN
+   client gets `Failed to connect to 10.0.0.121:48089`.
+5. Pairing copy: `copy_pairing: true` copies both named_devices (`roth`, `mint-vm107`) into the
+   slot state; whether Moonlight accepts the new host without re-pairing is still unverified
+   (no connection possible).
+6. `CONFIGURATION_DIRECTORY` redirects appdata: yes, slot state file is
+   `~/.config/sunshine-sunbeam/1/appdata/sunshine_state.json`.
+
+Also: `instances.*` never reached the command endpoint because `describe_commands()` is a separate
+hardcoded list from `_handlers`; fixed 2026-12-06.
+

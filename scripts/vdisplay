@@ -1024,14 +1024,37 @@ named_start() {
     else
         # No planner position: place it beside the panel using the same side rule, but
         # past every other output already on that side is the planner's job (--at).
-        local p psz pw
-        p="$(panel)"; psz="$(kdo -o | awk -v want="$p" '/^Output: [0-9]+ /{n=$3} n==want&&/Geometry:/{print $3; exit}')"
-        pw="${psz%%x*}"; [ -n "$pw" ] || pw=1920
-        case "$T_POS" in
-            left)  kdo "output.${o}.position.-$(awk -v w="$w" -v s="$sc" 'BEGIN{printf "%d", w/s+0.5}'),0" >/dev/null 2>&1 || true ;;
-            above) kdo "output.${o}.position.0,-$(awk -v h="$h" -v s="$sc" 'BEGIN{printf "%d", h/s+0.5}')" >/dev/null 2>&1 || true ;;
-            *)     kdo "output.${o}.position.${pw},0" >/dev/null 2>&1 || true ;;
-        esac
+        # KWin refuses a negative output position ("Position of enabled output ... is
+        # negative"). So a side is realised by moving the OTHERS out of the way instead:
+        # the new output lands on the edge of the desktop at a non-negative coordinate and
+        # every existing output is shifted by the same delta. That is the only way to put a
+        # virtual display left of or above the panel on this compositor.
+        place_side() {
+            local side="$1" lw lh ox oy dx dy name x y ww hh
+            lw="$(awk -v w="$w" -v s="$sc" 'BEGIN{printf "%d", w/s+0.5}')"
+            lh="$(awk -v h="$h" -v s="$sc" 'BEGIN{printf "%d", h/s+0.5}')"
+            dx=0; dy=0
+            case "$side" in
+                left)  dx="$lw" ;;
+                above) dy="$lh" ;;
+            esac
+            # Shift everything that already exists (except the new output) by the delta.
+            if [ "$dx" -ne 0 ] || [ "$dy" -ne 0 ]; then
+                while read -r name ox oy ww hh; do
+                    kdo "output.${name}.position.$((ox + dx)),$((oy + dy))" >/dev/null 2>&1 || true
+                done < <(kdo -o | awk '/^Output: [0-9]+ /{n=$3} n!="" && $0 !~ /Geometry/ {next}
+                                            /^[[:space:]]*Geometry:/{gsub(/,/," ",$2); print n, $2, $3}')
+            fi
+            case "$side" in
+                left|above) kdo "output.${o}.position.0,0" >/dev/null 2>&1 || true ;;
+                *)
+                    # Right of everything already on the desktop.
+                    local far=0
+                    far="$(kdo -o | awk '/^[[:space:]]*Geometry:/{split($2,a,","); split($3,b,"x"); e=a[1]+b[1]; if(e>m)m=e} END{print m+0}')"
+                    kdo "output.${o}.position.$((far > 0 ? far : 1920)),0" >/dev/null 2>&1 || true ;;
+            esac
+        }
+        place_side "$T_POS"
     fi
     vd_log "start[$nm]: ${o} ${w}x${h} scale ${sc}"
     echo "virtual display $nm ready: ${o} ${w}x${h}"
