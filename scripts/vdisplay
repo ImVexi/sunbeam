@@ -192,12 +192,18 @@ krfb_age() {
     ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ' | { read -r a; [ -n "$a" ] && echo "$a" || echo -1; }
 }
 
+NAMED_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/sunshine/vd-named"
+named_list() { [ -d "$NAMED_DIR" ] && ls -1 "$NAMED_DIR" 2>/dev/null || true; }
 vname() {
     # Prefer the krfb monitor by its exact name; vkms names its output Virtual-1 and must not
-    # be mistaken for it, or every command targets the wrong device.
-    kdo -o | awk '/^Output: [0-9]+ /{n=$3}
+    # be mistaken for it, or every command targets the wrong device. Outputs registered
+    # with `--name` belong to another instance and are never this function's answer.
+    kdo -o | awk -v named="$(named_list | tr '\n' ' ')" '
+        BEGIN{k=split(named, a, " "); for(i=1;i<=k;i++){skip[a[i]]=1; skip["Virtual-" a[i]]=1}}
+        /^Output: [0-9]+ /{n=$3}
+        /^Output: [0-9]+ / && (n in skip) {next}
         n == "Virtual-Monitor" {print n; exit}
-        n ~ /^Virtual-/ && n != "Virtual-1" {cand=n}
+        n ~ /^Virtual-/ && n != "Virtual-1" && !(n in skip) {cand=n}
         END {if (cand != "") print cand}'
 }
 mode_of() {
@@ -298,11 +304,11 @@ UNIT
 recreate() {
     local w="$1" h="$2" scale="$3"
     systemctl --user stop krfb-virtualmonitor.service 2>/dev/null || true
-    pkill -f krfb-virtualmonitor 2>/dev/null || true
+    pkill -f 'krfb-virtualmonitor --resolution' 2>/dev/null || true
     # Poll for the old process to go, instead of always burning two seconds on the
     # critical path of a connect that has a few seconds to live.
     for _ in $(seq 1 40); do
-        pgrep -f '[k]rfb-virtualmonitor' >/dev/null 2>&1 || break
+        pgrep -f '[k]rfb-virtualmonitor --resolution' >/dev/null 2>&1 || break
         sleep 0.05
     done
     prune_entry
@@ -630,9 +636,9 @@ teardown() {
     # on the next prep anyway; a short flash is the cheaper failure.
     panel_on
     systemctl --user stop krfb-virtualmonitor.service 2>/dev/null || true
-    pkill -f krfb-virtualmonitor 2>/dev/null || true
+    pkill -f 'krfb-virtualmonitor --resolution' 2>/dev/null || true
     for _ in $(seq 1 40); do
-        pgrep -f '[k]rfb-virtualmonitor' >/dev/null 2>&1 || break
+        pgrep -f '[k]rfb-virtualmonitor --resolution' >/dev/null 2>&1 || break
         sleep 0.05
     done
     prune_entry
@@ -772,7 +778,7 @@ FALLBACK_W=2360
 FALLBACK_H=1640
 VD_NAME="Virtual-Monitor"   # krfb-virtualmonitor's fixed output name; not configurable
 
-ARG_W=""; ARG_H=""; ARG_REFRESH=""; ARG_SCALE=""; ARG_POSITION=""; DRY=0
+ARG_W=""; ARG_H=""; ARG_REFRESH=""; ARG_SCALE=""; ARG_POSITION=""; ARG_NAME=""; ARG_AT=""; DRY=0
 POSARGS=()
 parse_flags() {
     while [ $# -gt 0 ]; do
@@ -782,6 +788,10 @@ parse_flags() {
             --refresh)  ARG_REFRESH="${2:?--refresh needs a value}"; shift 2 ;;
             --scale)    ARG_SCALE="${2:?--scale needs a value}"; shift 2 ;;
             --position) ARG_POSITION="${2:?--position needs a value}"; shift 2 ;;
+            --name)     ARG_NAME="${2:?--name needs a value}"; shift 2 ;;
+            --at)       ARG_AT="${2:?--at needs X,Y}"; shift 2 ;;
+            --name=*)   ARG_NAME="${1#*=}"; shift ;;
+            --at=*)     ARG_AT="${1#*=}"; shift ;;
             --width=*)    ARG_W="${1#*=}"; shift ;;
             --height=*)   ARG_H="${1#*=}"; shift ;;
             --refresh=*)  ARG_REFRESH="${1#*=}"; shift ;;
@@ -856,22 +866,167 @@ dry_run() {
     lw="$(awk -v w="$T_W" -v s="$scale" 'BEGIN{printf "%d", w/s+0.5}')"
     lh="$(awk -v h="$T_H" -v s="$scale" 'BEGIN{printf "%d", h/s+0.5}')"
     echo "mode=${T_W}x${T_H} refresh=${T_FPS} scale=${scale} position=${T_POS} source=${T_SRC}"
-    echo "krfb-virtualmonitor --resolution ${T_W}x${T_H}"
+    if [ -n "$ARG_NAME" ]; then
+        echo "krfb-virtualmonitor --name ${ARG_NAME} --resolution ${T_W}x${T_H}"
+    else
+        echo "krfb-virtualmonitor --resolution ${T_W}x${T_H}"
+    fi
     echo "kscreen-doctor output.${VD_NAME}.scale.${scale}"
+    if [ -n "$ARG_AT" ]; then echo "kscreen-doctor output.${VD_NAME}.position.${ARG_AT}"; else
     case "$T_POS" in
         right) echo "kscreen-doctor output.${VD_NAME}.position.<panel_logical_width>,0" ;;
         left)  echo "kscreen-doctor output.${VD_NAME}.position.-${lw},0" ;;
         above) echo "kscreen-doctor output.${VD_NAME}.position.0,-${lh}" ;;
     esac
+    fi
     if [ "$T_FPS" != 60 ]; then
         echo "# refresh ${T_FPS} Hz requested; KWin virtual outputs run at 60 Hz (not honoured)"
     fi
+}
+
+# --- named outputs (multi-client) --------------------------------------------
+# `--name N` addresses one extra virtual output owned by one Sunshine instance. Each name
+# has its own krfb-virtualmonitor unit (krfb-vm-N.service) and a registry marker in
+# vd-named/, which the unnamed code path reads so it never mistakes N for its own output.
+# Nothing here touches the laptop panel, the KDE profile, or the shared state files:
+# stopping one name removes exactly that output and nothing else.
+named_unit() { echo "krfb-vm-$1.service"; }
+named_out() {
+    # krfb names the output after --name; accept the bare name or a Virtual- prefix.
+    kdo -o | awk -v a="$1" -v b="Virtual-$1" '/^Output: [0-9]+ /{n=$3} n==a||n==b{print n; exit}'
+}
+named_write_unit() {
+    local nm="$1" res="$2" f="$SYSTEMD_DIR/$(named_unit "$1")"
+    mkdir -p "$SYSTEMD_DIR"
+    cat > "$f" <<UNIT
+[Unit]
+Description=Virtual monitor $nm for Sunbeam (KWin virtual output)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=WAYLAND_DISPLAY=wayland-1
+ExecStart=/usr/bin/krfb-virtualmonitor --name $nm --resolution $res
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target
+UNIT
+    systemctl --user daemon-reload
+}
+named_prune_entry() {
+    # Drop only this name's saved KWin entry (stale entries stop the next one configuring).
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/kwinoutputconfig.json"
+    [ -f "$f" ] || return 0
+    python3 - "$f" "$1" <<'PY' 2>/dev/null || true
+import json, sys
+p, nm = sys.argv[1], sys.argv[2]
+d = json.load(open(p))
+outs = next(x for x in d if x.get("name") == "outputs")
+setups = next(x for x in d if x.get("name") == "setups")
+drop = {nm, "Virtual-" + nm}
+keep, remap = [], {}
+for i, o in enumerate(outs["data"]):
+    if o.get("connectorName", "") in drop:
+        continue
+    remap[i] = len(keep)
+    keep.append(o)
+if len(keep) == len(outs["data"]):
+    sys.exit(0)
+outs["data"] = keep
+for s in setups["data"]:
+    s["outputs"] = [dict(e, outputIndex=remap[e["outputIndex"]]) for e in s.get("outputs", [])
+                    if e.get("outputIndex") in remap]
+json.dump(d, open(p, "w"), indent=2)
+PY
+}
+named_start() {
+    local nm="$1" o w h
+    take_lock 20 || true
+    resolve_target
+    w="$T_W"; h="$T_H"
+    o="$(named_out "$nm")"
+    mkdir -p "$NAMED_DIR"; : > "$NAMED_DIR/$nm"
+    if [ -n "$o" ] && [ "$(mode_of "$o")" = "${w}x${h}" ]; then
+        vd_log "start[$nm]: already live at ${w}x${h}"
+    else
+        systemctl --user stop "$(named_unit "$nm")" 2>/dev/null || true
+        named_prune_entry "$nm"
+        named_write_unit "$nm" "${w}x${h}"
+        systemctl --user start "$(named_unit "$nm")"
+        for _ in $(seq 1 100); do [ -n "$(named_out "$nm")" ] && break; sleep 0.05; done
+        o="$(named_out "$nm")"
+        [ -n "$o" ] || { echo "virtual monitor $nm did not appear" >&2; return 1; }
+    fi
+    local sc="${ARG_SCALE:-1}"
+    kdo "output.${o}.enable" "output.${o}.scale.${sc}" >/dev/null 2>&1 || true
+    if [ -n "$ARG_AT" ]; then
+        kdo "output.${o}.position.${ARG_AT%%,*},${ARG_AT#*,}" >/dev/null 2>&1 || true
+    else
+        # No planner position: place it beside the panel using the same side rule, but
+        # past every other output already on that side is the planner's job (--at).
+        local p psz pw
+        p="$(panel)"; psz="$(kdo -o | awk -v want="$p" '/^Output: [0-9]+ /{n=$3} n==want&&/Geometry:/{print $3; exit}')"
+        pw="${psz%%x*}"; [ -n "$pw" ] || pw=1920
+        case "$T_POS" in
+            left)  kdo "output.${o}.position.-$(awk -v w="$w" -v s="$sc" 'BEGIN{printf "%d", w/s+0.5}'),0" >/dev/null 2>&1 || true ;;
+            above) kdo "output.${o}.position.0,-$(awk -v h="$h" -v s="$sc" 'BEGIN{printf "%d", h/s+0.5}')" >/dev/null 2>&1 || true ;;
+            *)     kdo "output.${o}.position.${pw},0" >/dev/null 2>&1 || true ;;
+        esac
+    fi
+    vd_log "start[$nm]: ${o} ${w}x${h} scale ${sc}"
+    echo "virtual display $nm ready: ${o} ${w}x${h}"
+}
+named_stop() {
+    local nm="$1"
+    take_lock 20 || vd_log "stop[$nm]: lock timeout, proceeding"
+    systemctl --user stop "$(named_unit "$nm")" 2>/dev/null || true
+    for _ in $(seq 1 40); do
+        pgrep -f "[k]rfb-virtualmonitor --name $nm --resolution" >/dev/null 2>&1 || break
+        sleep 0.05
+    done
+    pkill -f "krfb-virtualmonitor --name $nm --resolution" 2>/dev/null || true
+    named_prune_entry "$nm"
+    rm -f "$NAMED_DIR/$nm" "$SYSTEMD_DIR/$(named_unit "$nm")"
+    systemctl --user daemon-reload 2>/dev/null || true
+    vd_log "stop[$nm]: removed (other outputs untouched)"
+    echo "virtual display $nm removed"
+}
+named_reconcile() {
+    # Drop registry entries whose krfb unit is gone. Never removes a live output: whether
+    # a client is attached is the owning Sunshine instance's undo command's call.
+    local nm
+    for nm in $(named_list); do
+        if ! systemctl --user is-active --quiet "$(named_unit "$nm")" 2>/dev/null; then
+            rm -f "$NAMED_DIR/$nm"; named_prune_entry "$nm"
+            vd_log "reconcile[$nm]: unit not active, registry entry dropped"
+        fi
+    done
+}
+named_main() {
+    local c="$1"; shift
+    case "$c" in
+        start|client|res) named_start "$ARG_NAME" ;;
+        stop) named_stop "$ARG_NAME" ;;
+        live) named_out "$ARG_NAME" || true ;;
+        status) echo "name=$ARG_NAME output=$(named_out "$ARG_NAME")"; named_list ;;
+        reconcile) named_reconcile ;;
+        *) echo "--name applies to start, stop, live, status, reconcile" >&2; exit 2 ;;
+    esac
 }
 
 parse_flags "$@"
 set -- ${POSARGS[@]+"${POSARGS[@]}"}
 
 cmd="${1:-status}"; shift || true
+if [ "$DRY" = 1 ] && [ -n "$ARG_NAME" ] && [ "$cmd" = stop ]; then
+    echo "systemctl --user stop $(named_unit "$ARG_NAME")"
+    echo "pkill -f krfb-virtualmonitor --name $ARG_NAME --resolution"
+    echo "# leaves untouched: the panel, every other named output, the unnamed output"
+    exit 0
+fi
 if [ "$DRY" = 1 ]; then
     case "$cmd" in
         res|custom) _sz="${1:-}"; [ "$cmd" = custom ] && _sz="${2:-}"
@@ -886,10 +1041,13 @@ if [ "$DRY" = 1 ]; then
     # For res/custom/preset --scale is the legacy panel scale, not the output's.
     case "$cmd" in res|custom|preset) ARG_SCALE="" ;; esac
     resolve_target
+    if [ -n "$ARG_NAME" ]; then VD_NAME="$ARG_NAME"; fi
     _mode=""; [ "$cmd" = start ] && [ "${1:-}" = "--ui" ] && _mode=ui
     dry_run "$T_SCALE" "$_mode"
     exit 0
 fi
+
+if [ -n "$ARG_NAME" ]; then named_main "$cmd" "$@"; exit $?; fi
 
 case "$cmd" in
     res)
@@ -1040,6 +1198,7 @@ UNIT2
         ;;
     reconcile)
         # Idempotent, non-blocking recovery for the guard timer and ExecStopPost.
+        named_reconcile 2>/dev/null || true
         reconcile
         ;;
     persist)
