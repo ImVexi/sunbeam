@@ -37,6 +37,13 @@ UI, performance, and documentation.
 
 ### Security
 
+- **Trusted link no longer keys on USB driver alone.** A USB Ethernet dongle using
+  `cdc_ncm` that carries the home LAN used to get code-less `/api/pair/auto`. Trust now
+  needs a direct route inside the Sunbeam client subnets on an interface without a default route.
+- **Auto-adopt binds to one peer.** Sunshine client certificates are adopted only when
+  exactly one unknown certificate and one (trusted) peer are present.
+- **`sunshine.set` injection closed.** Values with CR/LF/NUL or characters outside a
+  conservative set are rejected, and `*_cmd` keys (`global_prep_cmd`) can't be set.
 - Web panel rejects foreign `Host` headers and cross-origin state changes, which
   closes the DNS-rebinding path to the local API.
 - Pairing codes are six digits, valid for ten minutes, rotated on use, and rate
