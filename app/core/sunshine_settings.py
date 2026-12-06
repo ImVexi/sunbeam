@@ -74,6 +74,8 @@ GROUPS: tuple = (
     ("network", "Network", "Listening address, port and discovery."),
 )
 
+_TEXT_RE = re.compile(r"[A-Za-z0-9._:/ -]{1,128}")
+_FORBIDDEN_KEYS = ("global_prep_cmd", "global_undo_cmd")
 _PIN_RE = re.compile(r"\b(?:pin|Pin|PIN)\D{0,8}(\d{4})\b")
 
 
@@ -92,7 +94,10 @@ def _normalise_toggle(value: str) -> str:
 
 def validate(field: Field, value: str) -> str:
     """Return the value in the exact form Sunshine expects, or raise."""
-    text = str(value).strip()
+    raw = str(value)
+    if any(ch in raw for ch in "\r\n\x00") or any(ord(ch) < 32 for ch in raw.strip()):
+        raise SunshineSettingsError(f"{field.label} contains forbidden control characters")
+    text = raw.strip()
     if field.kind == "choice":
         if text.lower() not in field.options:
             raise SunshineSettingsError(
@@ -112,6 +117,9 @@ def validate(field: Field, value: str) -> str:
         return str(int(number)) if number == int(number) else str(number)
     if not text:
         raise SunshineSettingsError(f"{field.label} cannot be empty")
+    if not _TEXT_RE.fullmatch(text):
+        raise SunshineSettingsError(
+            f"{field.label} may only contain letters, digits and . _ - / : space")
     return text
 
 
@@ -174,7 +182,10 @@ class SunshineSettings:
 
     def set(self, key: str, value: str) -> str:
         """Validate and persist one key. Returns the normalised value."""
-        field = BY_KEY.get(key.lower())
+        lowered = str(key).strip().lower()
+        if lowered in _FORBIDDEN_KEYS or lowered.endswith("_cmd") or "cmd" in lowered:
+            raise SunshineSettingsError(f"{key} cannot be set from here")
+        field = BY_KEY.get(lowered)
         if field is None:
             raise SunshineSettingsError(f"{key} is not an editable setting")
         clean = validate(field, value)

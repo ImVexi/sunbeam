@@ -431,9 +431,16 @@ class AppService:
         certificates = pairer.new_certificates()
         if not certificates:
             return
+        # sunshine.log holds every certificate ever seen, with no peer attached. With
+        # more than one unknown certificate we cannot tell which belongs to the
+        # trusted peer, so adopt nothing rather than trust a stranger's.
+        if len(certificates) != 1:
+            self._audit_pairing({"event": "pairing.adopt_refused", "at": int(time.time()),
+                                 "reason": f"{len(certificates)} unknown certificates"})
+            return
         peers = pairer.peers()
         labels = {peer: self.trusted_link(peer) for peer in peers} if peers else {}
-        if not peers or not all(labels.values()):
+        if len(peers) != 1 or not all(labels.values()):
             return
         link = next(iter(labels.values()))
         result = pairer.adopt(certificates, f"Auto-paired on {link}")
@@ -1295,9 +1302,22 @@ class AppService:
 
         A cable or our own access point is possession: whoever can reach the server
         that way already has the machine in their hands. The home LAN is not — other
-        things live there — so it still has to type the pairing code.
+        things live there (and the home-LAN Ethernet adapter may itself be a USB
+        dongle using cdc_ncm) — so it still has to type the pairing code.
+
+        Trust requires a point-to-point link Sunbeam owns: the peer address and our
+        source address both sit in a Sunbeam client subnet, the route is direct (no
+        gateway) and the interface carries no default route. Driver alone never
+        counts. Anything uncertain returns "".
         """
         if not address or address.startswith(("127.", "::1")):
+            return ""
+        try:
+            peer = ipaddress.IPv4Address(address)
+        except ValueError:
+            return ""
+        subnet = next((n for n in self.CLIENT_SUBNETS if peer in n), None)
+        if subnet is None:
             return ""
         try:
             out = subprocess.run(["ip", "route", "get", address], capture_output=True,
@@ -1305,9 +1325,18 @@ class AppService:
         except (OSError, subprocess.SubprocessError):
             return ""
         match = re.search(r"\bdev\s+(\S+)", out or "")
-        if not match:
+        if not match or re.search(r"\bvia\b", out or ""):
             return ""
         device = match.group(1)
+        src = re.search(r"\bsrc\s+(\S+)", out or "")
+        if src:
+            try:
+                if ipaddress.IPv4Address(src.group(1)) not in subnet:
+                    return ""
+            except ValueError:
+                return ""
+        if device in self._default_route_interfaces():
+            return ""
         adapter = next((a for a in self.network_caps().get("adapters", [])
                         if a.get("interface") == device), None)
         if adapter is None:

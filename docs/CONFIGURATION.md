@@ -82,7 +82,7 @@ App preferences:
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `touch_profile` | boolean | false | apply the touch profile in iPad-only mode |
-| `auto_pair` | boolean | true | let trusted links pair without a code |
+| `auto_pair` | boolean | true | let trusted links pair without a code (only a direct USB tether or our own hotspot in 10.42.x.0/24 with no default route; the home LAN never qualifies) |
 | `touch_keyboard` | boolean | false | enable the on-screen keyboard option |
 | `uplinks` | object | defaults | uplink selection and NAT settings |
 | `uplink_apply_enabled` | boolean | false | allow the app to apply NAT rules |

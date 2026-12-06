@@ -131,3 +131,35 @@ def test_write_creates_file_when_missing(tmp_path):
     empty = SunshineSettings(config_path=str(target), log_path=str(tmp_path / "l.log"))
     empty.set("fps", "120")
     assert "fps = 120" in target.read_text()
+
+
+# --- B04: config-file injection -------------------------------------------------
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("value", ["Virtual-Monitor\nglobal_prep_cmd = [{}]", "a\rb", "a\x00b",
+                                    "x\n", "a;b", "$(touch /tmp/pwn)"])
+def test_set_rejects_injection(tmp_path, value):
+    from app.core.sunshine_settings import SunshineSettings, SunshineSettingsError
+    conf = tmp_path / "sunshine.conf"
+    conf.write_text("fps = 60\n")
+    s = SunshineSettings(str(conf), str(tmp_path / "log"))
+    with _pytest.raises(SunshineSettingsError):
+        s.set("output_name", value)
+    assert conf.read_text() == "fps = 60\n"
+    assert "global_prep_cmd" not in s.read_all()
+
+
+@_pytest.mark.parametrize("key", ["global_prep_cmd", "GLOBAL_PREP_CMD", "global_undo_cmd", "foo_cmd"])
+def test_set_rejects_command_keys(tmp_path, key):
+    from app.core.sunshine_settings import SunshineSettings, SunshineSettingsError
+    s = SunshineSettings(str(tmp_path / "sunshine.conf"), str(tmp_path / "log"))
+    with _pytest.raises(SunshineSettingsError):
+        s.set(key, "touch /tmp/pwn")
+
+
+def test_set_still_accepts_normal_names(tmp_path):
+    from app.core.sunshine_settings import SunshineSettings
+    s = SunshineSettings(str(tmp_path / "sunshine.conf"), str(tmp_path / "log"))
+    assert s.set("output_name", "Virtual-Monitor") == "Virtual-Monitor"
+    assert s.set("adapter_name", "/dev/dri/renderD128") == "/dev/dri/renderD128"
