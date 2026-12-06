@@ -108,3 +108,38 @@ def test_cached_pairings_is_none_once_the_snapshot_is_too_old(monkeypatch, tmp_p
     service._last_pairings = (time.time() - 10, [{"id": "d" * 32, "name": "roth"}])
 
     assert service.cached_pairings(5) is None
+
+
+def _clear_pairer(attached, calls):
+    return SimpleNamespace(
+        client_attached=lambda: (attached, ["10.42.1.43:53554"] if attached else []),
+        clear_sessions=lambda: calls.append("clear") or {"ok": True, "remaining": []},
+    )
+
+
+def test_clear_refuses_while_a_device_is_mid_pairing(monkeypatch, tmp_path):
+    import pytest
+    from app.core.service import ServiceError
+
+    service = _service(monkeypatch, tmp_path)
+    calls = []
+    service._pairer = _clear_pairer(True, calls)
+    with pytest.raises(ServiceError):
+        service._pairing_clear({})
+    assert calls == []
+
+
+def test_clear_runs_when_no_device_is_attached(monkeypatch, tmp_path):
+    service = _service(monkeypatch, tmp_path)
+    calls = []
+    service._pairer = _clear_pairer(False, calls)
+    assert service._pairing_clear({})["ok"] is True
+    assert calls == ["clear"]
+
+
+def test_clear_force_overrides_the_guard(monkeypatch, tmp_path):
+    service = _service(monkeypatch, tmp_path)
+    calls = []
+    service._pairer = _clear_pairer(True, calls)
+    service._pairing_clear({"force": True})
+    assert calls == ["clear"]

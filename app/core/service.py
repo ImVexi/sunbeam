@@ -532,7 +532,16 @@ class AppService:
         return state
 
     def _pairing_clear(self, payload: dict) -> dict:
-        result = self.pairing().clear_sessions()
+        pairer = self.pairing()
+        # Clearing restarts Sunshine. With the client still on the control channel it
+        # is mid-handshake and showing its PIN; a restart kills that attempt and leaves
+        # Moonlight stuck without a fresh code. Only an explicit force overrides.
+        if not payload.get("force"):
+            attached, _peers = pairer.client_attached()
+            if attached:
+                raise ServiceError(
+                    "A device is pairing right now. Type its PIN, or cancel on the device first.")
+        result = pairer.clear_sessions()
         self._pending_cache = (0.0, [])
         self._pair_state = dict(result, event="pairing.clear", at=int(time.time()))
         return result

@@ -117,6 +117,15 @@ Item {
             readonly property var request: controller.pairingRequests.length > 0
                                            ? controller.pairingRequests[0] : null
 
+            // Requests arrive from the device, not from this window: re-read while the
+            // page is on screen, or a waiting client stays invisible until a click.
+            Timer {
+                interval: 2000
+                repeat: true
+                running: pairingCard.visible
+                onTriggered: controller.refreshSunshine()
+            }
+
             FormRow {
                 visible: pairingCard.request !== null
                 label: pairingCard.request ? (pairingCard.request.name || "A client") + " is asking to pair" : ""

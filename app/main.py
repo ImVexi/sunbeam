@@ -1238,7 +1238,7 @@ def build_engine(runner=None, controller=None):
                     cached = getattr(self._service, "cached_pairings", None)
                     if callable(cached):
                         try:
-                            snapshot = cached(5)
+                            snapshot = cached(2)
                             rows = snapshot if isinstance(snapshot, list) else None
                         except Exception:
                             rows = None
