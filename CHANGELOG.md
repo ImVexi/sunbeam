@@ -101,6 +101,10 @@ UI, performance, and documentation.
 
 ### Fixed
 
+- The Streaming settings no longer offer `fps` or `min_fps_factor`; this Sunshine
+  build rejects both keys (`Unrecognized configurable option`). `minimum_fps_target`
+  is offered instead, and the frame rate now comes from the client as Sunshine
+  intends.
 - A failed or crashed solo session could leave the panel dark with no way back; the
   panel record is written first and the guard retries until the panel reads back on.
 - `Virtual-Monitor` was not recognised as the streamed output, so no layout was
