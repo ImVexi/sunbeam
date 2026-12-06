@@ -35,10 +35,18 @@
         list.appendChild(card);
       });
 
-      // Profile toggles
+      // Profile toggles. Three stored keys in older profiles (large_targets,
+      // shaded_corners, floating_button) are read by nothing, so they are not offered:
+      // a switch that changes no pixel is the exact failure this panel avoids.
+      const inert = new Set(['large_targets', 'shaded_corners', 'floating_button']);
       const toggles = document.getElementById('profile-toggles');
       toggles.innerHTML = '';
-      Object.entries(s.profiles?.toggles || {}).forEach(([name, enabled]) => {
+      const entries = Object.entries(s.profiles?.toggles || {})
+        .filter(([name]) => !inert.has(name));
+      if (!entries.length) {
+        toggles.innerHTML = '<p class="text-dim">No profile options are available for this profile.</p>';
+      }
+      entries.forEach(([name, enabled]) => {
         const toggle = document.createElement('label');
         toggle.className = 'toggle';
         const key = name;
@@ -49,8 +57,10 @@
         `;
         toggle.querySelector('.toggle-switch').addEventListener('click', e => {
           e.preventDefault();
-          this.sendCommand('profile.toggle', { name, enabled: !enabled });
-          e.target.classList.toggle('active');
+          // Read the state at tap time; the closure value goes stale between pushes,
+          // and two taps used to send the same value twice.
+          const want = !(this.state?.profiles?.toggles?.[key]);
+          this.sendCommand('profile.toggle', { name, enabled: want });
         });
         toggles.appendChild(toggle);
       });

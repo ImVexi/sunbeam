@@ -211,6 +211,19 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   animation: pulse 1s infinite;
 }
 
+/* A dead socket is not "reconnecting"; it is disconnected, and says so in the same
+   red the rest of the panel uses for a fault. The label is the only status the
+   header carries, so it must never claim "Live" before a socket exists. */
+.connection-pill.connecting {
+  background-color: var(--surface-alt);
+  color: var(--text-dim);
+}
+
+.connection-pill.down {
+  background-color: var(--bad);
+  color: var(--bad-text);
+}
+
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
@@ -1303,9 +1316,10 @@ table tbody tr:hover {
    Space is reserved in every state so nothing moves when a test starts or ends.
    --------------------------------------------------------------------------- */
 .btn-compact {
-  min-height: 36px;
+  /* WCAG 2.5.5 / the device profile's own 44 px floor: a thumb target on a tablet. */
+  min-height: 44px;
   padding: 0.4rem 1rem;
-  font-size: 0.9rem;
+  font-size: 0.95rem;
   border-radius: calc(var(--radius) - 3px);
 }
 
@@ -1710,13 +1724,14 @@ table tbody tr:hover {
 
 .text-input {
   width: 100%;
-  min-height: 40px;
+  /* 44 px and 16 px text: below either, a finger misses and iOS zooms the page. */
+  min-height: 44px;
   padding: 0.5rem 0.7rem;
   background-color: var(--bg);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) - 3px);
   color: var(--text);
-  font-size: 0.9rem;
+  font-size: 1rem;
   font-family: inherit;
 }
 

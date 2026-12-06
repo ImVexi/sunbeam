@@ -14,6 +14,7 @@ const app = window.Sunbeam.parts;
 Object.assign(app, {
   async init() {
     this.setupEventListeners();
+    this.frontendVersion = document.querySelector('meta[name="sunbeam-version"]')?.content || '';
     await this.checkAuth();
     if (!this.token && await this.tryAutoPair()) {
       // fall through: the session now exists
@@ -25,27 +26,8 @@ Object.assign(app, {
       this.activatePage(this.currentPage);
       await this.loadState();
       this.connectWebSocket();
-
-      // Automatic updates: on resume, on load, and every few minutes while it sits open.
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          this.checkForUpdates('resume');
-          // Resume live refresh if on telemetry page
-          if (this.currentPage === 'telemetry') {
-            this.startLiveRefresh();
-          }
-          if (this.currentPage === 'network') {
-            this.startNetworkLive();
-          }
-        } else {
-          // Pause polling when the tab is hidden to save bandwidth and battery
-          this.stopLiveRefresh();
-          this.stopNetworkLive();
-        }
-      });
-      window.addEventListener('focus', () => this.checkForUpdates('focus'));
-      setInterval(() => this.checkForUpdates('timer'), 120000);
-      this.checkForUpdates('init');
+      this.watchConnectivity();
+      this.setConnectionState('connecting');
     }
   }
 });

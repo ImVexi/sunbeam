@@ -259,13 +259,33 @@ Respects `prefers-color-scheme: dark` before first state arrives, then overrides
 - **Color contrast** — theme system ensures sufficient contrast in both light and dark modes
 - **Motion** — respects `prefers-reduced-motion` to disable animations
 
+## Live data, not refresh buttons
+
+The panel has no refresh, rescan or "check again" control. Every page renders from one
+snapshot delivered over `/ws`:
+
+- The server sends a full snapshot on connect and pushes a new one at most once a second,
+  only when a hash of the serialized state changed.
+- The client reconnects with exponential backoff capped at 10 s (with jitter), and
+  immediately on `online` or when the page becomes visible again. Every connect calls
+  `/api/state` so nothing changed while the socket was down stays on screen.
+- The header pill reports **Connected**, **Reconnecting…** or **Disconnected**. It starts
+  as "Connecting…" and never claims to be live before a socket exists.
+- The only reload control is **Update app** in Settings, shown only when the backend
+  version differs from the version this page loaded. It clears caches and navigates with
+  a cache-busting query string.
+
+Static files are served `Cache-Control: no-cache, must-revalidate`, and `index.html`
+rewrites local script and stylesheet URLs with the bundle fingerprint, so an installed
+home-screen panel picks up a new build on the next load.
+
 ## Offline Capability
 
-The app is fully static (HTML/CSS/JS, no manifest or service worker). It won't work offline without additional setup, but:
+The app is static (HTML/CSS/JS plus a web manifest) and registers no service worker, so
+it needs the host to be reachable. Everything is local:
 
 - All assets are inline or locally referenced
-- Could be wrapped in a service worker to cache assets
-- No external CDN dependencies
+- No external CDN dependencies or web fonts
 
 ## Browser Support
 

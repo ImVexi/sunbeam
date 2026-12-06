@@ -10,39 +10,17 @@
       if (!s) return;
 
       document.getElementById('settings-app-version').textContent = s.app?.version || '—';
-      // Two numbers, because "did the reload actually take" was previously unanswerable:
-      // the build this page was loaded from, and the build the server is offering now.
-      const build = document.getElementById('settings-build');
-      const served = s.app?.build || '';
-      if (served) {
-        const freshLoad = new URLSearchParams(window.location.search).has('v');
-        let running = localStorage.getItem('ib_running');
-        if (!running || freshLoad) {
-          running = served;
-          localStorage.setItem('ib_running', served);
-        }
-        if (build) {
-          build.textContent = running === served ? served : `${running} (served: ${served})`;
-        }
-        const status = document.getElementById('reload-status');
-        if (running !== served && status) {
-          status.textContent = `A newer build is on the server (${served}). Tap Check for updates.`;
-        } else if (status) {
-          let pending = null;
-          try { pending = sessionStorage.getItem('ib_reload_pending'); } catch (e) {}
-          if (pending !== null) {
-            try { sessionStorage.removeItem('ib_reload_pending'); } catch (e) {}
-            status.textContent = pending === served
-              ? `Updated. Running build ${served}.`
-              : `Reloaded, but the server still reports ${served}.`;
-            this.toast(pending === served ? `Updated to ${served}` : 'Reload did not change the build');
-          } else {
-            status.textContent = `Up to date — build ${served}.`;
-          }
-        }
-      } else if (build) {
-        build.textContent = '—';
+      // Two versions, both live: what this page actually loaded, and what the host is
+      // running now. The Update button in core.js appears only when they differ.
+      document.getElementById('settings-frontend-version').textContent = this.frontendVersion || '—';
+      document.getElementById('settings-backend-version').textContent = s.app?.backend_version || '—';
+      const status = document.getElementById('reload-status');
+      if (status) {
+        status.textContent = this.updateAvailable()
+          ? `A newer build is running on the host (${s.app.backend_version}). Update to load it.`
+          : 'Up to date. This page is running the version the host is serving.';
       }
+      this.applyUpdateState();
       document.getElementById('settings-config-path').textContent = s.sunshine?.config_path || '—';
 
       // Themes

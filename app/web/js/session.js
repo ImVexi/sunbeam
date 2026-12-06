@@ -141,34 +141,6 @@
       setTimeout(() => el.classList.add('hidden'), 5000);
     },
 
-    async checkForUpdates(reason) {
-      if (!this.token || document.visibilityState !== 'visible') return;
-      if (this.updateCheckBusy) return;
-      // A failed reload must not become a reload loop; one attempt per half minute.
-      if (Date.now() - (this.lastAutoReload || 0) < 30000) return;
-      this.updateCheckBusy = true;
-      try {
-        const res = await fetch('/api/state', {
-          headers: { 'Authorization': `Bearer ${this.token}` },
-          cache: 'no-store'
-        });
-        if (!res.ok) return;
-        const state = await res.json();
-        const served = state.app?.build;
-        const running = localStorage.getItem('ib_running');
-        if (served && running && served !== running) {
-          this.lastAutoReload = Date.now();
-          localStorage.setItem('ib_running', served);
-          this.toast(`Updating to ${served}…`);
-          await this.reloadClient(null);
-        }
-      } catch (err) {
-        // Offline or mid-reconnect: the next check will try again.
-      } finally {
-        this.updateCheckBusy = false;
-      }
-    },
-
     async loadState() {
       try {
         const res = await fetch('/api/state', {

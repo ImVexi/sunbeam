@@ -29,6 +29,15 @@ UI, performance, and documentation.
   process can be undone at the next start.
 - **Web panel.** Touch-first control panel at port 8787 with pairing, live state
   over a websocket, telemetry, speed test, and an audit log.
+- **Live web panel state.** The server fingerprints each snapshot and pushes it at
+  most once a second when it changes, and sends a full snapshot on every connect.
+  The client reconnects with capped, jittered backoff, on `online`, and when the page
+  becomes visible, then re-syncs; the header pill reports connected, reconnecting or
+  disconnected instead of claiming "Live" before a socket exists.
+- **One honest update control.** Settings shows the app version this page loaded and
+  the backend version; "Update app" appears only when they differ and reloads with a
+  cache-busting URL. The manifest is named Sunbeam rather than iPad Bridge, and
+  `index.html`/JS/CSS are served `no-cache` so installed panels revalidate.
 - **Telemetry dashboard** with per-metric health and reasons, CSV export, and
   redaction of MAC addresses, IP addresses, SSIDs, and usernames.
 - **Environment self-check** (`sunbeam --self-check`) with per-tool install hints.
@@ -77,6 +86,18 @@ UI, performance, and documentation.
   the event loop, cached briefly, and invalidated by a generation counter.
 - Websocket broadcasts could block on one slow client; sends have a timeout and
   failing sockets are dropped.
+- The web panel no longer offers refresh, rescan or reload controls: every page is
+  rendered from the pushed snapshot. The iPad page's Refresh, the always-visible
+  "Reload app" button and the post-command network polls are gone.
+- Dead web controls: the speed advice no longer fetches `/api/state` without its
+  token; the display page offers "Start session" instead of a dead end and explains
+  why the mode buttons are disabled; the uplink "Manual" button (which sent no
+  command) is replaced by an "Automatic" control plus a badge stating the mode in
+  force; the pairing code and its expiry come from the snapshot instead of a
+  loopback-only endpoint; the inert `large_targets`, `shaded_corners` and
+  `floating_button` profile toggles are not offered.
+- `btn-compact` and `.text-input` meet the 44 px touch floor, and inputs use 16 px
+  text so iOS does not zoom on focus.
 - Polling continued at full rate on hidden pages and after errors; polling pauses
   when hidden and backs off to 30 seconds.
 - QML controls had targets below 44 px and were not fully keyboard reachable.

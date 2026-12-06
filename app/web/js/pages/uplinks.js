@@ -18,26 +18,22 @@
         btn.disabled = false;
         const note = document.getElementById('session-end-note');
         if (note) note.textContent = (res && res.message) || 'Session ended.';
-        await this.pollNetwork();
+        // The command's state push redraws the page; no poll needed.
       });
     },
 
     initUplinkCard() {
       if (this.uplinkCardReady) return;
 
-      // Mode buttons: Automatic vs Manual
+      // Mode button: Automatic is the only real control. The old "Manual" button
+      // changed nothing (the list is always visible); priority is set by reordering
+      // below, and pinning by the Force connection control.
       const modeGroup = document.getElementById('uplink-mode-buttons');
       if (modeGroup) {
         modeGroup.addEventListener('click', event => {
           const btn = event.target.closest('.segmented-btn');
           if (!btn || btn.disabled) return;
-          const mode = btn.dataset.mode;
-          if (mode === 'automatic') {
-            this.sendCommand('uplink.resume_automatic', {});
-          } else {
-            // Manual mode: priority reordering starts
-            this.renderUplinkPriority();
-          }
+          this.sendCommand('uplink.resume_automatic', {});
         });
       }
 
@@ -151,13 +147,21 @@
       const isAutomatic = !uplink.forced_uplink;
       const priorityOrder = uplink.priority_order || [];
 
-      // Update mode buttons
-      document.querySelectorAll('#uplink-mode-buttons .segmented-btn').forEach(btn => {
-        btn.classList.toggle('active', 
-          (btn.dataset.mode === 'automatic' && isAutomatic) ||
-          (btn.dataset.mode === 'manual' && !isAutomatic)
-        );
-      });
+      // Update mode button and say, in words, which mode is in force.
+      const automaticBtn = document.querySelector('#uplink-mode-buttons .segmented-btn[data-mode="automatic"]');
+      if (automaticBtn) {
+        automaticBtn.classList.toggle('active', isAutomatic);
+        automaticBtn.disabled = isAutomatic;
+        automaticBtn.title = isAutomatic
+          ? 'Already automatic: the Host chooses the best connected uplink.'
+          : 'Let the Host choose the best connected uplink again.';
+      }
+      const modeNote = document.getElementById('uplink-mode-note');
+      if (modeNote) {
+        modeNote.textContent = isAutomatic
+          ? 'Automatic: the Host chooses the best connected uplink.'
+          : `Pinned to ${uplink.forced_uplink}${uplink.allow_fallback ? ' (falls back if unavailable)' : ' (no fallback)'}.`;
+      }
 
       if (isAutomatic) {
         list.innerHTML = '<p class=\"text-dim\">Automatic: the Host selects the best connection.</p>';
