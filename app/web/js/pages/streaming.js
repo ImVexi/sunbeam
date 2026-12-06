@@ -21,6 +21,19 @@
       });
 
       const form = document.getElementById('sunshine-form');
+      // A push must not rebuild the form: the old code replaced every node on each
+      // snapshot, so the field being typed in lost its text and focus. Rebuild only
+      // when the shape of the form changes (a field, its label, options or help
+      // text), and otherwise write the new values into the existing controls.
+      const signature = JSON.stringify(s.sunshine.rows.map(row => [
+        row.key, row.kind, row.group, row.label, row.options || null,
+        row.help || null, row.present === false,
+      ]));
+      if (signature === this.sunFormSignature && form.childElementCount) {
+        this.syncSunshineFields(s.sunshine.rows);
+        return;
+      }
+      this.sunFormSignature = signature;
       form.innerHTML = '';
 
       Object.entries(grouped).forEach(([group, rows]) => {
@@ -34,6 +47,32 @@
         });
 
         form.appendChild(section);
+      });
+    },
+
+    /** Update values in place after a push, without touching focus or drafts. */
+    syncSunshineFields(rows) {
+      rows.forEach(row => {
+        const container = document.getElementById(`sun-field-${row.key}`);
+        if (!container) return;
+        if (row.kind === 'toggle') {
+          const button = container.querySelector('.toggle-switch');
+          if (button) button.classList.toggle('active', Boolean(row.value));
+          return;
+        }
+        if (row.kind === 'choice') {
+          const select = container.querySelector('select');
+          if (select && select.value !== String(row.value ?? '')) {
+            select.value = String(row.value ?? '');
+          }
+          return;
+        }
+        const input = container.querySelector('input');
+        // What the user is typing wins over what the host last reported; the value
+        // is written on blur or Enter, and the following push confirms it.
+        if (input && document.activeElement !== input) {
+          input.value = row.value ?? '';
+        }
       });
     },
 
@@ -53,8 +92,11 @@
         `;
         label.querySelector('.toggle-switch').addEventListener('click', e => {
           e.preventDefault();
-          this.saveSunshineField(row.key, !row.value);
-          e.target.classList.toggle('active');
+          // Read the current snapshot at tap time: the closure's row.value goes
+          // stale between pushes, so two taps used to send the same value twice.
+          const current = (this.state?.sunshine?.rows || [])
+            .find(item => item.key === row.key);
+          this.saveSunshineField(row.key, !(current ? current.value : row.value));
         });
         container.appendChild(label);
       } else if (row.kind === 'choice') {
