@@ -140,6 +140,48 @@ file exists) or `off`; `sunshine_events_socket` overrides the path (default
 `state()["stream"]["source"]` is `"events"`; otherwise it is `"inferred"` and behaviour is
 unchanged. Disconnecting drops event-derived session state.
 
+## Per-device virtual display (native resolution)
+
+`app/core/device_profiles.py` owns one JSON store, `~/.config/sunbeam/devices.json`,
+keyed by the Moonlight client's certificate uuid (`uuid:<unique_id>`; `name:<client>` when
+no uuid is known). Each entry has `learned` (width/height/fps from the last launch) and
+`overrides` (width, height, fps, scale, position). `plan_output(launch_event, profile)`
+returns an `OutputMode` (exact WxH, fps, UI scale, position, portrait flag, source) with
+precedence override > launch > learned > documented fallback (2360x1640@60, only when
+nothing at all is known). Dimensions are rounded up to even and clamped to 320..8192;
+rotation is never swapped. `handle_launch(event, store)` plans from the profile as it was
+*before* the launch and then learns the new mode.
+
+Two entry points feed the same planner:
+
+- **Prep path.** `scripts/vdisplay start` resolves the mode as: `--width/--height` >
+  manual size > profile (when `SUNBEAM_HOME` points at the app, via
+  `python -m app.core.device_profiles plan`) > `SUNSHINE_CLIENT_WIDTH/HEIGHT/FPS` > saved
+  size > fallback. `--dry-run` prints the `krfb-virtualmonitor` and `kscreen-doctor`
+  commands without running them. `krfb-virtualmonitor` is only known to take
+  `--resolution WxH`: there is no scale or refresh option, so scale is applied afterwards
+  with `kscreen-doctor` and a refresh other than 60 Hz is reported as not honoured.
+- **Events path.** When the fork's events socket delivers `session.launch` (it carries
+  width/height/fps and client name/uuid), Sunbeam can plan and learn without the env.
+  The hook for `AppService` is three lines, next to the existing
+  `events.add_callback(...)`:
+
+  ```python
+  from app.core.device_profiles import DeviceProfiles, handle_launch
+  self._device_profiles = DeviceProfiles()
+  events.add_callback(lambda e: e.get("type") == "session.launch" and handle_launch(e, self._device_profiles))
+  ```
+
+  `handle_launch` returns the `OutputMode`; pass `mode.vdisplay_args()` to `vdisplay start`
+  to create the output at exactly that mode before capture. Whether the launch event
+  arrives before the prep command runs depends on the fork and is unverified; the prep
+  path alone is sufficient and is the one that guarantees ordering.
+
+Scale rule (pixels only, no device assumed; desktop/`--ui` streams only, games get canvas
+scale 1): short edge <1200 → 1.0, <1500 → 1.25, <1900 → 1.5, otherwise 2.0.
+`scripts/vdisplay` mirrors the table and a test keeps both equal.
+`recommend_settings` (no measured rate) picks bitrate by pixels per frame, not by device.
+
 ## Privilege boundaries
 
 Unprivileged, as the desktop user:

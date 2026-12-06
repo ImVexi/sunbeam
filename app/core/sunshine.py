@@ -292,6 +292,22 @@ class SunshineManager:
                                   max_bitrate_mbps=max_bitrate_mbps)
 
 
+def _heuristic_bitrate_kbps(width: int, height: int) -> int:
+    """Bitrate for a mode when no link rate was measured, from its pixel count.
+
+    Steps are by pixels per frame at 60 fps so a portrait or odd-shaped panel gets the
+    same answer as its landscape twin. Tiers: <=0.8 MP (up to ~1024x768) 8 Mbps;
+    <=2.1 MP (up to 1080p) 12 Mbps; <=4.2 MP (up to ~2360x1640 / 1440p) 20 Mbps;
+    <=8.3 MP (up to 4K) 35 Mbps; above that 50 Mbps.
+    """
+    pixels = max(int(width), 0) * max(int(height), 0)
+    for limit, kbps in ((800_000, 8000), (2_100_000, 12000), (4_200_000, 20000),
+                        (8_400_000, 35000)):
+        if pixels <= limit:
+            return kbps
+    return 50000
+
+
 def recommend_settings(screen_width: int, screen_height: int,
                       latency_ms: Optional[float] = None,
                       jitter_ms: Optional[float] = None,
@@ -303,7 +319,8 @@ def recommend_settings(screen_width: int, screen_height: int,
     Uses formula: 60% of the measured rate, floored at 20 Mbps and capped at
     `max_bitrate_mbps`. The cap is Sunshine's own ceiling - 500 Mbps when the
     experimental high-bitrate option is enabled - not a limit this app invents.
-    Flags anything under 25 Mbps as likely to stutter at 2360x1640@60.
+    Without a measured rate the bitrate comes from the pixel count of the requested
+    mode (see `_heuristic_bitrate_kbps`), not from any particular device.
     
     Args:
         screen_width: Display width in pixels
@@ -322,14 +339,7 @@ def recommend_settings(screen_width: int, screen_height: int,
         recommended_mbps = max(recommended_mbps, 20)
         bitrate_kbps = int(recommended_mbps * 1000)
     else:
-        # Heuristic recommendations for iPad streaming
-        if screen_width <= 1024:
-            # iPad Air 11" (2024): 2360x1640, typically remote played at 1024-1366
-            bitrate_kbps = 8000
-        elif screen_width <= 1920:
-            bitrate_kbps = 12000
-        else:
-            bitrate_kbps = 20000
+        bitrate_kbps = _heuristic_bitrate_kbps(screen_width, screen_height)
     
     # Keep resolution as requested
     resolution_str = f"{screen_width}x{screen_height}"

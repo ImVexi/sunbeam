@@ -23,6 +23,11 @@ UI, performance, and documentation.
 
 ### Added
 
+- **Per-device virtual display profiles** (`app/core/device_profiles.py`,
+  `~/.config/sunbeam/devices.json`): learned mode, scale, position and overrides keyed by
+  client cert uuid (name fallback); `plan_output()` returns the exact WxH@R to create.
+  `vdisplay` accepts `--width --height --refresh --scale --position --dry-run`, reads
+  `SUNSHINE_CLIENT_*` or the profile, and picks a UI scale from a pixel-density class.
 - Optional client for the Sunshine fork's event socket (`app/core/sunshine_events.py`): session state from events with automatic fallback to inference; `state()["stream"]["source"]` reports `events` or `inferred`; settings `sunshine_events` (`auto|off`) and `sunshine_events_socket`.
 - **Virtual display helper.** `scripts/vdisplay` creates and removes the KWin
   `Virtual-Monitor` output, applies position/scale/priority, saves the chosen size,
@@ -105,6 +110,11 @@ UI, performance, and documentation.
   and `on|off`, or `backlight 0|4`.
 
 ### Changed
+
+- `vdisplay` no longer hardcodes interface names (Wi-Fi and USB tether are discovered) or the
+  `eDP-1` panel fallback; 2360x1640 remains only as a documented last-resort size (B19).
+- `recommend_settings` picks the unmeasured bitrate from pixels per frame, not an iPad
+  width heuristic (B32).
 
 - Solo mode switches the connector off at DRM level instead of calling
   `kscreen-doctor output.<name>.disable`, which KWin accepts and ignores for the last

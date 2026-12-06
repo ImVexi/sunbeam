@@ -151,6 +151,22 @@ The bindings are stored and validated; no host-side touch listener fires them ye
 
 Per-device touch and ergonomics profiles. Managed by the app.
 
+### `devices.json`
+
+Per-device virtual-display profiles, keyed by client certificate uuid (`uuid:...`), with a
+`name:<client>` fallback. Written atomically (mode 0600) from each session launch.
+
+```json
+{"version": 1, "devices": {"uuid:ABC": {
+  "name": "My tablet",
+  "learned": {"width": 2796, "height": 1290, "fps": 120},
+  "overrides": {"scale": 1.25, "position": "left"}}}}
+```
+
+`learned` is updated on every launch. `overrides` accept `width`/`height`/`fps` (fixed
+size), `scale` (0.5-4) and `position` (`right` default, `left`, `above`) and are never
+changed by learning. Precedence: override > launch request > learned > fallback.
+
 ### `automation.json`
 
 Hotspot automation rules (`lan_lost`, `lan_back`, `schedule`, `while_streaming`).
@@ -196,11 +212,17 @@ ui_scale=1.75
 | `scale` | float | 1 | comfort scale for the laptop panel |
 | `mode` | string | `extended` | `extended`, `only`, or `mirror` |
 | `manual` | 0/1 | 0 | 1 pins `width`/`height`; 0 follows `SUNSHINE_CLIENT_WIDTH`/`HEIGHT` |
-| `ui_scale` | float | 1.75 | scale for desktop streaming; games use `vdisplay start` at scale 1 |
+| `ui_scale` | float | by size | scale for `vdisplay start --ui`; when unset, a density class from the short edge (<1200 → 1, <1500 → 1.25, <1900 → 1.5, else 2). Games use scale 1 |
+| `position` | string | `right` | side of the panel for the virtual output: `right`, `left`, `above` |
 | `custom_<name>` | `WxH` | none | saved via `vdisplay custom <name> <WxH>` |
 | `kde_profile` | string | none | KDE colour/theme profile applied in solo mode |
 
 Safe to edit. Changes apply on the next stream or the next `vdisplay` command.
+
+`vdisplay` also takes `--width N --height N --refresh N --scale N --position right|left|above`
+and `--dry-run` (print the commands, change nothing). With none of them and no
+`SUNSHINE_CLIENT_*` environment, profile or saved size, it uses 2360x1640@60 as a
+documented fallback. Interfaces for client detection are discovered, not named.
 
 ### `vd-panel.state`
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vdisplay — control the KWin virtual monitor used by the iPad.
+# vdisplay — control the KWin virtual monitor used by a streaming client.
 #
 # The virtual monitor comes from krfb-virtualmonitor, which accepts --resolution WxH.
 # Its size is fixed at creation, so changing it means: stop the monitor, drop KWin's
@@ -9,7 +9,7 @@
 #
 # Usage:
 #   vdisplay res WxH[@fps] [--scale N]     explicit size
-#   vdisplay preset ipad|1080p|1440p|4k    named sizes
+#   vdisplay preset 1080p|1440p|4k         named sizes (`ipad` = documented fallback size)
 #   vdisplay custom NAME WxH[@fps]         save a custom size
 #   vdisplay client                        use SUNSHINE_CLIENT_WIDTH/HEIGHT/FPS
 #   vdisplay mode extended|only|mirror     layout (panel side)
@@ -17,6 +17,26 @@
 #   vdisplay reconcile                     crash recovery (guard timer, ExecStopPost)
 #   vdisplay install                       install the guard timer + ExecStopPost drop-in
 #   vdisplay status                        what is actually configured and live
+#
+# Per-device options (any command that creates the output; also accepted in any position):
+#   --width N --height N     exact mode of the output
+#   --refresh N              requested refresh (informational: KWin virtual outputs run
+#                            at 60 Hz; krfb-virtualmonitor has no refresh option)
+#   --scale N                scale applied to the virtual output after creation
+#   --position right|left|above   placement relative to the panel (default right)
+#   --dry-run                print the krfb/kscreen-doctor commands, change nothing
+#
+# Where the mode comes from, first match wins:
+#   1. --width/--height            2. manual size (`vdisplay res`, manual=1 in the conf)
+#   3. Sunbeam device profile (if SUNBEAM_HOME points at the app: override > launch >
+#      learned, see app/core/device_profiles.py)
+#   4. SUNSHINE_CLIENT_WIDTH/HEIGHT/FPS (set by Sunshine for prep commands)
+#   5. size saved in vdisplay.conf   6. FALLBACK_W x FALLBACK_H below.
+#
+# Scale for a --ui stream: --scale, else the profile's, else `ui_scale` in the conf, else
+# default_scale (a pixel-density class from the short edge, no device assumed):
+#   short edge <1200 -> 1.0, <1500 -> 1.25, <1900 -> 1.5, otherwise 2.0
+# Games get canvas scale 1 unless --scale is given.
 #
 # Manual resolution always wins over "client" until you change it again.
 set -eu
@@ -129,12 +149,23 @@ client_present() {
     # a client that walked out of range look identical from inside the stream: both have
     # no capture, no media flow, no control socket. The transport is what tells them
     # apart, so ask the access point and the USB link instead of the stream.
-    local stations carrier
-    stations="$(iw dev wlan0 station dump 2>/dev/null | grep -c '^Station' || true)"
-    [ "${stations:-0}" -gt 0 ] && return 0
-    for iface in usb0 usb1; do
-        [ -r "/sys/class/net/$iface/carrier" ] || continue
-        carrier="$(cat "/sys/class/net/$iface/carrier" 2>/dev/null || echo 0)"
+    # Interfaces are discovered, never named: Wi-Fi is whatever `iw dev` lists (wlp*, wlan*,
+    # ...) and a USB tether is any netdev whose device sits on the USB bus
+    # (whatever its name).
+    local stations=0 iface n carrier dev
+    if command -v iw >/dev/null 2>&1; then
+        for iface in $(iw dev 2>/dev/null | awk '$1=="Interface"{print $2}'); do
+            n="$(iw dev "$iface" station dump 2>/dev/null | grep -c '^Station' || true)"
+            stations=$(( stations + ${n:-0} ))
+        done
+    fi
+    [ "$stations" -gt 0 ] && return 0
+    for dev in /sys/class/net/*; do
+        iface="$(basename "$dev")"
+        [ -e "$dev/device" ] || continue
+        readlink -f "$dev/device" 2>/dev/null | grep -q '/usb[0-9]' || continue
+        [ -r "$dev/carrier" ] || continue
+        carrier="$(cat "$dev/carrier" 2>/dev/null || echo 0)"
         [ "$carrier" = "1" ] && return 0
     done
     return 1
@@ -461,9 +492,18 @@ apply_layout() {
             kdo "output.${p}.priority.1" "output.${v}.priority.2" >/dev/null 2>&1 || true
             # One position change only: issuing 0,0 first and then the real offset in quick
             # succession makes KWin drop the second, silently. Retry once if it did not take.
-            place() { kdo "output.${v}.position.$1,0" >/dev/null 2>&1 || true; sleep 1; }
-            place "$pw"
-            case "$(pos_of "$v")" in "${pw},"*) ;; *) place "$pw" ;; esac
+            # VD_POSITION picks the side: right of the panel (default), left of it, or
+            # above it. Left/above use the virtual output's own logical size.
+            local want vsz vlw vlh
+            vsz="$(size_of "$v")"; vlw="${vsz%%x*}"; vlh="${vsz#*x}"
+            case "${VD_POSITION:-$(conf_or position right)}" in
+                left)  want="-${vlw:-0},0" ;;
+                above) want="0,-${vlh:-0}" ;;
+                *)     want="${pw},0" ;;
+            esac
+            place() { kdo "output.${v}.position.$1" >/dev/null 2>&1 || true; sleep 1; }
+            place "$want"
+            case "$(pos_of "$v")" in "${want%%,*},"*) ;; *) place "$want" ;; esac
             ;;
         mirror)
             panel_on
@@ -531,7 +571,7 @@ arm_panel_guard() {
 
 preset_size() {
     case "$1" in
-        ipad)   echo "2360x1640" ;;
+        ipad)   echo "${FALLBACK_W}x${FALLBACK_H}" ;;   # legacy alias of the fallback size
         1080p)  echo "1920x1080" ;;
         1440p)  echo "2560x1440" ;;
         4k)     echo "3840x2160" ;;
@@ -573,7 +613,7 @@ teardown() {
     fi
     # The panel name must be captured BEFORE teardown: once the virtual output dies the
     # output list collapses and panel() finds nothing.
-    p="$(panel)"; [ -n "$p" ] || p="eDP-1"
+    p="$(panel)"; [ -n "$p" ] || p="(none found)"
     live="$(vname)"
     if [ -n "$live" ]; then
         lmode="$(mode_of "$live")"
@@ -724,13 +764,139 @@ reconcile() {
     exit 0
 }
 
+# --- per-device mode resolution ---------------------------------------------
+# Last resort when no argument, profile, environment or saved size exists. This is the
+# geometry the first install shipped with; it is a fallback, not an assumption about
+# the connecting device.
+FALLBACK_W=2360
+FALLBACK_H=1640
+VD_NAME="Virtual-Monitor"   # krfb-virtualmonitor's fixed output name; not configurable
+
+ARG_W=""; ARG_H=""; ARG_REFRESH=""; ARG_SCALE=""; ARG_POSITION=""; DRY=0
+POSARGS=()
+parse_flags() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --width)    ARG_W="${2:?--width needs a value}"; shift 2 ;;
+            --height)   ARG_H="${2:?--height needs a value}"; shift 2 ;;
+            --refresh)  ARG_REFRESH="${2:?--refresh needs a value}"; shift 2 ;;
+            --scale)    ARG_SCALE="${2:?--scale needs a value}"; shift 2 ;;
+            --position) ARG_POSITION="${2:?--position needs a value}"; shift 2 ;;
+            --width=*)    ARG_W="${1#*=}"; shift ;;
+            --height=*)   ARG_H="${1#*=}"; shift ;;
+            --refresh=*)  ARG_REFRESH="${1#*=}"; shift ;;
+            --scale=*)    ARG_SCALE="${1#*=}"; shift ;;
+            --position=*) ARG_POSITION="${1#*=}"; shift ;;
+            --dry-run)  DRY=1; shift ;;
+            *) POSARGS+=("$1"); shift ;;
+        esac
+    done
+    case "$ARG_POSITION" in ""|right|left|above) ;; *) echo "bad --position: $ARG_POSITION" >&2; exit 2 ;; esac
+    local v
+    for v in "$ARG_W" "$ARG_H" "$ARG_REFRESH"; do
+        case "$v" in ""|*[!0-9]*) [ -z "$v" ] || { echo "bad number: $v" >&2; exit 2; } ;; esac
+    done
+    case "$ARG_SCALE" in ""|[0-9]|[0-9].[0-9]*) ;; *) echo "bad --scale: $ARG_SCALE" >&2; exit 2 ;; esac
+    { [ -z "$ARG_W" ] && [ -z "$ARG_H" ]; } || { [ -n "$ARG_W" ] && [ -n "$ARG_H" ]; } \
+        || { echo "--width and --height go together" >&2; exit 2; }
+}
+
+default_scale() {
+    # Mirrors app/core/device_profiles.default_scale (a test keeps them equal).
+    local short="$1"; [ "$2" -lt "$1" ] && short="$2"
+    if   [ "$short" -lt 1200 ]; then echo 1
+    elif [ "$short" -lt 1500 ]; then echo 1.25
+    elif [ "$short" -lt 1900 ]; then echo 1.5
+    else echo 2; fi
+}
+
+profile_plan() {
+    # Ask Sunbeam's profile store for this device. Silent and optional: the script has to
+    # work on a machine where only the script was installed.
+    [ -n "${SUNBEAM_HOME:-}" ] && [ -d "$SUNBEAM_HOME/app" ] || return 0
+    PLAN_OUT="$(cd "$SUNBEAM_HOME" && python3 -m app.core.device_profiles plan 2>/dev/null)" || return 0
+    [ -n "$PLAN_OUT" ] || return 0
+    local k v
+    while IFS='=' read -r k v; do
+        case "$k" in
+            width) P_W="$v" ;; height) P_H="$v" ;; fps) P_FPS="$v" ;;
+            scale) P_SCALE="$v" ;; position) P_POS="$v" ;; source) P_SRC="$v" ;;
+        esac
+    done <<< "$PLAN_OUT"
+    [ "${P_SRC:-}" = "fallback" ] && { P_W=""; P_H=""; P_FPS=""; }
+    return 0
+}
+
+resolve_target() {
+    # Sets T_W T_H T_FPS T_SCALE T_POS T_SRC. Never fails.
+    P_W=""; P_H=""; P_FPS=""; P_SCALE=""; P_POS=""; P_SRC=""
+    profile_plan
+    local cw ch
+    cw="$(conf_get width)"; ch="$(conf_get height)"
+    if [ -n "$ARG_W" ]; then T_W="$ARG_W"; T_H="$ARG_H"; T_SRC=args
+    elif [ "$(conf_get manual)" = "1" ] && [ -n "$cw" ] && [ -n "$ch" ]; then T_W="$cw"; T_H="$ch"; T_SRC=manual
+    elif [ -n "$P_W" ]; then T_W="$P_W"; T_H="$P_H"; T_SRC="profile"
+    elif [ -n "${SUNSHINE_CLIENT_WIDTH:-}" ] && [ -n "${SUNSHINE_CLIENT_HEIGHT:-}" ]; then
+        T_W="$SUNSHINE_CLIENT_WIDTH"; T_H="$SUNSHINE_CLIENT_HEIGHT"; T_SRC=env
+    elif [ -n "$cw" ] && [ -n "$ch" ]; then T_W="$cw"; T_H="$ch"; T_SRC=saved
+    else T_W="$FALLBACK_W"; T_H="$FALLBACK_H"; T_SRC=fallback; fi
+    T_FPS="${ARG_REFRESH:-${P_FPS:-${SUNSHINE_CLIENT_FPS:-60}}}"
+    T_POS="${ARG_POSITION:-${P_POS:-$(conf_or position right)}}"
+    case "$T_POS" in right|left|above) ;; *) T_POS=right ;; esac
+    T_SCALE_EXPLICIT=0
+    if [ -n "$ARG_SCALE" ]; then T_SCALE="$ARG_SCALE"; T_SCALE_EXPLICIT=1
+    elif [ -n "$P_SCALE" ]; then T_SCALE="$P_SCALE"
+    else T_SCALE="$(conf_get ui_scale)"; [ -n "$T_SCALE" ] || T_SCALE="$(default_scale "$T_W" "$T_H")"; fi
+}
+
+dry_run() {
+    # Print what would run; touch nothing. Used by tests and for support.
+    local scale="$1" lw lh
+    [ "$T_SCALE_EXPLICIT" = 1 ] || [ "${2:-}" = ui ] || scale=1
+    lw="$(awk -v w="$T_W" -v s="$scale" 'BEGIN{printf "%d", w/s+0.5}')"
+    lh="$(awk -v h="$T_H" -v s="$scale" 'BEGIN{printf "%d", h/s+0.5}')"
+    echo "mode=${T_W}x${T_H} refresh=${T_FPS} scale=${scale} position=${T_POS} source=${T_SRC}"
+    echo "krfb-virtualmonitor --resolution ${T_W}x${T_H}"
+    echo "kscreen-doctor output.${VD_NAME}.scale.${scale}"
+    case "$T_POS" in
+        right) echo "kscreen-doctor output.${VD_NAME}.position.<panel_logical_width>,0" ;;
+        left)  echo "kscreen-doctor output.${VD_NAME}.position.-${lw},0" ;;
+        above) echo "kscreen-doctor output.${VD_NAME}.position.0,-${lh}" ;;
+    esac
+    if [ "$T_FPS" != 60 ]; then
+        echo "# refresh ${T_FPS} Hz requested; KWin virtual outputs run at 60 Hz (not honoured)"
+    fi
+}
+
+parse_flags "$@"
+set -- ${POSARGS[@]+"${POSARGS[@]}"}
+
 cmd="${1:-status}"; shift || true
+if [ "$DRY" = 1 ]; then
+    case "$cmd" in
+        res|custom) _sz="${1:-}"; [ "$cmd" = custom ] && _sz="${2:-}"
+            [ -n "$_sz" ] || { echo "size required" >&2; exit 2; }
+            ARG_W="${_sz%%x*}"; _r="${_sz#*x}"; ARG_H="${_r%%@*}"
+            case "$_sz" in *@*) ARG_REFRESH="${_sz##*@}" ;; esac ;;
+        preset) _sz="$(preset_size "${1:-}")" || { echo "unknown preset: ${1:-}" >&2; exit 2; }
+            ARG_W="${_sz%%x*}"; ARG_H="${_sz#*x}" ;;
+        client|start) ;;
+        *) echo "--dry-run applies to res, preset, custom, client and start" >&2; exit 2 ;;
+    esac
+    # For res/custom/preset --scale is the legacy panel scale, not the output's.
+    case "$cmd" in res|custom|preset) ARG_SCALE="" ;; esac
+    resolve_target
+    _mode=""; [ "$cmd" = start ] && [ "${1:-}" = "--ui" ] && _mode=ui
+    dry_run "$T_SCALE" "$_mode"
+    exit 0
+fi
+
 case "$cmd" in
     res)
         take_lock 20 || true
         res="${1:?size required}"; shift || true
-        scale=1
-        if [ "${1:-}" = "--scale" ]; then scale="${2:-1}"; fi
+        # Legacy meaning kept: `res ... --scale N` is the *panel* comfort scale.
+        scale="${ARG_SCALE:-1}"
         conf_set scale "$scale"
         w="${res%%x*}"; rest="${res#*x}"; h="${rest%%@*}"
         conf_set width "$w"; conf_set height "$h"
@@ -755,10 +921,12 @@ case "$cmd" in
         ;;
     client)
         take_lock 20 || true
-        w="${SUNSHINE_CLIENT_WIDTH:-}"; h="${SUNSHINE_CLIENT_HEIGHT:-}"
-        if [ -z "$w" ] || [ -z "$h" ]; then
-            echo "no client size in environment (SUNSHINE_CLIENT_WIDTH/HEIGHT)" >&2; exit 3
+        resolve_target
+        if [ "$T_SRC" = fallback ] || [ "$T_SRC" = saved ] || [ "$T_SRC" = manual ]; then
+            echo "no client size in environment (SUNSHINE_CLIENT_WIDTH/HEIGHT) or profile" >&2; exit 3
         fi
+        w="$T_W"; h="$T_H"; export VD_POSITION="$T_POS"
+        [ "$T_SCALE_EXPLICIT" = 1 ] && export VD_CANVAS_SCALE="$T_SCALE"
         conf_set manual 0
         conf_set width "$w"; conf_set height "$h"
         recreate "$w" "$h" "$(conf_or scale 1)"
@@ -771,8 +939,11 @@ case "$cmd" in
         # one line away from being ready.
         take_lock 20 || true
         _t0="$(now_ms)"
+        resolve_target
+        export VD_POSITION="$T_POS"
         ui_scale=1
-        [ "${1:-}" = "--ui" ] && ui_scale="$(conf_or ui_scale 1.75)"
+        [ "${1:-}" = "--ui" ] && ui_scale="$T_SCALE"
+        [ "$T_SCALE_EXPLICIT" = 1 ] && ui_scale="$T_SCALE"
         # Solo mode legitimately disables the panel, so the override has to be set before any
         # layout work happens - recreate() applies layout itself.
         if [ "$(conf_get mode)" = "only" ]; then
@@ -780,14 +951,10 @@ case "$cmd" in
         fi
         v="$(vname)"
         if [ -z "$v" ]; then
-            w="$(conf_get width)"; h="$(conf_get height)"
-            # manual=0 means "follow the connecting client", which Sunshine exposes here.
-            if [ "$(conf_get manual)" != "1" ] && [ -n "${SUNSHINE_CLIENT_WIDTH:-}" ] \
-               && [ -n "${SUNSHINE_CLIENT_HEIGHT:-}" ]; then
-                w="$SUNSHINE_CLIENT_WIDTH"; h="$SUNSHINE_CLIENT_HEIGHT"
-                conf_set width "$w"; conf_set height "$h"
-            fi
-            [ -n "$w" ] && [ -n "$h" ] || { echo "no saved size; run: vdisplay res WxH" >&2; exit 4; }
+            # Mode comes from resolve_target (args > manual > profile > env > saved >
+            # documented fallback), so a bare start still produces an output.
+            w="$T_W"; h="$T_H"
+            [ "$T_SRC" = manual ] || conf_set width "$w"; [ "$T_SRC" = manual ] || conf_set height "$h"
             # A failure here is reported by the check at the end of this branch; letting
             # it abort the script would return a non-zero status to Sunshine and kill the
             # connection the prep command was run for.
