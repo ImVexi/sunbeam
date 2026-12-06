@@ -88,6 +88,10 @@ def drop_private_usb(rows: List[dict]) -> List[dict]:
             if not (row.get("name") == "iPad USB" and not row.get("ip"))]
 
 
+# Idle pairing-watch interval: a local `ss` read only, no request to Sunshine.
+IDLE_PAIR_INTERVAL = 5.0
+
+
 class AppService:
     # Client subnets for local-link identification
     CLIENT_SUBNETS = [
@@ -128,6 +132,9 @@ class AppService:
         self._network_config = self._load_network_config()
         self._pairer = None
         self._pair_state: dict = {}
+        # Last /api/pin snapshot, so an idle watcher and the UI can share one answer
+        # instead of each paying for its own request. (timestamp, rows)
+        self._last_pairings: tuple = (0.0, [])
         # Throughput collectors for each interface (created on demand in connections())
         self._throughput_collectors: Dict[str, ThroughputCollector] = {}
         self._install_touch_hooks()
@@ -358,11 +365,12 @@ class AppService:
 
         def loop():
             while True:
+                delay = 2.0
                 try:
-                    self._pair_tick()
+                    delay = self._pair_tick()
                 except Exception:
                     pass
-                time.sleep(2)
+                time.sleep(delay)
 
         threading.Thread(target=loop, name="sunshine-pairing", daemon=True).start()
 
@@ -378,20 +386,54 @@ class AppService:
 
         threading.Thread(target=link_loop, name="client-links", daemon=True).start()
 
-    def _pair_tick(self) -> None:
-        auto = bool(self._settings.get("auto_pair", True))
+    def _pair_tick(self) -> float:
+        """Run one pairing pass and return how long to wait before the next.
+
+        ``client_attached`` is a local socket check, while ``pairings`` is an HTTPS GET
+        to Sunshine. With no client on the control channel and no session we already
+        know about, there is nothing to pair and polling every two seconds just fills
+        Sunshine's log. The idle check itself is a local socket table read, so it
+        still runs every few seconds: adoption needs the client still connected, and a
+        long idle gap would let a quick pairing attempt come and go unseen. The fast cadence comes back the
+        moment a client appears or a session is still pending.
+        """
         pairer = self.pairing()
+        attached, _peers = pairer.client_attached()
+        if not attached and not self._known_sessions():
+            return IDLE_PAIR_INTERVAL
+        auto = bool(self._settings.get("auto_pair", True))
         results = pairer.approve_if_trusted(self.trusted_link, auto=auto)
         for row in results:
             self._pair_state = dict(row, at=int(time.time()))
             self._audit_pairing(row)
         self._expire_stale_session(pairer)
         self._adopt_trusted_clients(pairer, auto)
+        return 2.0
+
+    def _known_sessions(self) -> bool:
+        """Is there a session we have already seen that may still need attention?"""
+        return bool(self._last_pairings[1]) or bool(getattr(self, "_session_seen", {}))
+
+    def _remember_pairings(self, rows) -> List[dict]:
+        rows = list(rows or [])
+        self._last_pairings = (time.time(), rows)
+        return rows
+
+    def cached_pairings(self, max_age: float = 5.0) -> Optional[List[dict]]:
+        """The last ``pairings()`` answer, or None when it is too old to trust.
+
+        Sharing one snapshot keeps the watcher and the panel from each making the same
+        request; None tells the caller a fresh one is actually needed.
+        """
+        at, rows = self._last_pairings
+        if rows is not None and at and time.time() - at <= max_age:
+            return list(rows)
+        return None
 
     def _expire_stale_session(self, pairer) -> None:
         """Abandoned sessions block the next attempt, so retire them on a timer."""
         try:
-            rows = pairer.pairings()
+            rows = self._remember_pairings(pairer.pairings())
         except Exception:
             return
         ids = {row.get("id") or row.get("name") for row in rows}
@@ -426,7 +468,11 @@ class AppService:
             return
         # A restart to load a new certificate would kill the very pairing session the
         # client is waiting on, and Moonlight answers that with an immediate unpair.
-        if pairer.pairings():
+        # The watcher has just fetched this; only ask again when that snapshot is stale.
+        sessions = self.cached_pairings()
+        if sessions is None:
+            sessions = self._remember_pairings(pairer.pairings())
+        if sessions:
             return
         certificates = pairer.new_certificates()
         if not certificates:

@@ -1229,24 +1229,35 @@ def build_engine(runner=None, controller=None):
                     """Pairing sessions Sunshine is holding, with the link they came from.
 
                     Sunshine never prints the PIN — the client generates it — so the app
-                    can only tell you who is asking and take the digits. Cached briefly
-                    because the UI repaints often and this is an HTTP call to Sunshine.
+                    can only tell you who is asking and take the digits. The service's
+                    watcher already polls this endpoint; reuse that snapshot so a repaint
+                    does not add another GET to Sunshine.
                     """
                     import time as _time
-                    cache = getattr(self, "_pair_cache", (0.0, []))
-                    if _time.time() - cache[0] < 2.0:
-                        return cache[1]
-                    rows = []
-                    try:
-                        for row in self._service.pairing().pairings():
-                            address = row.get("address", "")
-                            rows.append({"name": row.get("name", ""), "address": address,
-                                         "id": row.get("id", ""),
-                                         "link": self._service.trusted_link(address)})
-                    except Exception:
-                        rows = []
-                    self._pair_cache = (_time.time(), rows)
-                    return rows
+                    rows: list | None = None
+                    cached = getattr(self._service, "cached_pairings", None)
+                    if callable(cached):
+                        try:
+                            snapshot = cached(5)
+                            rows = snapshot if isinstance(snapshot, list) else None
+                        except Exception:
+                            rows = None
+                    if rows is None:
+                        cache = getattr(self, "_pair_cache", (0.0, []))
+                        if _time.time() - cache[0] < 2.0:
+                            return cache[1]
+                        try:
+                            rows = self._service.pairing().pairings()
+                        except Exception:
+                            rows = []
+                    mapped = []
+                    for row in rows:
+                        address = row.get("address", "")
+                        mapped.append({"name": row.get("name", ""), "address": address,
+                                       "id": row.get("id", ""),
+                                       "link": self._service.trusted_link(address)})
+                    self._pair_cache = (_time.time(), mapped)
+                    return mapped
 
                 def _paired_clients(self):
                     names = []
