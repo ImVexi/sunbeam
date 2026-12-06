@@ -23,6 +23,24 @@ _UNROUTABLE_PREFIXES = (
 )
 
 
+def _avahi_host_name(path: str = "/etc/avahi/avahi-daemon.conf") -> str:
+    """host-name from the [server] section of avahi-daemon.conf, or ''."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            section = ""
+            for raw in fh:
+                line = raw.split("#", 1)[0].strip()
+                if line.startswith("[") and line.endswith("]"):
+                    section = line[1:-1].strip().lower()
+                elif section == "server" and "=" in line:
+                    key, value = (part.strip() for part in line.split("=", 1))
+                    if key == "host-name" and value:
+                        return value.split(".")[0]
+    except OSError:
+        pass
+    return ""
+
+
 def mdns_name() -> str:
     """The name this machine advertises on the LAN.
 
@@ -33,6 +51,11 @@ def mdns_name() -> str:
     configured = os.environ.get("SUNBEAM_MDNS_NAME", "").strip()
     if configured:
         return configured
+    # Avahi advertises its own host-name when one is set, not the system hostname.
+    # Using the hostname here made the panel reject the name the iPad actually uses.
+    avahi = _avahi_host_name()
+    if avahi:
+        return f"{avahi}.local"
     host = socket.gethostname().split(".")[0] or "sunbeam"
     return f"{host}.local"
 
