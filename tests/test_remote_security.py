@@ -340,3 +340,31 @@ async def test_configured_mdns_name_is_an_allowed_host(srv, monkeypatch):
     async with aiohttp.ClientSession() as s:
         async with s.get(_url(srv, "/"), headers={"Host": "panel.example.local:8787"}) as r:
             assert r.status == 200
+
+
+# -- cookie parsing -----------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_session_cookie_is_matched_by_name_not_substring(srv):
+    token = await _pair(srv)
+    url = _url(srv, "/api/commands")
+    async with aiohttp.ClientSession() as s:
+        # A different cookie whose name merely ends in the session name is not auth.
+        async with s.get(url, headers={"Cookie": f"not_ib_session={token}"}) as r:
+            assert r.status == 401
+        async with s.get(url, headers={"Cookie": f"xib_session={token}"}) as r:
+            assert r.status == 401
+        # The real cookie is still found alongside decoys, whatever the order.
+        async with s.get(url, headers={"Cookie": f"not_ib_session=bogus; ib_session={token}"}) as r:
+            assert r.status == 200
+
+
+@pytest.mark.asyncio
+async def test_bearer_scheme_is_case_insensitive(srv):
+    token = await _pair(srv)
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/commands"),
+                         headers={"Authorization": "bearer " + token}) as r:
+            assert r.status == 200
+

@@ -60,6 +60,19 @@ LOOPBACK_HOST = "127.0.0.1"
 WILDCARD_HOSTS = frozenset({"all", "any", "*"})
 AUTO_HOSTS = frozenset({"", "auto", "link", "links", "0.0.0.0", "::"})
 
+# The browser's session cookie. It must be looked up by name through the parsed
+# cookie jar: a substring search also matches `not_ib_session` and truncates values.
+SESSION_COOKIE = "ib_session"
+
+
+def session_token(request) -> str:
+    """The session cookie value, parsed by aiohttp rather than found by substring."""
+    try:
+        value = request.cookies.get(SESSION_COOKIE) or ""
+    except (AttributeError, ValueError):
+        return ""
+    return value.strip()
+
 
 def client_link_subnets() -> tuple:
     """Sunbeam-owned client subnets as IPv4Network objects."""
@@ -947,12 +960,7 @@ class RemoteServer:
         # Auth via token query param or cookie
         token = request.query.get("token", "")
         if not token:
-            cookies = request.headers.get("Cookie", "")
-            # Simple cookie parsing for ib_session
-            for part in cookies.split(";"):
-                if "ib_session=" in part:
-                    token = part.split("ib_session=")[1].strip()
-                    break
+            token = session_token(request)
 
         if not token:
             raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
@@ -1138,19 +1146,16 @@ class RemoteServer:
         Raises:
             HTTPUnauthorized: If auth is invalid or missing.
         """
-        # Try Bearer token
+        # Try Bearer token (the auth scheme is case-insensitive, RFC 7235)
         auth_header = request.headers.get("Authorization", "")
         token = None
-        if auth_header.startswith("Bearer "):
-            token = auth_header[7:]
+        scheme, _, credential = auth_header.partition(" ")
+        if scheme.lower() == "bearer":
+            token = credential.strip()
 
         # Try session cookie
         if not token:
-            cookies = request.headers.get("Cookie", "")
-            for part in cookies.split(";"):
-                if "ib_session=" in part:
-                    token = part.split("ib_session=")[1].strip()
-                    break
+            token = session_token(request)
 
         if not token:
             raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
