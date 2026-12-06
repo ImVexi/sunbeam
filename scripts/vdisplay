@@ -155,6 +155,10 @@ client_present() {
     local stations=0 iface n carrier dev
     if command -v iw >/dev/null 2>&1; then
         for iface in $(iw dev 2>/dev/null | awk '$1==="Interface"{print $2}'); do
+            # Only an access point can have stations. Counting `iw station dump` on the
+            # uplink interface was harmless but meaningless; worse, any phone that joined
+            # the hotspot looked like the Sunshine client.
+            iw dev "$iface" info 2>/dev/null | grep -Eq '^[[:space:]]*type AP$' || continue
             n="$(iw dev "$iface" station dump 2>/dev/null | grep -c '^Station' || true)"
             stations=$(( stations + ${n:-0} ))
         done
@@ -687,6 +691,14 @@ teardown() {
     echo "virtual display removed; panel restored"
 }
 
+sunshine_running() {
+    # `pgrep -f "/sunshine( |$)"` matched any command line that merely mentioned the
+    # binary (an editor, a log pager), so the guard could wait forever on a process that
+    # was not Sunshine. Match the executable name exactly instead.
+    pgrep -x sunshine >/dev/null 2>&1 && return 0
+    systemctl --user is-active --quiet sunshine.service 2>/dev/null
+}
+
 reconcile() {
     # Crash-safe recovery. Runs from a timer and from Sunshine's ExecStopPost, so it must
     # never block and must be harmless when there is nothing to do. The whole point is
@@ -740,7 +752,7 @@ reconcile() {
     # media sockets and no control connection, so every liveness signal reads "dead" and
     # the guard used to delete the display underneath it. Sunshine's own ExecStopPost runs
     # `vdisplay stop` when the session really ends; until then this is not the guard's call.
-    if [ "${VD_RECONCILE_TEARDOWN:-0}" != "1" ] && pgrep -f "/sunshine( |\$)" >/dev/null 2>&1; then
+    if [ "${VD_RECONCILE_TEARDOWN:-0}" != "1" ] && sunshine_running; then
         # Sunshine is up. Leave the output alone while a client sits anywhere on the
         # transport, idle menus included. When the iPad drops off the access point or the
         # cable comes out, nothing can be streaming any more and the panel can come back
