@@ -154,7 +154,7 @@ client_present() {
     # (whatever its name).
     local stations=0 iface n carrier dev
     if command -v iw >/dev/null 2>&1; then
-        for iface in $(iw dev 2>/dev/null | awk '$1=="Interface"{print $2}'); do
+        for iface in $(iw dev 2>/dev/null | awk '$1==="Interface"{print $2}'); do
             n="$(iw dev "$iface" station dump 2>/dev/null | grep -c '^Station' || true)"
             stations=$(( stations + ${n:-0} ))
         done
@@ -346,15 +346,41 @@ panel_paths() {
     done
 }
 
+# The sudoers grant names /usr/local/lib/sunbeam/display-priv and exact argv. It never
+# grants a shell, so every write below must go through the helper with literal arguments.
+# The old root-shell form could not be authorised by that rule: at best
+# it failed silently behind `|| true`, at worst it required a broad NOPASSWD grant.
+PRIV_HELPER="${SUNBEAM_DISPLAY_PRIV:-/usr/local/lib/sunbeam/display-priv}"
+
+valid_connector_name() {
+    # The same shape display-priv accepts. Anything else is refused before sudo is asked.
+    printf '%s' "$1" | grep -Eq '^[A-Za-z][A-Za-z0-9_-]{0,63}$'
+}
+
+display_priv() {
+    # Exact argv, no shell. A failure is recorded instead of being swallowed: a panel
+    # that stayed lit is a bug report, not a silent no-op.
+    if ! sudo -n "$PRIV_HELPER" "$@"; then
+        vd_log "display-priv failed: $*"
+        return 1
+    fi
+}
+
 panel_off() {
-    local d bl st
+    local d bl st name conn
     st="$HOME/.config/sunshine/vd-panel.state"
     d="$(panel_paths | sed -n 1p)"; bl="$(panel_paths | sed -n 2p)"
     [ -n "$d" ] || return 1
+    name="$(basename "$d")"
+    # Strip the card prefix: display-priv resolves the bare connector name itself.
+    conn="${name#card*-}"
+    valid_connector_name "$conn" || { vd_log "panel off: invalid connector '$conn'"; return 1; }
     mkdir -p "$(dirname "$st")"
-    { echo "drm=$(basename "$d")"; [ -n "$bl" ] && echo "bl=$(basename "$bl")"; } > "$st"
-    sudo -n sh -c "printf 'off\n' > $d/status" 2>/dev/null || true
-    [ -n "$bl" ] && sudo -n sh -c "printf '4\n' > $bl/bl_power" 2>/dev/null || true
+    { echo "drm=$name"; [ -n "$bl" ] && echo "bl=$(basename "$bl")"; } > "$st"
+    display_priv connector "$conn" off || true
+    if [ -n "$bl" ]; then
+        display_priv backlight 4 || true
+    fi
     for _ in $(seq 1 20); do
         [ "$(cat "$d/status" 2>/dev/null)" = "disconnected" ] && break
         sleep 0.05
@@ -363,13 +389,30 @@ panel_off() {
 }
 
 panel_on() {
-    local st d bl name blname
+    local st d bl name blname conn
     st="$HOME/.config/sunshine/vd-panel.state"
-    [ -f "$st" ] || { return 0; }
-    name="$(sed -n 's/^drm=//p' "$st")"; blname="$(sed -n 's/^bl=//p' "$st")"
-    d="/sys/class/drm/$name"; bl="/sys/class/backlight/$blname"
-    [ -n "$name" ] && sudo -n sh -c "printf 'on\n' > $d/status" 2>/dev/null || true
-    [ -n "$blname" ] && sudo -n sh -c "printf '0\n' > $bl/bl_power" 2>/dev/null || true
+    if [ -f "$st" ]; then
+        name="$(sed -n 's/^drm=//p' "$st")"
+        blname="$(sed -n 's/^bl=//p' "$st")"
+    else
+        # B22: the app also switches the panel, and it never wrote this file. Returning
+        # early here left the panel dark after an app-driven solo session. Fall back to
+        # the connector that is actually off the bus.
+        d="$(panel_paths | sed -n 1p)"
+        [ -n "$d" ] || return 0
+        name="$(basename "$d")"
+        blname=""
+    fi
+    [ -n "$name" ] || return 0
+    d="/sys/class/drm/$name"
+    conn="${name#card*-}"
+    valid_connector_name "$conn" || { vd_log "panel on: invalid connector '$conn'"; return 1; }
+    if [ "$(cat "$d/status" 2>/dev/null)" != "connected" ]; then
+        display_priv connector "$conn" on || true
+    fi
+    if [ -n "$blname" ] && valid_connector_name "$blname"; then
+        display_priv backlight 0 || true
+    fi
     for _ in $(seq 1 20); do
         [ "$(cat "$d/status" 2>/dev/null)" = "connected" ] && break
         sleep 0.05
@@ -1036,7 +1079,7 @@ UNIT2
         systemctl --user enable --now sunbeam-guard.timer >/dev/null 2>&1 || true
         # Reconcile once now, so an install repairs whatever is already stuck.
         reconcile >/dev/null 2>&1 || true
-        echo "guard installed: sunbeam-guard.timer (10s) + sunshine ExecStopPost"
+        echo "guard installed: sunbeam-guard.timer (30s after the previous run) + sunshine ExecStopPost"
         ;;
     reconcile)
         # Idempotent, non-blocking recovery for the guard timer and ExecStopPost.

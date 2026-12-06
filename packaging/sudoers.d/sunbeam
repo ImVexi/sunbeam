@@ -1,0 +1,17 @@
+# sunbeam: install this file as /etc/sudoers.d/sunbeam-display (mode 0440).
+#
+# This is the reference rule set shipped with the project. packaging/apply-b01.sh
+# regenerates it for the connectors actually present on the target machine and
+# substitutes REPLACE_WITH_DESKTOP_USER with the desktop account.
+#
+# Every grant below is an exact argv. There is no shell, no wildcard, no optional
+# argument, and no way to name a path: display-priv resolves the connector itself
+# under /sys/class/drm and refuses anything that is not a present card-* entry.
+# That is why scripts/vdisplay must never call `sudo sh -c ...`.
+REPLACE_WITH_DESKTOP_USER ALL=(root) NOPASSWD: /usr/local/lib/sunbeam/display-priv connector eDP-1 on, /usr/local/lib/sunbeam/display-priv connector eDP-1 off
+REPLACE_WITH_DESKTOP_USER ALL=(root) NOPASSWD: /usr/local/lib/sunbeam/display-priv connector DP-1 on, /usr/local/lib/sunbeam/display-priv connector DP-1 off
+REPLACE_WITH_DESKTOP_USER ALL=(root) NOPASSWD: /usr/local/lib/sunbeam/display-priv connector DP-2 on, /usr/local/lib/sunbeam/display-priv connector DP-2 off
+REPLACE_WITH_DESKTOP_USER ALL=(root) NOPASSWD: /usr/local/lib/sunbeam/display-priv connector HDMI-A-1 on, /usr/local/lib/sunbeam/display-priv connector HDMI-A-1 off
+REPLACE_WITH_DESKTOP_USER ALL=(root) NOPASSWD: /usr/local/lib/sunbeam/display-priv connector HDMI-A-2 on, /usr/local/lib/sunbeam/display-priv connector HDMI-A-2 off
+REPLACE_WITH_DESKTOP_USER ALL=(root) NOPASSWD: /usr/local/lib/sunbeam/display-priv connector Virtual-Monitor on, /usr/local/lib/sunbeam/display-priv connector Virtual-Monitor off
+REPLACE_WITH_DESKTOP_USER ALL=(root) NOPASSWD: /usr/local/lib/sunbeam/display-priv backlight 0, /usr/local/lib/sunbeam/display-priv backlight 4
