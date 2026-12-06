@@ -12,7 +12,7 @@ Item {
     readonly property var categories: [
         { label: "General", note: "Behaviour of the app itself." },
         { label: "Appearance", note: "Themes and interface density." },
-        { label: "Profiles", note: "Per-device layout assumptions." },
+        { label: "Profiles", note: "Per-Client layout assumptions." },
         { label: "Service", note: "The Sunshine service this app drives." },
         { label: "Advanced", note: "Diagnostics and file locations." }
     ]
@@ -55,7 +55,7 @@ Item {
                         required property var modelData
                         required property int index
                         Layout.fillWidth: true
-                        implicitHeight: 34
+                        implicitHeight: 44
                         radius: 7
                         color: page.category === index ? controller.theme.surfaceAlt : "transparent"
 
@@ -111,15 +111,8 @@ Item {
                     Layout.fillWidth: true
                     spacing: 16
                     Card {
-                        heading: "Refresh"
-                        hint: "The interface polls the machine every four seconds while open."
-                        FormRow {
-                            label: "Refresh now"
-                            AppButton { text: "Refresh"; onClicked: controller.refresh() }
-                        }
-                    }
-                    Card {
                         heading: "About"
+                        hint: "The interface already updates itself; there is no refresh step."
                         FormRow {
                             label: "Application"
                             Text { text: "Sunbeam"; color: controller.theme.text; font.pixelSize: 13 }
@@ -192,10 +185,10 @@ Item {
                     spacing: 16
                     Card {
                         heading: "Device profile"
-                        hint: "Chosen per connected client; the id comes from the device itself."
+                        hint: "Chosen per connected Client; the id comes from the Client itself."
                         FormRow {
                             label: "Current"
-                            Text { text: controller.profileDisplayName || "Unknown device"; color: controller.theme.text; font.pixelSize: 13 }
+                            Text { text: controller.profileDisplayName || "Unknown Client"; color: controller.theme.text; font.pixelSize: 13 }
                         }
                         Repeater {
                             model: controller.profileDisplayNames ? Object.keys(controller.profileDisplayNames) : []
@@ -213,31 +206,11 @@ Item {
                     Card {
                         heading: "Toggles"
                         FormRow {
-                            label: "Large touch targets"
-                            Toggle {
-                                checked: controller.profileToggles.large_targets === true
-                                onToggled: function (value) { controller.setToggle("large_targets", value) }
-                            }
-                        }
-                        FormRow {
                             label: "Gesture remap"
+                            description: "Remap swipe zones for the connected Client."
                             Toggle {
                                 checked: controller.profileToggles.gesture_remap === true
                                 onToggled: function (value) { controller.setToggle("gesture_remap", value) }
-                            }
-                        }
-                        FormRow {
-                            label: "Shaded corners"
-                            Toggle {
-                                checked: controller.profileToggles.shaded_corners === true
-                                onToggled: function (value) { controller.setToggle("shaded_corners", value) }
-                            }
-                        }
-                        FormRow {
-                            label: "Floating button"
-                            Toggle {
-                                checked: controller.profileToggles.floating_button === true
-                                onToggled: function (value) { controller.setToggle("floating_button", value) }
                             }
                         }
                     }

@@ -20,7 +20,7 @@ Item {
         PageHeader {
             Layout.fillWidth: true
             title: "Input"
-            subtitle: "Gestures and touch ergonomics for the connected device."
+            subtitle: "Gestures and touch ergonomics for the connected Client."
         }
 
         Card {
@@ -43,34 +43,6 @@ Item {
                 text: "No bindings configured."
                 color: controller.theme.textFaint
                 font.pixelSize: 12
-            }
-        }
-
-        Card {
-            heading: "Touch ergonomics"
-            FormRow {
-                label: "Large touch targets"
-                description: "Raise the minimum control size for finger input."
-                Toggle {
-                    checked: controller.profileToggles.large_targets === true
-                    onToggled: function (value) { controller.setToggle("large_targets", value) }
-                }
-            }
-            FormRow {
-                label: "Shaded corners"
-                description: "Keep controls clear of the rounded corners iOS reserves."
-                Toggle {
-                    checked: controller.profileToggles.shaded_corners === true
-                    onToggled: function (value) { controller.setToggle("shaded_corners", value) }
-                }
-            }
-            FormRow {
-                label: "Floating control bar"
-                description: "On-screen shortcut strip while streaming."
-                Toggle {
-                    checked: controller.profileToggles.floating_button === true
-                    onToggled: function (value) { controller.setToggle("floating_button", value) }
-                }
             }
         }
 
