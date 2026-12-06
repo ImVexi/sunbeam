@@ -62,6 +62,24 @@ unknown: zero throughput means a measured zero, while a missing interface is
 - The drawer is a labelled dialog and closes with `Escape`.
 - Status is text as well as colour.
 
+## Screen preview (opt-in, private)
+
+The dashboard can show a low-rate thumbnail of the host's virtual output. It is off
+by default: set `"previews_enabled": true` in `remote.json` and restart the service.
+Then tick **Screen preview** on the dashboard.
+
+- Only an authenticated paired session on loopback or on a link the host owns (USB,
+  direct cable, its own hotspot) can fetch a frame; a paired client on Wi-Fi is
+  refused. The route is `GET /api/preview?output=<name>`.
+- One capture per second at most, JPEG, 320 px wide, `Cache-Control: no-store`.
+- While a preview is being viewed, `state.preview.watching > 0` and the dashboard
+  shows a **Preview on** badge. There is no background capture: leaving the page or
+  closing the tab stops the requests, and the viewer expires within 3 s.
+- Capture runs behind `Capture` in `app/core/preview.py`; `SpectacleCapture` is the
+  real KDE/Wayland backend. It has **not** been exercised on a live KDE session from
+  this machine, and the CPU cost could not be measured here. See
+  `docs/research/preview-design.md`.
+
 ## File map
 
 | File | Purpose |
@@ -72,6 +90,11 @@ unknown: zero throughput means a measured zero, while a missing interface is
 | `tests/test_dashboard_model.mjs` | `node --test` unit tests for the pure layer |
 | `app/core/diagnosis.py` | deterministic telemetry rules |
 | `tests/test_diagnosis.py` | rule fixtures |
+| `app/core/preview.py` | opt-in capture broker, `Capture` interface, spectacle backend |
+| `tests/test_preview.py` | broker, route, config and JPEG tests (fake capture) |
+| `tests/browser/test_panel.py` | real Chromium: ten pages, push, reconnect, update, preview |
+| `docs/research/browser-testing.md` | how to run the browser suite |
+| `docs/research/preview-design.md` | preview contract, capture method and its limits |
 
 ## Deterministic diagnosis
 

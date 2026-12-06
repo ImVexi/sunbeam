@@ -90,6 +90,13 @@
       if (page === 'dashboard' && this.dashboardReady) {
         this.startDashboardAnimation();
       }
+      // A preview is only captured while the dashboard is visible: leaving the page
+      // or hiding the tab stops the requests, and the server stops with them.
+      if (page === 'dashboard') {
+        if (this.renderDashboardPreview) this.renderDashboardPreview(this.state);
+      } else if (this.stopDashboardPreview) {
+        this.stopDashboardPreview();
+      }
     },
 
     navigateTo(page) {

@@ -147,6 +147,11 @@
                   <input type="checkbox" id="dash-motion">
                   Animate traffic
                 </label>
+                <label class="dash-toggle" for="dash-preview">
+                  <input type="checkbox" id="dash-preview">
+                  Screen preview
+                </label>
+                <span id="dash-preview-on" class="dash-preview-badge" hidden>Preview on</span>
               </div>
 
               <div class="dash-layout">
@@ -169,6 +174,14 @@
                 </div>
 
                 <aside class="dash-side">
+                  <section class="card dash-preview" id="dash-preview-card" hidden>
+                    <h3>Client screen
+                      <span class="dash-preview-flag" id="dash-preview-flag" hidden>Preview on</span>
+                    </h3>
+                    <img id="dash-preview-image" class="dash-preview-image"
+                         alt="Low-rate thumbnail of the host's virtual output" width="320">
+                    <p class="dash-muted" id="dash-preview-note">Off.</p>
+                  </section>
                   <section class="card dash-timeline" aria-labelledby="dash-timeline-title">
                     <h3 id="dash-timeline-title">Timeline</h3>
                     <ol id="dash-timeline" aria-live="polite">

@@ -13,6 +13,7 @@ API routes:
   GET  /api/audit              -> audit log
   POST /api/pair/code          -> rotate pairing code
   GET  /api/pair/code          -> get current code (loopback only)
+  GET  /api/preview            -> opt-in JPEG thumbnail of one output
   GET  /ws                     -> websocket stream
   GET  /                       -> static files
 
@@ -46,6 +47,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 import aiohttp.web
+
+from app.core import preview
 
 
 # Sunbeam's client links only ever live on these subnets. The list is duplicated here as a
@@ -381,6 +384,10 @@ class RemoteServer:
             )
         self.web_root = web_root
 
+        # Access to a client's virtual output is opt-in and off by default: the
+        # preview is the user's screen, and a misconfigured host must not leak it.
+        self.previews_enabled = bool(getattr(self, "previews_enabled", False))
+        self._preview_broker = None
         # Load or create config
         self._load_config()
 
@@ -443,6 +450,7 @@ class RemoteServer:
                 self.host = cfg.get("host", self.host)
                 self.port = cfg.get("port", self.port)
                 self.enabled = cfg.get("enabled", True)
+                self.previews_enabled = bool(cfg.get("previews_enabled", False))
         except (OSError, json.JSONDecodeError):
             self.enabled = True
             self._save_remote_config()
@@ -457,6 +465,7 @@ class RemoteServer:
             "enabled": self.enabled,
             "host": self.host,
             "port": self.port,
+            "previews_enabled": bool(self.previews_enabled),
         }
         self._write_private_json(self._remote_config_path, cfg)
 
@@ -647,6 +656,14 @@ class RemoteServer:
         state["app"] = app
 
         connected_ids = {ws_id.split("|")[0] for ws_id in self._ws_subscriptions}
+        preview_status = {
+            "enabled": bool(self.previews_enabled),
+            "watching": self._preview_broker.watching() if (self.previews_enabled and self._preview_broker) else 0,
+            "max_fps": preview.MAX_FPS,
+            "max_width": preview.MAX_WIDTH,
+            "output": self._preview_output(state),
+        }
+        state["preview"] = preview_status
         state["remote"] = {
             "version": self._version,
             "port": self.port,
@@ -664,6 +681,25 @@ class RemoteServer:
             ],
         }
         return state
+
+    @staticmethod
+    def _preview_output(state: dict) -> str:
+        """Which output the dashboard should ask for, from the snapshot alone."""
+        display_raw = state.get("display")
+        display = display_raw if isinstance(display_raw, dict) else {}
+        target = display.get("target") or ""
+        if target:
+            return str(target)
+        for key in ("targets", "outputs"):
+            rows = display.get(key)
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and row.get("current") and row.get("name"):
+                        return str(row["name"])
+                for row in rows:
+                    if isinstance(row, dict) and row.get("name"):
+                        return str(row["name"])
+        return ""
 
     @staticmethod
     def _state_digest(state: dict) -> str:
@@ -1009,6 +1045,59 @@ class RemoteServer:
         )
         self._set_session_cookie(response, token)
         return response
+
+    # -- opt-in screen preview ---------------------------------------------------
+    # A preview is the user's screen. It is served only to an authenticated paired
+    # session on loopback or on a link the host physically owns, only when the host
+    # has set previews_enabled, and only at 1 fps / 320 px / JPEG.
+    PREVIEW_MAX_WIDTH = preview.MAX_WIDTH
+
+    def preview_broker(self) -> "preview.PreviewBroker":
+        if self._preview_broker is None:
+            self._preview_broker = preview.build_broker()
+        return self._preview_broker
+
+    def preview_allowed_from(self, request: aiohttp.web.Request) -> bool:
+        if self._is_loopback(request):
+            return True
+        link = getattr(self.service, "trusted_link", None)
+        if not callable(link):
+            return False
+        try:
+            return bool(link(peer_address(request)))
+        except Exception:  # noqa: BLE001 - a broken link probe must not open the gate
+            return False
+
+    async def _handle_preview(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """GET /api/preview?output=<name> -> one low-rate JPEG thumbnail."""
+        client = await self._check_auth(request)
+        if not self.previews_enabled:
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "screen previews are off on this host"}, status=403)
+        if not self.preview_allowed_from(request):
+            return aiohttp.web.json_response(
+                {"ok": False,
+                 "error": "previews are only available on the host or its own cable or hotspot link"},
+                status=403)
+        output = (request.query.get("output") or "").strip()
+        if output and not preview._OUTPUT_NAME.match(output):
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "invalid output name"}, status=400)
+        broker = self.preview_broker()
+        viewer = client.get("id") or peer_address(request)
+        try:
+            jpeg = await asyncio.to_thread(broker.frame, viewer, output)
+        except preview.PreviewUnavailable as error:
+            return aiohttp.web.json_response({"ok": False, "error": str(error)}, status=503)
+        return aiohttp.web.Response(
+            body=jpeg,
+            headers={
+                "Content-Type": "image/jpeg",
+                "Cache-Control": "no-store",
+                "X-Preview-Rate": f"max {preview.MAX_FPS} fps",
+                "X-Preview-Width": str(preview.MAX_WIDTH),
+            },
+        )
 
     # A panel left open for days on a phone will go to sleep without closing its
     # socket; the heartbeat notices, and the caps stop one client holding the lot.
@@ -1591,6 +1680,7 @@ class RemoteServer:
         self._app.router.add_post("/api/pair/auto", self._handle_auto_pair)
         self._app.router.add_post("/api/pair/code", self._handle_pair_code_post)
         self._app.router.add_get("/api/pair/code", self._handle_pair_code_get)
+        self._app.router.add_get("/api/preview", self._handle_preview)
         self._app.router.add_get("/api/state", self._handle_state)
         self._app.router.add_get("/api/link", self._handle_link)
         self._app.router.add_post("/api/command", self._handle_command)

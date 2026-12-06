@@ -335,6 +335,66 @@
   border-left-color: var(--accent);
 }
 
+/* ---- opt-in screen preview -------------------------------------------- */
+/* One small frame per second; the badge is the visible "a preview is being
+ * watched" signal and is driven by the server's snapshot, not by this tab. */
+
+.dash-preview-badge[hidden] {
+  display: none;
+}
+
+.dash-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--warn);
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.dash-preview-badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.dash-preview-card,
+.dash-preview {
+  margin-bottom: 12px;
+}
+
+.dash-preview h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dash-preview-flag {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--warn);
+}
+
+.dash-preview-image {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  margin: 8px 0;
+}
+
 .dash-timeline-empty,
 .dash-muted {
   color: var(--text-faint);
