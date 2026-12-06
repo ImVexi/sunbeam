@@ -54,3 +54,4 @@ dist/
 
 # Raw Wi-Fi captures (committed fixtures are the sample_*/real-capture-* files)
 tests/fixtures/wifi/capture-*/
+tests/e2e/results/
