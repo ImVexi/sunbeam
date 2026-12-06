@@ -62,6 +62,11 @@ UI, performance, and documentation.
   exactly one unknown certificate and one (trusted) peer are present.
 - **`sunshine.set` injection closed.** Values with CR/LF/NUL or characters outside a
   conservative set are rejected, and `*_cmd` keys (`global_prep_cmd`) can't be set.
+- `sunshine-web.json` (Sunshine's admin password, which has to be plain text for HTTP
+  Basic) is written atomically with mode 0600 and repaired on read if it is wider; no
+  API response or state snapshot contains the password. The docs note that Sunshine's
+  own :47990 UI accepts the same credentials and is LAN-reachable when
+  `origin_web_ui_allowed = lan`; Sunbeam does not change that setting.
 - Web panel rejects foreign `Host` headers and cross-origin state changes, which
   closes the DNS-rebinding path to the local API. The Host allow-list accepts only
   `localhost`/`localhost.localdomain`, the configured `.local` name, and IP addresses

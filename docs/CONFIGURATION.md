@@ -163,8 +163,16 @@ holds user themes. The app creates the directory on request.
 
 ### `sunshine-web.json`
 
-Sunshine web username and password used by the pairing helper, stored in plain text
-with mode `0600`. Managed by the app when you enter Sunshine credentials.
+Sunshine web username and password used by the pairing helper. Sunshine's API takes
+HTTP Basic, so the password is stored in plain text, but the file is written
+atomically with mode `0600` (an existing file with wider permissions is repaired when
+it is read). Sunbeam never returns the password: state and commands expose only
+`has_credentials`.
+
+The same credentials protect Sunshine's own web UI/API on port 47990. If Sunshine's
+`origin_web_ui_allowed` is `lan`, every host that can reach that port can try the
+same admin password. Sunbeam does not change Sunshine's configuration; set
+`origin_web_ui_allowed = pc` in `sunshine.conf` to keep that UI on this machine.
 
 ## `~/.config/sunshine/`
 

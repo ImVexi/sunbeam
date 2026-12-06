@@ -5,6 +5,9 @@ named in the field it expects, so a single wrong key turns a correct PIN into
 "no active request" or a bare 400.
 """
 
+import json
+import os
+import stat
 from types import SimpleNamespace
 
 from app.core.sunshine_pair import SunshinePairing
@@ -81,3 +84,43 @@ def test_submit_asks_for_a_name_when_two_clients_are_waiting(monkeypatch):
 
     assert result["ok"] is False
     assert result["pairings"] == ["roth", "tablet"]
+
+
+# -- credential storage -------------------------------------------------------
+
+
+def test_set_credentials_is_private_even_with_a_permissive_umask(tmp_path):
+    pairer = SunshinePairing(config_dir=tmp_path)
+    previous = os.umask(0)
+    try:
+        pairer.set_credentials("admin", "s3cret")
+    finally:
+        os.umask(previous)
+
+    path = tmp_path / "sunshine-web.json"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert json.loads(path.read_text()) == {"username": "admin", "password": "s3cret"}
+    assert not [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_rewriting_credentials_never_leaves_a_readable_file(tmp_path):
+    path = tmp_path / "sunshine-web.json"
+    path.write_text(json.dumps({"username": "admin", "password": "old"}))
+    os.chmod(path, 0o644)
+
+    pairer = SunshinePairing(config_dir=tmp_path)
+    pairer.set_credentials("admin", "new")
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert pairer.credentials() == ("admin", "new")
+
+
+def test_reading_credentials_repairs_a_world_readable_file(tmp_path):
+    path = tmp_path / "sunshine-web.json"
+    path.write_text(json.dumps({"username": "admin", "password": "old"}))
+    os.chmod(path, 0o644)
+
+    pairer = SunshinePairing(config_dir=tmp_path)
+
+    assert pairer.credentials() == ("admin", "old")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600

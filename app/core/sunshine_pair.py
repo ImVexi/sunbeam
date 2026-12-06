@@ -45,6 +45,12 @@ class SunshinePairing:
     # ---------------------------------------------------------------- credentials
 
     def credentials(self) -> Tuple[str, str]:
+        # Repair a file an older build (or a manual copy) left group/world readable.
+        try:
+            if self._creds_path.stat().st_mode & 0o077:
+                os.chmod(self._creds_path, 0o600)
+        except OSError:
+            pass
         try:
             data = json.loads(self._creds_path.read_text())
             return data.get("username", "admin"), data.get("password", "")
@@ -55,8 +61,27 @@ class SunshinePairing:
         return bool(self.credentials()[1])
 
     def set_credentials(self, username: str, password: str) -> None:
+        """Store Sunshine's web credentials atomically with mode 0600.
+
+        Sunshine's API uses HTTP Basic, so the password has to be recoverable in
+        plaintext; it must never be group/world readable. Writing to a temp file that
+        already has the final mode and renaming it removes the window where the old
+        `write_text` left the password in a umask-default 0644 file.
+        """
         self._dir.mkdir(parents=True, exist_ok=True)
-        self._creds_path.write_text(json.dumps({"username": username, "password": password}))
+        tmp = self._creds_path.with_name(
+            f".{self._creds_path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w") as handle:
+                json.dump({"username": username, "password": password}, handle)
+            os.replace(tmp, self._creds_path)
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
         os.chmod(self._creds_path, 0o600)
 
     # ---------------------------------------------------------------- pairing
