@@ -39,6 +39,17 @@ UI, performance, and documentation.
   the backend version; "Update app" appears only when they differ and reloads with a
   cache-busting URL. The manifest is named Sunbeam rather than iPad Bridge, and
   `index.html`/JS/CSS are served `no-cache` so installed panels revalidate.
+- **Mission control dashboard** (`docs/DASHBOARD.md`): live topology from the
+  existing snapshot (host, clients, real links and uplink candidates) with SVG
+  nodes, Canvas traffic particles proportional to measured bps, a failover view
+  with reasons, a detail drawer with client-side sparklines, a snapshot-change
+  timeline, a text table equivalent, and `prefers-reduced-motion` support. No new
+  endpoint and no external assets.
+- **Deterministic telemetry diagnosis** (`app/core/diagnosis.py`): pure rule table
+  for thermal throttling, Wi-Fi power save, encoder over frame budget, packet
+  loss, link speed below stream bitrate, USB autosuspend, and powersave governor.
+  Findings carry code, severity, message, evidence, and suggestion; missing
+  signals produce no finding.
 - **Telemetry dashboard** with per-metric health and reasons, CSV export, and
   redaction of MAC addresses, IP addresses, SSIDs, and usernames.
 - **Environment self-check** (`sunbeam --self-check`) with per-tool install hints.
