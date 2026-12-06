@@ -186,3 +186,42 @@ def test_unsupported_framerate_keys_cannot_be_written(tmp_path, key):
     with pytest.raises(SunshineSettingsError):
         s.set(key, "60")
 
+
+
+def test_log_reads_are_cached_and_incremental(tmp_path, monkeypatch):
+    from app.core.sunshine_settings import SunshineSettings
+    log = tmp_path / "sunshine.log"
+    log.write_text("Info: client alpha paired\nInfo: Pin: 1234\n")
+    s = SunshineSettings(config_path=str(tmp_path / "c.conf"), log_path=str(log))
+    assert s.pairing_pin() == "1234"
+    assert s.paired_clients() == ["alpha paired"]
+
+    import builtins
+    opened = []
+    real_open = builtins.open
+    monkeypatch.setattr(builtins, "open", lambda *a, **k: (opened.append(a), real_open(*a, **k))[1])
+    s.pairing_pin(); s.paired_clients()
+    assert opened == []  # unchanged file: no read at all
+
+    with real_open(log, "a") as h:
+        h.write("Info: client beta connected\nInfo: Pin: 5678\n")
+    assert s.pairing_pin() == "5678"
+    assert s.paired_clients() == ["alpha paired", "beta connected"]
+    # only the appended bytes were read
+    assert s._log_state["offset"] == log.stat().st_size
+
+
+def test_log_cache_resets_on_rotation_and_handles_partial_line(tmp_path):
+    import os
+    from app.core.sunshine_settings import SunshineSettings
+    log = tmp_path / "sunshine.log"
+    log.write_text("Info: Pin: 1111\nInfo: Pi")
+    s = SunshineSettings(config_path=str(tmp_path / "c.conf"), log_path=str(log))
+    assert s.pairing_pin() == "1111"
+    with open(log, "a") as h:
+        h.write("n: 2222\n")
+    assert s.pairing_pin() == "2222"
+    os.replace(log, tmp_path / "old.log")
+    log.write_text("nothing\n")
+    assert s.pairing_pin() is None
+    assert s.paired_clients() == []

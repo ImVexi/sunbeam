@@ -212,8 +212,8 @@ class SunshineSettings:
                 lines.append("# Added by Sunbeam\n")
             lines.append(f"{field.key} = {clean}\n")
         os.makedirs(os.path.dirname(self.config_path), exist_ok=True)
-        with open(self.config_path, "w", encoding="utf-8") as handle:
-            handle.writelines(lines)
+        from app.core.sunshine_pair import atomic_write
+        atomic_write(self.config_path, "".join(lines))
         return clean
 
     def reset(self, key: str) -> bool:
@@ -237,38 +237,69 @@ class SunshineSettings:
                     continue
             kept.append(line)
         if removed:
-            with open(self.config_path, "w", encoding="utf-8") as handle:
-                handle.writelines(kept)
+            from app.core.sunshine_pair import atomic_write
+            atomic_write(self.config_path, "".join(kept))
         return removed
 
     # -- pairing -------------------------------------------------------------
 
-    def pairing_pin(self, max_lines: int = 400) -> Optional[str]:
-        """The most recent PIN Sunshine printed, if one is still current."""
+    def _scan_log(self) -> bool:
+        """Bring the cached log summary up to date, reading only the new bytes.
+
+        Cache key is inode + size (+ mtime): same file and unchanged size means no read;
+        a bigger file is read from the saved offset; a replaced or truncated file is
+        rescanned from the start.
+        """
         try:
-            with open(self.log_path, "r", encoding="utf-8", errors="replace") as handle:
-                tail = handle.readlines()[-max_lines:]
+            st = os.stat(self.log_path)
         except OSError:
-            return None
-        for line in reversed(tail):
+            self._log_state = None
+            return False
+        state = getattr(self, "_log_state", None)
+        key = (st.st_ino, st.st_size, st.st_mtime_ns)
+        if state is not None and state["ino"] == st.st_ino and st.st_size >= state["offset"]:
+            if state["key"] == key:
+                return True
+        else:
+            state = {"ino": st.st_ino, "offset": 0, "tail": b"", "lines": 0,
+                     "pin": None, "pin_line": -1, "names": []}
+        try:
+            with open(self.log_path, "rb") as handle:
+                handle.seek(state["offset"])
+                chunk = handle.read()
+        except OSError:
+            return False
+        state["offset"] += len(chunk)
+        data = state["tail"] + chunk
+        *complete, state["tail"] = data.split(b"\n")
+        for raw in complete:
+            line = raw.decode("utf-8", errors="replace")
+            state["lines"] += 1
             match = _PIN_RE.search(line)
             if match:
-                return match.group(1)
+                state["pin"], state["pin_line"] = match.group(1), state["lines"]
+            low = line.lower()
+            if "client" in low and ("paired" in low or "added" in low or "connected" in low):
+                found = re.search(r"client[s]?\s+[\"']?([\w .-]{2,32})[\"']?", line, re.I)
+                if found:
+                    name = found.group(1).strip()
+                    if name not in state["names"] and name.lower() not in ("connected", "disconnected"):
+                        state["names"].append(name)
+        state["key"] = key
+        self._log_state = state
+        return True
+
+    def pairing_pin(self, max_lines: int = 400) -> Optional[str]:
+        """The most recent PIN Sunshine printed, if one is still current."""
+        if not self._scan_log():
+            return None
+        state = self._log_state
+        if state["pin"] is not None and state["lines"] - state["pin_line"] < max_lines:
+            return state["pin"]
         return None
 
     def paired_clients(self) -> List[str]:
         """Client names Sunshine has accepted, best effort from the log."""
-        names: List[str] = []
-        try:
-            with open(self.log_path, "r", encoding="utf-8", errors="replace") as handle:
-                for line in handle:
-                    low = line.lower()
-                    if "client" in low and ("paired" in low or "added" in low or "connected" in low):
-                        match = re.search(r"client[s]?\s+[\"']?([\w .-]{2,32})[\"']?", line, re.I)
-                        if match:
-                            name = match.group(1).strip()
-                            if name not in names and name.lower() not in ("connected", "disconnected"):
-                                names.append(name)
-        except OSError:
+        if not self._scan_log():
             return []
-        return names[-12:]
+        return list(self._log_state["names"][-12:])

@@ -1,0 +1,9 @@
+[Unit]
+Description=Sunbeam virtual-display guard (crash recovery)
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/vdisplay reconcile
+TimeoutStartSec=30
+Nice=10

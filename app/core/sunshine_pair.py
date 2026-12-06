@@ -28,6 +28,40 @@ PEM_RE = re.compile(r"-----BEGIN CERTIFICATE-----\n(.*?)\n-----END CERTIFICATE--
 PORTS = ("47984", "47989")
 
 
+def local_port(address: str) -> Optional[int]:
+    """Port of an ``ss`` endpoint such as ``10.0.0.1:47989``, ``[::1]:47989`` or
+    ``*:47989``. Exact integer, so ``...:147989`` never matches."""
+    _, _, port = address.rpartition(":")
+    return int(port) if port.isdigit() else None
+
+
+def atomic_write(path: Path, text: str, mode: Optional[int] = None) -> None:
+    """Write via a temp file in the same directory and os.replace, so a crash never
+    leaves a truncated file. With ``mode`` the file is created with those permissions
+    from the start (no window at the default umask)."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                 mode if mode is not None else 0o644)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if mode is None:
+            try:
+                os.chmod(tmp, path.stat().st_mode & 0o7777)
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 class SunshinePairing:
     def __init__(self, config_dir: Optional[Path] = None,
                  log_path: Optional[Path] = None,
@@ -56,8 +90,25 @@ class SunshinePairing:
 
     def set_credentials(self, username: str, password: str) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)
-        self._creds_path.write_text(json.dumps({"username": username, "password": password}))
-        os.chmod(self._creds_path, 0o600)
+        atomic_write(self._creds_path,
+                     json.dumps({"username": username, "password": password}), mode=0o600)
+
+    def check_credentials(self) -> dict:
+        """Verify the stored web login with a read-only call (never submits a PIN)."""
+        username, password = self.credentials()
+        if not password:
+            return {"ok": False, "error": "No Sunshine web password stored."}
+        token = base64.b64encode(f"{username}:{password}".encode()).decode()
+        request = urllib.request.Request(
+            f"{self._base}/api/clients/list", headers={"Authorization": f"Basic {token}"})
+        try:
+            with urllib.request.urlopen(request, timeout=8, context=self._ssl) as response:
+                return {"ok": True, "status": response.status}
+        except urllib.error.HTTPError as error:
+            reason = "wrong password" if error.code in (401, 403) else f"HTTP {error.code}"
+            return {"ok": False, "error": reason, "status": error.code}
+        except (urllib.error.URLError, OSError) as error:
+            return {"ok": False, "error": f"Sunshine is not answering: {error}"}
 
     # ---------------------------------------------------------------- pairing
 
@@ -177,7 +228,7 @@ class SunshinePairing:
             found.append((fp, pem))
         return found
 
-    def clear_sessions(self) -> dict:
+    def clear_sessions(self, force: bool = False) -> dict:
         """Drop half-finished pairing sessions.
 
         Sunshine keeps one session per client id, and Moonlight always sends the same
@@ -185,8 +236,16 @@ class SunshinePairing:
         this uniqueid already exists". Sessions live in memory only: a restart clears
         them. Refused while video is flowing, because that would end the stream.
         """
+        # Sunshine has no API to cancel a pairing session, so a restart is the only way.
+        # An idle client sitting in Moonlight's app list holds a control connection but no
+        # media sockets: restarting then drops its session and the virtual display.
         if self.streaming():
             return {"ok": False, "error": "a stream is running; not restarting Sunshine"}
+        if not force:
+            attached, peers = self.client_attached()
+            if attached:
+                return {"ok": False, "error": "a client is connected; not restarting Sunshine",
+                        "peers": peers}
         subprocess.run(["systemctl", "--user", "restart", "sunshine"], timeout=40,
                        capture_output=True)
         time.sleep(3)
@@ -218,15 +277,15 @@ class SunshinePairing:
             return {"ok": True, "added": [], "note": "already paired"}
         backup = self._state_path.with_suffix(".json.bak")
         try:
-            backup.write_text(json.dumps(state, indent=4))
-        except OSError:
+            atomic_write(backup, json.dumps(state, indent=4))
+        except Exception:
             pass
         # Stop first: Sunshine rewrites its state on the way out and would drop the entry.
         subprocess.run(["systemctl", "--user", "stop", "sunshine"], timeout=25,
                        capture_output=True)
         try:
-            self._state_path.write_text(json.dumps(state, indent=4))
-        except OSError as error:
+            atomic_write(self._state_path, json.dumps(state, indent=4))
+        except Exception as error:  # never leave Sunshine stopped, whatever failed
             subprocess.run(["systemctl", "--user", "start", "sunshine"], timeout=25,
                            capture_output=True)
             return {"ok": False, "error": f"cannot write Sunshine state: {error}"}
@@ -268,7 +327,7 @@ class SunshinePairing:
             if len(parts) < 4:
                 continue
             local, remote = parts[2], parts[3]
-            if not any(local.endswith(":" + port) for port in PORTS):
+            if local_port(local) not in {int(p) for p in PORTS}:
                 continue
             address = remote.rsplit(":", 1)[0].strip("[]")
             if address and address not in found:
@@ -290,7 +349,9 @@ class SunshinePairing:
             parts = line.split()
             if len(parts) < 4:
                 continue
-            if any(parts[i].endswith(":" + port) for i in (2, 3) for port in self.VIDEO_PORTS):
+            # Only our own (listening) side: a peer's ephemeral port landing in the
+            # range is somebody else's traffic.
+            if local_port(parts[2]) in {int(p) for p in self.VIDEO_PORTS}:
                 return True
         return False
 
@@ -312,11 +373,9 @@ class SunshinePairing:
             parts = line.split()
             if len(parts) < 4:
                 continue
-            for index in (2, 3):
-                if any(parts[index].endswith(":" + port) for port in self.CONTROL_PORTS):
-                    peer = parts[3] if index == 2 else parts[2]
-                    if peer not in peers:
-                        peers.append(peer)
+            if local_port(parts[2]) in {int(p) for p in self.CONTROL_PORTS}:
+                if parts[3] not in peers:
+                    peers.append(parts[3])
         return bool(peers), peers
 
     def approve_if_trusted(self, trusted: Callable[[str], str], auto: bool = True,

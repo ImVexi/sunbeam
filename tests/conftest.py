@@ -46,3 +46,13 @@ def silent_notifier(monkeypatch):
     notifier = _SilentNotifier()
     monkeypatch.setattr(service_module, "notify", notifier)
     return notifier
+
+
+@pytest.fixture(autouse=True)
+def _isolated_service_lock(tmp_path, monkeypatch):
+    """Never contend for (or hold) the real user's service lock during tests."""
+    from app.core import instance_lock
+
+    monkeypatch.setenv("SUNBEAM_SERVICE_LOCK", str(tmp_path / "sunbeam-service.lock"))
+    yield
+    instance_lock.release()

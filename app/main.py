@@ -872,14 +872,35 @@ class Controller:
         except Exception:
             return False
 
-    def restart_sunshine(self):
-        """Restart the Sunshine service so configuration changes take effect."""
-        try:
-            import subprocess
+    def restart_sunshine(self) -> bool:
+        """Restart the Sunshine service so configuration changes take effect.
 
-            subprocess.run(["systemctl", "--user", "restart", "sunshine"], timeout=15, check=False)
+        Refuses while a client is streaming (a restart ends the session), honours
+        SUNBEAM_SUNSHINE_UNIT for non-default unit names, and reports failure through
+        last_error instead of swallowing it. Returns True on success.
+        """
+        import subprocess
+
+        unit = os.environ.get("SUNBEAM_SUNSHINE_UNIT", "").strip() or "sunshine"
+        try:
+            from app.core.sunshine import active_stream_peer
+
+            if active_stream_peer():
+                self.last_error = "restart refused: a client is streaming"
+                return False
+            result = subprocess.run(["systemctl", "--user", "restart", unit], timeout=40,
+                                    capture_output=True, text=True, check=False)
+        except subprocess.TimeoutExpired:
+            self.last_error = "restart failed: systemctl timed out"
+            return False
         except Exception as exc:
             self.last_error = f"restart failed: {exc}"
+            return False
+        if result.returncode != 0:
+            detail = (result.stderr or "").strip()[:200]
+            self.last_error = f"restart failed ({result.returncode}): {detail}"
+            return False
+        return True
 
     def refresh_environment(self):
         """Refresh the environment probe, checking for hardware/WiFi changes."""
