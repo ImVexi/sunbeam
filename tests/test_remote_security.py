@@ -87,12 +87,51 @@ async def test_foreign_host_header_is_rejected(srv, host):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("host", ["127.0.0.1:1", "localhost", "[::1]:8787", "10.42.0.1",
-                                  "fe80::1", socket.gethostname(), socket.gethostname() + ".local"])
+@pytest.mark.parametrize("host", ["127.0.0.1:1", "localhost", "localhost.localdomain", "[::1]:8787",
+                                  "127.0.0.1"])
 async def test_legit_host_headers_are_accepted(srv, host):
     async with aiohttp.ClientSession() as s:
         async with s.get(_url(srv, "/"), headers={"Host": host}) as r:
             assert r.status == 200
+
+
+@pytest.mark.asyncio
+async def test_mdns_host_header_is_accepted(srv):
+    from app.core.remote_runtime import mdns_name
+
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/"), headers={"Host": mdns_name()}) as r:
+            assert r.status == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host", ["203.0.113.7", "8.8.8.8", "203.0.113.7:8787", "fe80::1"])
+async def test_unassigned_ip_literal_host_is_rejected(srv, host):
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/"), headers={"Host": host}) as r:
+            assert r.status == 403
+
+
+def test_host_addresses_follow_sunbeam_owned_interfaces(monkeypatch):
+    from app.core import remote as remote_mod
+
+    monkeypatch.setattr(remote_mod, "local_ipv4_addresses",
+                        lambda: ["10.42.0.1", "192.168.1.5"])
+    allowed = remote_mod.allowed_host_addresses("auto")
+    assert {"127.0.0.1", "::1", "10.42.0.1"} <= allowed
+    assert "192.168.1.5" not in allowed
+    assert remote_mod._host_allowed("10.42.0.1:8787", allowed)
+    assert not remote_mod._host_allowed("192.168.1.5", allowed)
+    assert not remote_mod._host_allowed("8.8.8.8", allowed)
+
+
+def test_bare_hostname_is_not_a_trusted_name(monkeypatch):
+    from app.core import remote as remote_mod
+
+    monkeypatch.delenv("SUNBEAM_ALLOWED_HOSTS", raising=False)
+    monkeypatch.setenv("SUNBEAM_MDNS_NAME", "sunbeam.local")
+    assert remote_mod._host_allowed("sunbeam.local", {"127.0.0.1"})
+    assert not remote_mod._host_allowed(socket.gethostname(), {"127.0.0.1"})
 
 
 @pytest.mark.asyncio

@@ -60,6 +60,9 @@ LOOPBACK_HOST = "127.0.0.1"
 WILDCARD_HOSTS = frozenset({"all", "any", "*"})
 AUTO_HOSTS = frozenset({"", "auto", "link", "links", "0.0.0.0", "::"})
 
+# Typed application key: string keys are deprecated by aiohttp and warn per access.
+ALLOWED_HOSTS_KEY = aiohttp.web.AppKey("sunbeam_allowed_host_addresses", set)
+
 # The browser's session cookie. It must be looked up by name through the parsed
 # cookie jar: a substring search also matches `not_ib_session` and truncates values.
 SESSION_COOKIE = "ib_session"
@@ -223,25 +226,42 @@ async def body_limit_middleware(request, handler):
 
 
 def _allowed_host_names() -> set:
-    """Names this machine legitimately answers to, besides IP literals and localhost."""
-    import socket
+    """The local names this machine legitimately answers to.
 
-    names = set()
-    try:
-        host = socket.gethostname().lower()
-        if host:
-            names.update({host, host + ".local"})
-    except OSError:
-        pass
+    Only loopback names and the single configured mDNS (`*.local`) name qualify. The
+    bare hostname is deliberately absent: it is resolved through DNS, which is exactly
+    the lookup a rebinding attack controls. Additional names are an explicit opt-in.
+    """
+    names = {"localhost", "localhost.localdomain"}
     try:
         from app.core.remote_runtime import mdns_name
 
-        names.add(mdns_name().lower())
+        name = mdns_name().strip().lower().rstrip(".")
+        if name:
+            names.add(name)
     except Exception:  # noqa: BLE001 - the allowlist must not depend on optional modules
         pass
     extra = os.environ.get("SUNBEAM_ALLOWED_HOSTS", "")
-    names.update(n.strip().lower() for n in extra.split(",") if n.strip())
+    names.update(n.strip().lower().rstrip(".") for n in extra.split(",") if n.strip())
     return names
+
+
+def allowed_host_addresses(host: str = "auto") -> Set[str]:
+    """IP literals the panel is actually served on.
+
+    A Host header naming an arbitrary address is not a local address and must not pass:
+    only loopback plus the addresses on Sunbeam-owned client links count. An explicit
+    single bind address is itself allowed; ``all`` means every address this machine holds.
+    """
+    addresses: Set[str] = {"127.0.0.1", "::1"}
+    value = (host or "").strip().lower()
+    if value in WILDCARD_HOSTS:
+        addresses.update(local_ipv4_addresses())
+    elif value in AUTO_HOSTS:
+        addresses.update(a for a in local_ipv4_addresses() if is_client_link_address(a))
+    else:
+        addresses.add(value)
+    return addresses
 
 
 def _split_host(value: str) -> str:
@@ -255,18 +275,20 @@ def _split_host(value: str) -> str:
     return value  # bare name, or a bare IPv6 literal
 
 
-def _host_allowed(value: str) -> bool:
+def _host_allowed(value: str, addresses: Optional[Set[str]] = None) -> bool:
     import ipaddress
 
     name = _split_host(value).rstrip(".")
     if not name:
         return False
-    try:
-        ipaddress.ip_address(name.split("%", 1)[0])
+    if name in _allowed_host_names():
         return True
+    try:
+        parsed = ipaddress.ip_address(name.split("%", 1)[0])
     except ValueError:
-        pass
-    return name == "localhost" or name in _allowed_host_names()
+        return False
+    allowed = addresses if addresses is not None else allowed_host_addresses()
+    return str(parsed) in allowed
 
 
 @aiohttp.web.middleware
@@ -278,7 +300,7 @@ async def host_origin_middleware(request, handler):
     websocket upgrade must also be same-origin whenever the browser sends an Origin.
     """
     host = request.headers.get("Host", "")
-    if not _host_allowed(host):
+    if not _host_allowed(host, request.app.get(ALLOWED_HOSTS_KEY)):
         return aiohttp.web.json_response({"error": f"Host not allowed ({host or 'missing'}): add it to SUNBEAM_ALLOWED_HOSTS"},
             status=403)
 
@@ -1404,6 +1426,11 @@ class RemoteServer:
                 logging.getLogger("sunbeam.remote").debug("bind %s: %s", host, exc)
                 continue
             added.append(host)
+        if added and self._app is not None:
+            # A newly bound client-link address is now a legitimate Host value. Mutate
+            # the set the app already holds; assigning to a started app is deprecated.
+            self._host_addresses.clear()
+            self._host_addresses.update(allowed_host_addresses(self.host))
         return added
 
     async def _bind_watch_loop(self) -> None:
@@ -1430,6 +1457,10 @@ class RemoteServer:
             middlewares=[host_origin_middleware, body_limit_middleware],
             client_max_size=SPEED_MAX_BYTES + 1024,
         )
+        # Which IP literals a Host header may name, kept as one mutable set so a link
+        # that appears later can extend it without mutating a started application.
+        self._host_addresses = set(allowed_host_addresses(self.host))
+        self._app[ALLOWED_HOSTS_KEY] = self._host_addresses
 
         # Routes
         self._app.router.add_post("/api/pair", self._handle_pair)

@@ -314,9 +314,11 @@ Authentication:
   outlive its window. The panel is HTTP-only, so the cookie is not marked `Secure`;
   use `SUNBEAM_ALLOWED_HOSTS`/an SSH tunnel rather than expecting TLS.
 
-Requests are rejected with 403 when the `Host` header is not an IP literal,
-`localhost`, the machine's hostname, the mDNS name, or an entry in
-`SUNBEAM_ALLOWED_HOSTS`. State-changing requests and the websocket upgrade must also
+Requests are rejected with 403 when the `Host` header is not one of: `localhost`,
+`localhost.localdomain`, the configured mDNS (`*.local`) name, or an IP address that is
+actually assigned to this machine on a Sunbeam-owned client link (loopback included).
+An arbitrary IP literal is not enough — only addresses the panel is served on count.
+State-changing requests and the websocket upgrade must also
 have a matching `Origin` when the browser sends one. If you reach the panel through
 another name, add it:
 

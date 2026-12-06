@@ -63,7 +63,9 @@ UI, performance, and documentation.
 - **`sunshine.set` injection closed.** Values with CR/LF/NUL or characters outside a
   conservative set are rejected, and `*_cmd` keys (`global_prep_cmd`) can't be set.
 - Web panel rejects foreign `Host` headers and cross-origin state changes, which
-  closes the DNS-rebinding path to the local API.
+  closes the DNS-rebinding path to the local API. The Host allow-list accepts only
+  `localhost`/`localhost.localdomain`, the configured `.local` name, and IP addresses
+  actually assigned to a Sunbeam-owned interface; arbitrary IP literals are refused.
 - Pairing codes are six digits, valid for ten minutes, rotated on use, and rate
   limited per peer and globally. Tokens are stored as SHA-256 hashes; the registry is
   written atomically with mode 0600. Session cookies are `HttpOnly; SameSite=Strict;
