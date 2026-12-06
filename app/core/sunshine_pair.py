@@ -28,6 +28,33 @@ PEM_RE = re.compile(r"-----BEGIN CERTIFICATE-----\n(.*?)\n-----END CERTIFICATE--
 PORTS = ("47984", "47989")
 
 
+def atomic_write(path: Path, text: str, mode: Optional[int] = None) -> None:
+    """Write via a temp file in the same directory and os.replace, so a crash never
+    leaves a truncated file. With ``mode`` the file is created with those permissions
+    from the start (no window at the default umask)."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                 mode if mode is not None else 0o644)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if mode is None:
+            try:
+                os.chmod(tmp, path.stat().st_mode & 0o7777)
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 class SunshinePairing:
     def __init__(self, config_dir: Optional[Path] = None,
                  log_path: Optional[Path] = None,
@@ -56,8 +83,8 @@ class SunshinePairing:
 
     def set_credentials(self, username: str, password: str) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)
-        self._creds_path.write_text(json.dumps({"username": username, "password": password}))
-        os.chmod(self._creds_path, 0o600)
+        atomic_write(self._creds_path,
+                     json.dumps({"username": username, "password": password}), mode=0o600)
 
     def check_credentials(self) -> dict:
         """Verify the stored web login with a read-only call (never submits a PIN)."""
@@ -243,14 +270,14 @@ class SunshinePairing:
             return {"ok": True, "added": [], "note": "already paired"}
         backup = self._state_path.with_suffix(".json.bak")
         try:
-            backup.write_text(json.dumps(state, indent=4))
-        except OSError:
+            atomic_write(backup, json.dumps(state, indent=4))
+        except Exception:
             pass
         # Stop first: Sunshine rewrites its state on the way out and would drop the entry.
         subprocess.run(["systemctl", "--user", "stop", "sunshine"], timeout=25,
                        capture_output=True)
         try:
-            self._state_path.write_text(json.dumps(state, indent=4))
+            atomic_write(self._state_path, json.dumps(state, indent=4))
         except Exception as error:  # never leave Sunshine stopped, whatever failed
             subprocess.run(["systemctl", "--user", "start", "sunshine"], timeout=25,
                            capture_output=True)

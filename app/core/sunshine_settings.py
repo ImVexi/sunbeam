@@ -212,8 +212,8 @@ class SunshineSettings:
                 lines.append("# Added by Sunbeam\n")
             lines.append(f"{field.key} = {clean}\n")
         os.makedirs(os.path.dirname(self.config_path), exist_ok=True)
-        with open(self.config_path, "w", encoding="utf-8") as handle:
-            handle.writelines(lines)
+        from app.core.sunshine_pair import atomic_write
+        atomic_write(self.config_path, "".join(lines))
         return clean
 
     def reset(self, key: str) -> bool:
@@ -237,8 +237,8 @@ class SunshineSettings:
                     continue
             kept.append(line)
         if removed:
-            with open(self.config_path, "w", encoding="utf-8") as handle:
-                handle.writelines(kept)
+            from app.core.sunshine_pair import atomic_write
+            atomic_write(self.config_path, "".join(kept))
         return removed
 
     # -- pairing -------------------------------------------------------------

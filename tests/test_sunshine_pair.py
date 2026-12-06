@@ -161,16 +161,45 @@ def test_adopt_restarts_sunshine_when_write_fails_with_non_oserror(tmp_path, mon
     calls = []
     monkeypatch.setattr(subprocess, "run", lambda argv, **k: calls.append(argv[2]))
 
-    real = type(pairer._state_path).write_text
+    from app.core import sunshine_pair
 
-    def boom(self, data, *a, **k):
-        if self.name == "state.json":
-            raise UnicodeEncodeError("utf-8", "x", 0, 1, "bad")
-        return real(self, data, *a, **k)
+    def boom(*a, **k):
+        raise UnicodeEncodeError("utf-8", "x", 0, 1, "bad")
 
-    monkeypatch.setattr(type(pairer._state_path), "write_text", boom)
-    monkeypatch.setattr(pairer, "_atomic_write", lambda *a, **k: (_ for _ in ()).throw(
-        UnicodeEncodeError("utf-8", "x", 0, 1, "bad")), raising=False)
+    monkeypatch.setattr(sunshine_pair, "atomic_write", boom)
     result = pairer.adopt([("abcd", "pem")], "n")
     assert result["ok"] is False
     assert calls[0] == "stop" and calls[-1] == "start"
+
+
+def test_atomic_write_creates_private_file_and_leaves_no_temp(tmp_path):
+    import os
+    import stat
+    from app.core.sunshine_pair import atomic_write
+    target = tmp_path / "creds.json"
+    atomic_write(target, "secret", mode=0o600)
+    assert target.read_text() == "secret"
+    assert stat.S_IMODE(os.stat(target).st_mode) == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["creds.json"]
+
+
+def test_atomic_write_failure_keeps_original(tmp_path, monkeypatch):
+    import os
+    import pytest
+    from app.core.sunshine_pair import atomic_write
+    target = tmp_path / "state.json"
+    target.write_text("old")
+    monkeypatch.setattr(os, "replace", lambda *a: (_ for _ in ()).throw(OSError("x")))
+    with pytest.raises(OSError):
+        atomic_write(target, "new")
+    assert target.read_text() == "old"
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_settings_set_writes_atomically(tmp_path):
+    from app.core.sunshine_settings import SunshineSettings
+    conf = tmp_path / "sunshine.conf"
+    conf.write_text("# c\n")
+    import inspect
+    from app.core import sunshine_settings
+    assert "atomic_write" in inspect.getsource(sunshine_settings.SunshineSettings.set)
