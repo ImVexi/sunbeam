@@ -1267,6 +1267,15 @@ def build_engine(runner=None, controller=None):
                         names = []
                     return names or self._sun.paired_clients()
 
+                autoPair = Property(bool, lambda self: bool(
+                    self._service.pairing_settings().get("auto_pair", True)),
+                    notify=sunSettingsChanged)
+
+                @Slot(bool)
+                def setAutoPair(self, enabled):
+                    self._service.execute("pairing.auto", {"enabled": bool(enabled)}, "desktop")
+                    self.sunSettingsChanged.emit()
+
                 @Slot(result=str)
                 def clearPairingSession(self):
                     result = self._service.execute("pairing.clear", {}, "desktop")

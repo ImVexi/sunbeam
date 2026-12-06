@@ -189,6 +189,16 @@ Item {
             }
 
             FormRow {
+                label: "Auto-pair over USB and hotspot"
+                description: "Trust a Moonlight client that pairs over the cable or Sunbeam's own hotspot, no PIN. The first attempt shows a failure; tap the host again and it connects. Home Wi-Fi still needs the PIN."
+                Toggle {
+                    label: "Auto-pair over USB and hotspot"
+                    checked: controller.autoPair
+                    onToggled: function (value) { controller.setAutoPair(value) }
+                }
+            }
+
+            FormRow {
                 visible: pairingCard.request === null
                 label: "No client is asking to pair"
                 description: "Start the connection on the device; the request appears here within a second."

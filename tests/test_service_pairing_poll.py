@@ -143,3 +143,46 @@ def test_clear_force_overrides_the_guard(monkeypatch, tmp_path):
     service._pairer = _clear_pairer(True, calls)
     service._pairing_clear({"force": True})
     assert calls == ["clear"]
+
+
+def _adopt_pairer(sessions, calls, certs=(("fp-old", "OLD"), ("fp-new", "NEW"))):
+    def adopt(certificates, name):
+        calls.append([fp for fp, _ in certificates])
+        return {"ok": True, "added": [fp for fp, _ in certificates]}
+
+    return SimpleNamespace(
+        streaming=lambda: False,
+        pairings=lambda: sessions,
+        new_certificates=lambda: list(certs),
+        peers=lambda: ["10.42.1.43"],
+        adopt=adopt,
+    )
+
+
+def test_adopt_proceeds_when_pending_session_is_on_a_trusted_link(monkeypatch, tmp_path):
+    service = _service(monkeypatch, tmp_path)
+    service.trusted_link = lambda addr: "USB (usb0)" if addr.startswith("10.42.") else ""
+    calls = []
+    pairer = _adopt_pairer([{"address": "10.42.1.43", "id": "x"}], calls)
+    service._adopt_trusted_clients(pairer, True)
+    assert calls == [["fp-new"]]  # newest certificate only
+
+
+def test_adopt_skips_when_a_pending_session_is_untrusted(monkeypatch, tmp_path):
+    service = _service(monkeypatch, tmp_path)
+    service.trusted_link = lambda addr: "USB (usb0)" if addr.startswith("10.42.") else ""
+    calls = []
+    pairer = _adopt_pairer([{"address": "10.0.0.50", "id": "x"}], calls)
+    service._adopt_trusted_clients(pairer, True)
+    assert calls == []
+
+
+def test_adopt_disabled_by_switch(monkeypatch, tmp_path):
+    service = _service(monkeypatch, tmp_path)
+    service.trusted_link = lambda addr: "USB (usb0)"
+    service._save_settings = lambda: None
+    service._pairing_auto({"enabled": False})
+    assert service.pairing_settings() == {"auto_pair": False}
+    calls = []
+    service._adopt_trusted_clients(_adopt_pairer([], calls), service.pairing_settings()["auto_pair"])
+    assert calls == []
