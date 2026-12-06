@@ -423,3 +423,151 @@ def infer_indoor_only(channel: int, band: Band) -> bool:
         True if channel is INDOOR-ONLY
     """
     return band == Band.BAND_6GHZ
+
+
+# ============================================================================
+# Saved-config hygiene (B17)
+# ============================================================================
+#
+# `~/.config/sunbeam/hotspot.json` is written by the Qt panel and read back without
+# validation. Real files in the field contain `"band": "5 GHz"` with `"channel": 1`
+# (channel 1 exists only in 2.4 GHz) and `"security": "open"` for an access point that
+# serves the panel and Sunshine. NetworkManager then either refuses the profile or,
+# worse, brings up an open AP. Normalise before it is used.
+
+BAND_LABELS = {
+    Band.BAND_2GHZ: "2.4 GHz",
+    Band.BAND_5GHZ: "5 GHz",
+    Band.BAND_6GHZ: "6 GHz",
+}
+
+# Channel ranges that actually exist per band. 5 GHz starts at 32; a low channel
+# number copied from a 2.4 GHz profile is the exact inconsistency seen in the field.
+BAND_CHANNEL_RANGES = {
+    Band.BAND_2GHZ: range(1, 15),
+    Band.BAND_5GHZ: range(32, 197),
+    Band.BAND_6GHZ: range(1, 234),
+}
+
+BAND_DEFAULT_CHANNEL = {
+    Band.BAND_2GHZ: 6,
+    Band.BAND_5GHZ: 36,
+    Band.BAND_6GHZ: 5,
+}
+
+ALLOWED_WIDTHS = (20, 40, 80, 160, 320)
+
+_SECURITY_ALIASES = {
+    "open": SecurityMode.SECURITY_OPEN.value,
+    "wpa2": SecurityMode.SECURITY_WPA2.value,
+    "wpa2-psk": SecurityMode.SECURITY_WPA2.value,
+    "wpa3": SecurityMode.SECURITY_WPA3.value,
+    "wpa3-sae": SecurityMode.SECURITY_WPA3.value,
+}
+
+
+def parse_saved_band(value: object) -> Optional[Band]:
+    """Accept "5", "5GHz", "5 GHz" or a Band; return None for anything else."""
+    if isinstance(value, Band):
+        return value
+    text = str(value or "").strip().lower().replace(" ", "")
+    for band in Band:
+        if text in (band.value.lower().replace(" ", ""), band.value.split()[0].lower()):
+            return band
+    return None
+
+
+def channel_in_band(channel: int, band: Band) -> bool:
+    return channel in BAND_CHANNEL_RANGES.get(band, range(0))
+
+
+def normalise_security(value: object, *, allow_open: bool = False) -> SecurityMode:
+    """Map a saved security string to a SecurityMode, refusing open by default."""
+    text = str(value or "").strip().lower()
+    mapped = _SECURITY_ALIASES.get(text)
+    if mapped is None:
+        return SecurityMode.SECURITY_WPA3
+    mode = SecurityMode(mapped)
+    if mode is SecurityMode.SECURITY_OPEN and not allow_open:
+        return SecurityMode.SECURITY_WPA3
+    return mode
+
+
+def sanitise_saved_hotspot(
+    saved: Optional[dict],
+    *,
+    allow_open: bool = False,
+    network_security: Optional[str] = None,
+) -> Tuple[dict, List[str]]:
+    """Return a consistent hotspot.json payload plus human-readable repairs.
+
+    Band/channel pairs are corrected, widths are limited to ones a radio can use, and
+    `open` is refused unless the caller explicitly opted in. When NetworkManager's own
+    `network.json` names a security mode, that is preferred over silently downgrading.
+    """
+    data = dict(saved or {})
+    warnings: List[str] = []
+
+    band = parse_saved_band(data.get("band"))
+    if band is None:
+        band = Band.BAND_2GHZ
+        warnings.append(f"unknown band {data.get('band')!r}; using 2.4 GHz")
+
+    try:
+        channel = int(data.get("channel") or 0)
+    except (TypeError, ValueError):
+        channel = 0
+    if channel and not channel_in_band(channel, band):
+        replacement = BAND_DEFAULT_CHANNEL[band]
+        warnings.append(
+            f"channel {channel} is not valid for {BAND_LABELS[band]}; using {replacement}"
+        )
+        channel = replacement
+    if not channel:
+        channel = BAND_DEFAULT_CHANNEL[band]
+
+    try:
+        width = int(data.get("width") or 20)
+    except (TypeError, ValueError):
+        width = 20
+    if width not in ALLOWED_WIDTHS:
+        warnings.append(f"unsupported width {width} MHz; using 20 MHz")
+        width = 20
+
+    raw_security = str(data.get("security") or "").strip().lower()
+    if raw_security == "open" and not allow_open:
+        fallback = normalise_security(network_security or "wpa2", allow_open=False)
+        warnings.append("open hotspot refused; using " + fallback.value)
+        security = fallback
+    else:
+        security = normalise_security(raw_security, allow_open=allow_open)
+
+    try:
+        tx_power = int(data.get("txPower", 20))
+    except (TypeError, ValueError):
+        tx_power = 20
+
+    clean = {
+        "band": BAND_LABELS[band],
+        "channel": channel,
+        "width": width,
+        "security": security.value,
+        "txPower": tx_power,
+        "hiddenSSID": bool(data.get("hiddenSSID", False)),
+    }
+    return clean, warnings
+
+
+def reconcile_hotspot_security(hotspot: Optional[dict], network: Optional[dict]) -> dict:
+    """Merge the two saved formats so `hotspot.json` cannot contradict `network.json`.
+
+    `network.json` is the config the service actually starts the AP from; it wins on
+    security and SSID. Channel/band stay from the capability-aware hotspot file.
+    """
+    merged = dict(hotspot or {})
+    network = network or {}
+    if network.get("security"):
+        merged["security"] = network["security"]
+    if network.get("ssid"):
+        merged["ssid"] = network["ssid"]
+    return merged
