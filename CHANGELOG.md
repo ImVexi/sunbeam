@@ -78,7 +78,8 @@ UI, performance, and documentation.
   Path=/` on every pairing path, and both the cookie and the stored record expire
   after 30 days (auto-pairing included).
 - Request bodies are capped at 64 KiB (32 MiB for upload speed tests); non-JSON
-  bodies are rejected.
+  bodies are rejected. A speed test also has a 10-second wall-clock limit, one
+  concurrent transfer per paired token, and a server-wide ceiling of four.
 - The access log records the path without the query string, so bearer tokens in
   `/ws?token=...` do not reach the journal.
 - Shared access points validate the SSID and passphrase before they reach hostapd,

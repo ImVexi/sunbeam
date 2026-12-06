@@ -333,6 +333,9 @@ Set it in the systemd unit or desktop launcher to make it persistent.
 ### API
 
 All routes except pairing require `Authorization: Bearer <token>` or the cookie.
+Speed tests are rate-limited: `/api/speed/down` and `/api/speed/up` carry at most
+32 MiB, stop after 10 seconds, allow one transfer at a time per paired token, and at
+most four across the server (`429` when busy).
 
 | Method | Path | Purpose |
 |---|---|---|

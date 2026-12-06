@@ -207,6 +207,11 @@ def app_version() -> str:
 # One cached buffer per chunk size, so a speed test never allocates inside the write loop.
 SPEED_CHUNK = 64 * 1024
 SPEED_MAX_BYTES = 32 * 1024 * 1024
+# A paired device may measure the link, not occupy it: one test at a time per token,
+# a small server-wide ceiling, and a hard wall-clock cap on how long a test may run.
+SPEED_MAX_SECONDS = 10.0
+SPEED_MAX_CONCURRENT_PER_TOKEN = 1
+SPEED_MAX_CONCURRENT_TOTAL = 4
 SPEED_BUFFER = bytes((index * 37 + 11) % 256 for index in range(SPEED_CHUNK))
 
 
@@ -410,6 +415,9 @@ class RemoteServer:
         # Every failure in the current window, across peers. This is a ceiling on total
         # guessing, not a reason to invalidate a code a legitimate device is typing.
         self._pair_global_failures: list = []
+        # Speed-test leases, held only for the life of one down/up transfer.
+        self._speed_active: Dict[str, int] = {}
+        self._speed_lock = asyncio.Lock()
 
         # Service subscription
         self._service_unsubscribe = None
@@ -813,6 +821,31 @@ class RemoteServer:
 
     # -- throughput measurement ---------------------------------------------
 
+    @staticmethod
+    def _speed_key(client: dict) -> str:
+        return str(client.get("id") or client.get("token_sha256") or "")
+
+    async def _acquire_speed_slot(self, client: dict) -> bool:
+        """Take one of the token's speed-test leases, or report that none is free."""
+        key = self._speed_key(client)
+        async with self._speed_lock:
+            if sum(self._speed_active.values()) >= self.SPEED_MAX_CONCURRENT_TOTAL:
+                return False
+            used = self._speed_active.get(key, 0)
+            if used >= self.SPEED_MAX_CONCURRENT_PER_TOKEN:
+                return False
+            self._speed_active[key] = used + 1
+            return True
+
+    async def _release_speed_slot(self, client: dict) -> None:
+        key = self._speed_key(client)
+        async with self._speed_lock:
+            remaining = self._speed_active.get(key, 0) - 1
+            if remaining > 0:
+                self._speed_active[key] = remaining
+            else:
+                self._speed_active.pop(key, None)
+
     async def _handle_speed_ping(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """GET /api/speed/ping -> the smallest possible round trip.
 
@@ -827,7 +860,7 @@ class RemoteServer:
 
     async def _handle_speed_down(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """GET /api/speed/down?bytes=N -> a fixed-size body, for measuring download speed."""
-        await self._check_auth(request)
+        client = await self._check_auth(request)
         try:
             try:
                 wanted = int(request.query.get("bytes", 4_000_000))
@@ -837,23 +870,40 @@ class RemoteServer:
             wanted = 4_000_000
         wanted = max(1024, min(wanted, SPEED_MAX_BYTES))
 
+        if not await self._acquire_speed_slot(client):
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "a speed test is already running"}, status=429)
+        try:
+            return await self._stream_speed_down(request, wanted)  # type: ignore[return-value]
+        finally:
+            await self._release_speed_slot(client)
+
+    async def _stream_speed_down(self, request: aiohttp.web.Request,
+                                 wanted: int) -> aiohttp.web.StreamResponse:
+        peer = peer_address(request)
         response = aiohttp.web.StreamResponse(
             status=200,
             headers={"Content-Type": "application/octet-stream",
                      "Cache-Control": "no-store",
                      # Which address the measurement actually came from, so the client can
                      # show whether it ran over the cable or over the network.
-                     "X-Client-Address": request.remote or "",
-                     "X-Client-Link": self._describe_peer(request.remote)},
+                     "X-Client-Address": peer,
+                     "X-Client-Link": self._describe_peer(peer)},
         )
         response.content_length = wanted
         await response.prepare(request)
+        deadline = time.monotonic() + self.SPEED_MAX_SECONDS
         sent = 0
         try:
             while sent < wanted:
                 # A cancelled speed test drops the connection mid-body. Stop generating
                 # instead of filling the socket buffer until aiohttp complains.
                 if request.transport is None or request.transport.is_closing():
+                    return response
+                if time.monotonic() >= deadline:
+                    # Wall-clock cap: truncate rather than let one client hold a lease
+                    # (and the link) for as long as it keeps asking for bytes.
+                    request.transport.close()
                     return response
                 size = min(SPEED_CHUNK, wanted - sent)
                 await response.write(SPEED_BUFFER[:size])
@@ -867,19 +917,29 @@ class RemoteServer:
     async def _handle_link(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """GET /api/link -> which interface this client is actually measured over."""
         await self._check_auth(request)
-        return aiohttp.web.json_response(self.service.link_for(request.remote or ""))
+        return aiohttp.web.json_response(self.service.link_for(peer_address(request)))
 
     async def _handle_speed_up(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """POST /api/speed/up -> swallow a body, for measuring upload speed."""
-        await self._check_auth(request)
+        client = await self._check_auth(request)
+        if not await self._acquire_speed_slot(client):
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "a speed test is already running"}, status=429)
+        deadline = time.monotonic() + self.SPEED_MAX_SECONDS
         received = 0
-        async for chunk in request.content.iter_chunked(SPEED_CHUNK):
-            received += len(chunk)
-            if received > SPEED_MAX_BYTES:
-                raise aiohttp.web.HTTPRequestEntityTooLarge(
-                    max_size=SPEED_MAX_BYTES, actual_size=received)
+        try:
+            async for chunk in request.content.iter_chunked(SPEED_CHUNK):
+                if time.monotonic() >= deadline:
+                    raise aiohttp.web.HTTPRequestTimeout(
+                        text=json.dumps({"error": "speed test exceeded its time limit"}))
+                received += len(chunk)
+                if received > SPEED_MAX_BYTES:
+                    raise aiohttp.web.HTTPRequestEntityTooLarge(
+                        max_size=SPEED_MAX_BYTES, actual_size=received)
+        finally:
+            await self._release_speed_slot(client)
         return aiohttp.web.json_response(
-            {"ok": True, "bytes": received, "link": self._describe_peer(request.remote)})
+            {"ok": True, "bytes": received, "link": self._describe_peer(peer_address(request))})
 
     async def _handle_pair_code_post(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """POST /api/pair/code -> rotate pairing code (loopback or authenticated)."""
@@ -959,6 +1019,11 @@ class RemoteServer:
 
     PAIR_MAX_FAILURES = 5
     PAIR_WINDOW_SECONDS = 60.0
+
+    # Defaults live at module scope; the class copies make them overridable per server.
+    SPEED_MAX_SECONDS = SPEED_MAX_SECONDS
+    SPEED_MAX_CONCURRENT_PER_TOKEN = SPEED_MAX_CONCURRENT_PER_TOKEN
+    SPEED_MAX_CONCURRENT_TOTAL = SPEED_MAX_CONCURRENT_TOTAL
 
     def _pair_failures_for(self, peer: str) -> list:
         now = time.time()

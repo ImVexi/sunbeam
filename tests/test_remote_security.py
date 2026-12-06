@@ -460,7 +460,58 @@ async def test_bearer_scheme_is_case_insensitive(srv):
             assert r.status == 200
 
 
-# -- session lifetime and cookie attributes -----------------------------------
+# -- speed-test limits --------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_speed_test_lease_is_per_token_and_released(srv):
+    token = await _pair(srv)
+    client = srv._find_client_by_token(token)
+    assert await srv._acquire_speed_slot(client)
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/speed/down?bytes=2048"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 429
+    await srv._release_speed_slot(client)
+    assert srv._speed_active == {}
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/speed/down?bytes=2048"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 200
+            assert len(await r.read()) == 2048
+    assert srv._speed_active == {}
+
+
+@pytest.mark.asyncio
+async def test_speed_test_global_ceiling_is_enforced_and_released(srv):
+    from app.core.remote import SPEED_MAX_CONCURRENT_TOTAL
+
+    clients = [{"id": f"c{i}"} for i in range(SPEED_MAX_CONCURRENT_TOTAL)]
+    for client in clients:
+        assert await srv._acquire_speed_slot(client)
+    assert not await srv._acquire_speed_slot({"id": "one-too-many"})
+    for client in clients:
+        await srv._release_speed_slot(client)
+    assert srv._speed_active == {}
+    assert await srv._acquire_speed_slot({"id": "after"})
+
+
+@pytest.mark.asyncio
+async def test_speed_down_stops_at_the_wall_clock_limit(srv):
+    token = await _pair(srv)
+    srv.SPEED_MAX_SECONDS = 0.0
+    received = 0
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/speed/down?bytes=4000000"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 200
+            try:
+                received = len(await r.read())
+            except (aiohttp.ClientPayloadError, ConnectionResetError,
+                    aiohttp.ServerDisconnectedError):
+                received = 0
+    assert received < 4_000_000
+    assert srv._speed_active == {}
 
 
 def _session_cookie_header(response) -> str:
