@@ -49,6 +49,14 @@
         }
       });
 
+      const startSession = document.getElementById('display-start-session');
+      if (startSession) {
+        startSession.addEventListener('click', async () => {
+          startSession.disabled = true;
+          await this.sendCommand('stream.start', {});
+        });
+      }
+
       // Display target
       document.getElementById('display-target-select').addEventListener('change', e => {
         if (e.target.value) {
@@ -184,20 +192,6 @@
             document.getElementById('ipad-log').textContent = 'Could not read the device log.';
           } finally {
             ipadLog.disabled = false;
-          }
-        });
-      }
-
-      const ipadRefresh = document.getElementById('btn-ipad-refresh');
-      if (ipadRefresh) {
-        ipadRefresh.addEventListener('click', async () => {
-          ipadRefresh.disabled = true;
-          // Re-arm when the command actually returns. A timer re-enables the button
-          // while the work is still running, and the second tap sends it twice.
-          try {
-            await this.sendCommand('apple.refresh', {});
-          } finally {
-            ipadRefresh.disabled = false;
           }
         });
       }

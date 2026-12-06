@@ -21,25 +21,21 @@
       history: []
     },
 
-    async refreshSpeedAdvice() {
+    renderSpeedAdvice() {
+      // Use the snapshot the socket already delivered. The old fetch('/api/state') had
+      // no Authorization header, so it always 401ed and this line never appeared.
       const el = document.getElementById('speed-advice');
       if (!el) return;
-      try {
-        const response = await fetch('/api/state');
-        const state = await response.json();
-        const advice = state && state.speed && state.speed.advice;
-        if (!advice || !advice.bitrate_kbps) { el.hidden = true; return; }
-        el.hidden = false;
-        el.textContent = `Measured ${advice.measured_mbps} Mbps → Sunshine `
-          + `${Math.round(advice.bitrate_kbps / 1000)} Mbps at ${advice.resolution}`
-          + ` · ${advice.fps} fps (ceiling ${advice.cap_mbps} Mbps)`;
-      } catch (_) {
-        el.hidden = true;
-      }
+      const advice = this.state?.speed?.advice;
+      if (!advice || !advice.bitrate_kbps) { el.hidden = true; return; }
+      el.hidden = false;
+      el.textContent = `Measured ${advice.measured_mbps} Mbps → Sunshine `
+        + `${Math.round(advice.bitrate_kbps / 1000)} Mbps at ${advice.resolution}`
+        + ` · ${advice.fps} fps (ceiling ${advice.cap_mbps} Mbps)`;
     },
 
     initSpeedCard() {
-      this.refreshSpeedAdvice();
+      this.renderSpeedAdvice();
       this.loadSpeedHistory();
       // A returning user should see the last measurement, not an empty card. This is the
       // only place that restores it now: a cancelled test must not, because it would

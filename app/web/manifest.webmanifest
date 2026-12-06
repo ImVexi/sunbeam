@@ -1,7 +1,7 @@
 {
-  "name": "iPad Bridge",
-  "short_name": "Bridge",
-  "description": "Remote control interface for iPad Bridge desktop application",
+  "name": "Sunbeam",
+  "short_name": "Sunbeam",
+  "description": "Remote control for the Sunbeam host",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

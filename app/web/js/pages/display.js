@@ -14,15 +14,24 @@
       const mode = display.mode || 'idle';
       document.querySelectorAll('#display-mode-segmented .segmented-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.value === mode);
-        // No stream means no virtual screen to arrange; the buttons would do nothing.
+        // With no session there is no virtual screen to arrange. The buttons say why
+        // through `title` and the note, and a Start session button takes their place.
         btn.disabled = mode === 'idle';
+        btn.title = mode === 'idle'
+          ? 'Start a session first: there is no virtual screen to arrange yet.'
+          : '';
       });
+      const startBtn = document.getElementById('display-start-session');
+      if (startBtn) {
+        startBtn.hidden = mode !== 'idle';
+        startBtn.disabled = mode !== 'idle';
+      }
       const modeNotes = {
         only: 'The laptop panel switches off. The iPad is the only screen, and therefore the primary one.',
         extended: 'The laptop panel stays primary on the left, the iPad extends to its right.',
       };
       document.getElementById('display-mode-note').textContent = modeNotes[mode]
-        || 'No stream is running, so the laptop panel is on its own.';
+        || 'No session is running, so there is no virtual screen to arrange. Start one here.';
       // KDE pins the internal panel to the origin and refuses both a priority swap and a
       // negative position (verified against KWin 6), so "iPad primary, laptop beside it"
       // is not on offer. Say it once, plainly, instead of letting it look broken.

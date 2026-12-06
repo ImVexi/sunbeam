@@ -11,9 +11,13 @@
 
     wsReconnectAttempts: 0,
 
-    wsReconnectMaxAttempts: 10,
+    wsReconnectBase: 1000,
 
-    wsReconnectDelay: 1000,
+    wsReconnectCap: 10000,
+
+    wsReconnectTimer: null,
+
+    resyncing: false,
 
     state: null,
 
@@ -78,21 +82,9 @@
 
       document.getElementById('page-title').textContent = this.capitalize(page);
 
-      if (page === 'telemetry') {
-        this.startLiveRefresh();
-        this.checkForUpdates('page');
-      } else {
-        this.stopLiveRefresh();
-      }
-
-      if (page === 'network') {
-        this.startNetworkLive();
-      } else {
-        this.stopNetworkLive();
-      }
-
+      // Every page is rendered from the pushed snapshot. There is no per-page polling
+      // and no "refresh on entry": the socket is the only transport.
       if (page === 'pairing') {
-        // Fetch once on entry: the PIN and the client list are not in the state push.
         this.loadPairingPage(true);
       }
     },
@@ -119,6 +111,8 @@
 
     applyState() {
       if (!this.state) return;
+
+      this.applyUpdateState();
 
       // Apply theme
       const theme = this.state.theme?.active;
@@ -163,6 +157,7 @@
       this.loadIpadPage();
       this.loadTouchState();
       this.loadSettingsPage();
+      this.renderSpeedAdvice();
     },
 
     capitalize(str) {
@@ -183,6 +178,25 @@
       const div = document.createElement('div');
       div.textContent = text;
       return div.innerHTML;
+    },
+
+    frontendVersion: '',
+
+    updateAvailable() {
+      // The version this tab actually loaded, against the version the host is running.
+      // Equal means there is nothing to update; the button stays out of the way.
+      const backend = String(this.state?.app?.backend_version || '');
+      const loaded = String(this.frontendVersion || '');
+      return Boolean(backend && loaded && backend !== loaded);
+    },
+
+    applyUpdateState() {
+      const btn = document.getElementById('btn-reload-app');
+      if (!btn) return;
+      const available = this.updateAvailable();
+      btn.style.display = available ? '' : 'none';
+      const card = document.getElementById('app-update-card');
+      if (card) card.classList.toggle('update-available', available);
     },
 
     modeLabel(mode) {

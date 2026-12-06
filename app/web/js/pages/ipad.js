@@ -126,7 +126,7 @@
       }
 
       if (badge) { badge.textContent = 'connected'; badge.className = 'badge badge-safe'; }
-      if (note) note.textContent = data.stale ? 'Showing the last read; refreshing.' : '';
+      if (note) note.textContent = data.stale ? 'Showing the last read; it updates when the device is next read.' : '';
 
       const device = data.device || {};
       set('ipad-name', device.name);
