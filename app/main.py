@@ -997,6 +997,10 @@ def build_engine(runner=None, controller=None):
                     self._live_timer = QTimer()
                     self._live_timer.setInterval(5000)
                     self._live_timer.timeout.connect(self.telemetryChanged.emit)
+                    # Pairing requests, known clients and the privileged helper are read
+                    # from Sunshine and the profile, not from the telemetry snapshot.
+                    # Without this tick the pairing card only changed after a command.
+                    self._live_timer.timeout.connect(self.sunSettingsChanged.emit)
                     self._live_timer.start()
 
                 def _get_connections(self):
@@ -1127,8 +1131,12 @@ def build_engine(runner=None, controller=None):
                     self.lastErrorChanged.emit()
                     self.profilesChanged.emit()
                     # Refresh must also refresh what the telemetry and connections cards
-                    # read, or the button appears dead to every panel but the display one.
+                    # read, or the tick appears dead to every panel but the display one.
                     self.telemetryChanged.emit()
+                    # Pairing requests, paired clients and helper availability are bound
+                    # to this signal. It used to be emitted only by pairing commands, so
+                    # a pending request never appeared while the page was open.
+                    self.sunSettingsChanged.emit()
 
                 @Slot()
                 def refreshEnvironment(self):
@@ -1325,8 +1333,19 @@ def build_engine(runner=None, controller=None):
 
                 connectionMatrix = Property(list, lambda self: self._service.connections(),
                                             notify=telemetryChanged)
+                # The chosen client link and why, plus the transport preference list.
+                # Read from the state snapshot so the page does not probe separately.
+                networkState = Property("QVariantMap",
+                                        lambda self: self._state().get("network", {}) or {},
+                                        notify=telemetryChanged)
                 sharedHotspot = Property("QVariantMap", lambda self: self._state().get("shared_hotspot", {}),
                                          notify=telemetryChanged)
+
+                @Slot(str)
+                def setConnectionPreference(self, link):
+                    """Store which transport should win; applied at once by the service."""
+                    self._service.execute("network.prefer", {"link": link}, "desktop")
+                    self.telemetryChanged.emit()
 
                 @Slot(str, str, result=str)
                 def startSharedHotspot(self, ssid, password):

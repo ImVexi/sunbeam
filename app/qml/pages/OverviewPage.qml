@@ -26,10 +26,6 @@ Item {
                 primary: !controller.streamLive
                 onClicked: controller.streamLive ? controller.stopStream() : controller.startStream()
             }
-            AppButton {
-                text: "Refresh"
-                onClicked: controller.refresh()
-            }
         }
 
         Text {
@@ -60,7 +56,7 @@ Item {
             FormRow {
                 label: "Display mode"
                 Text {
-                    text: controller.displayMode === "only" ? "iPad only"
+                    text: controller.displayMode === "only" ? "Client only"
                         : controller.displayMode === "extended" ? "Extended"
                         : "Idle"
                     color: controller.theme.text
@@ -81,23 +77,6 @@ Item {
                     text: controller.hostAddress || "unknown"
                     color: controller.theme.textDim
                     font.pixelSize: 13
-                }
-            }
-        }
-
-        Card {
-            heading: "Connection"
-            hint: "The interface the iPad reaches this machine on."
-            FormRow {
-                label: "Interface"
-                ComboBox {
-                    implicitWidth: 280
-                    model: controller.connections.map(function (c) { return c.name || c.interface || c })
-                    onActivated: {
-                        var list = controller.connections
-                        var item = list[currentIndex]
-                        controller.selectConnection(item.interface !== undefined ? item.interface : item)
-                    }
                 }
             }
         }
