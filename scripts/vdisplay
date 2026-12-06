@@ -963,9 +963,20 @@ case "$cmd" in
             # theme swap a second time and doubled the prep time for no result.
             laid=1
         else
-            apply_layout || true
-            v="$(vname)"
-            [ -n "$v" ] && kdo "output.${v}.scale.${ui_scale}" >/dev/null 2>&1 || true
+            # A leftover output keeps the size it was created with. Reconcile normally tears
+            # it down a few seconds after the last client leaves, but a second connect inside
+            # that window used to stream the previous client's geometry: the new session's
+            # requested mode was silently ignored. Recreate when the live mode differs.
+            have="$(mode_of "$v")"
+            if [ "$T_SRC" != manual ] && [ -n "$T_W" ] && [ "$have" != "${T_W}x${T_H}" ]; then
+                VD_CANVAS_SCALE="$ui_scale" recreate "$T_W" "$T_H" "$(conf_or scale 1)" || true
+                conf_set width "$T_W"; conf_set height "$T_H"
+                laid=1
+            else
+                apply_layout || true
+                v="$(vname)"
+                [ -n "$v" ] && kdo "output.${v}.scale.${ui_scale}" >/dev/null 2>&1 || true
+            fi
         fi
         # A new session starts the orphan clock over, or a leftover timestamp from the
         # previous teardown makes the first check believe the wait already elapsed.
