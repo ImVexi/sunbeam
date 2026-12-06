@@ -63,7 +63,9 @@ UI, performance, and documentation.
   closes the DNS-rebinding path to the local API.
 - Pairing codes are six digits, valid for ten minutes, rotated on use, and rate
   limited per peer and globally. Tokens are stored as SHA-256 hashes; the registry is
-  written atomically with mode 0600.
+  written atomically with mode 0600. Session cookies are `HttpOnly; SameSite=Strict;
+  Path=/` on every pairing path, and both the cookie and the stored record expire
+  after 30 days (auto-pairing included).
 - Request bodies are capped at 64 KiB (32 MiB for upload speed tests); non-JSON
   bodies are rejected.
 - The access log records the path without the query string, so bearer tokens in

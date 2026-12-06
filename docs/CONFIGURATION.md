@@ -308,7 +308,11 @@ Authentication:
 - On a link Sunbeam owns — USB tether, direct Ethernet, or its own hotspot — the panel
   may pair automatically (`auto_pair` in `settings.json`, default on).
 - The browser receives a token and stores it as the `ib_session` cookie; the server
-  stores only `sha256(token)`.
+  stores only `sha256(token)`. The cookie is `HttpOnly; SameSite=Strict; Path=/` and
+  expires after 30 days, and the server enforces the same 30-day absolute lifetime on
+  the stored record (code pairing and auto-pairing alike), so a copied token cannot
+  outlive its window. The panel is HTTP-only, so the cookie is not marked `Secure`;
+  use `SUNBEAM_ALLOWED_HOSTS`/an SSH tunnel rather than expecting TLS.
 
 Requests are rejected with 403 when the `Host` header is not an IP literal,
 `localhost`, the machine's hostname, the mDNS name, or an entry in

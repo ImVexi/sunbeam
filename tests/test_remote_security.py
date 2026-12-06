@@ -368,3 +368,69 @@ async def test_bearer_scheme_is_case_insensitive(srv):
                          headers={"Authorization": "bearer " + token}) as r:
             assert r.status == 200
 
+
+# -- session lifetime and cookie attributes -----------------------------------
+
+
+def _session_cookie_header(response) -> str:
+    headers = [h for h in response.headers.getall("Set-Cookie", [])
+               if h.startswith("ib_session=")]
+    assert headers, "no session cookie was set"
+    return headers[0].lower()
+
+
+@pytest.mark.asyncio
+async def test_code_pair_cookie_attributes_and_lifetime(srv):
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": srv.pairing_code, "name": "t"}) as r:
+            assert r.status == 200
+            cookie = _session_cookie_header(r)
+    assert "httponly" in cookie
+    assert "samesite=strict" in cookie
+    assert "path=/" in cookie
+    assert "max-age=2592000" in cookie
+    client = srv._clients[-1]
+    assert client["expires_at"] == pytest.approx(time.time() + 30 * 86400, abs=60)
+
+
+@pytest.mark.asyncio
+async def test_auto_pair_cookie_has_the_same_attributes_and_30_day_cap(srv, monkeypatch):
+    monkeypatch.setattr(srv.service, "trusted_link", lambda _address: "USB")
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair/auto"), json={"name": "cable"}) as r:
+            assert r.status == 200
+            cookie = _session_cookie_header(r)
+            body = await r.json()
+    assert "httponly" in cookie
+    assert "samesite=strict" in cookie
+    assert "path=/" in cookie
+    assert "max-age=2592000" in cookie
+    assert srv._find_client_by_token(body["token"]) is not None
+
+
+@pytest.mark.asyncio
+async def test_expired_token_is_refused_even_if_the_cookie_is_still_sent(srv):
+    token = await _pair(srv)
+    client = srv._find_client_by_token(token)
+    client["expires_at"] = time.time() - 1
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/commands"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 401
+
+
+@pytest.mark.asyncio
+async def test_expired_records_are_pruned_when_the_registry_loads(srv):
+    now = time.time()
+    srv._clients = [
+        {"id": "old", "name": "old", "token_sha256": "x",
+         "created_at": now - 40 * 86400, "last_seen": now, "expires_at": now - 86400},
+        {"id": "live", "name": "live", "token_sha256": "y",
+         "created_at": now, "last_seen": now, "expires_at": now + 86400},
+    ]
+    srv._save_clients()
+    srv._load_clients()
+    assert [c["id"] for c in srv._clients] == ["live"]
+
+

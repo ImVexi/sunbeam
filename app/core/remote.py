@@ -63,6 +63,9 @@ AUTO_HOSTS = frozenset({"", "auto", "link", "links", "0.0.0.0", "::"})
 # The browser's session cookie. It must be looked up by name through the parsed
 # cookie jar: a substring search also matches `not_ib_session` and truncates values.
 SESSION_COOKIE = "ib_session"
+# Absolute lifetime of a paired token, enforced in the client registry as well as in
+# the cookie. Auto-pair links are convenient, not permanent: the same 30 days applies.
+SESSION_MAX_AGE = 30 * 86400
 
 
 def session_token(request) -> str:
@@ -409,14 +412,40 @@ class RemoteServer:
         self._write_private_json(self._remote_config_path, cfg)
 
     def _load_clients(self) -> None:
-        """Load client registry."""
+        """Load client registry, dropping tokens whose absolute lifetime has passed."""
         self._clients: List[dict] = []
         try:
             with open(self._clients_path, "r") as f:
                 loaded = json.load(f)
                 self._clients = loaded if isinstance(loaded, list) else []
         except (OSError, json.JSONDecodeError):
-            pass
+            return
+        kept = [client for client in self._clients if not self._client_expired(client)]
+        if len(kept) != len(self._clients):
+            self._clients = kept
+            self._save_clients()
+
+    @staticmethod
+    def _client_expires_at(client: dict) -> float:
+        """Absolute expiry of a client record.
+
+        Records written before expiry existed have no `expires_at`; they are given the
+        same 30 days from creation, so an old long-lived token cannot outlive the rule.
+        """
+        value = client.get("expires_at")
+        if value is None:
+            try:
+                created = float(client.get("created_at") or 0)
+            except (TypeError, ValueError):
+                created = 0.0
+            return created + SESSION_MAX_AGE if created else 0.0
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _client_expired(self, client: dict, now: Optional[float] = None) -> bool:
+        return self._client_expires_at(client) <= (now if now is not None else time.time())
 
     def _save_clients(self) -> None:
         """Persist client registry."""
@@ -449,6 +478,23 @@ class RemoteServer:
 
     # -- pairing code management -------------------------------------------------
 
+    def _set_session_cookie(self, response, token: str, max_age: int = SESSION_MAX_AGE) -> None:
+        """Set the one session cookie with attributes identical on every path.
+
+        The panel is plain HTTP, so the cookie cannot carry `Secure`; everything else
+        (HttpOnly, SameSite=Strict, Path=/, a 30-day cap) applies to code pairing and
+        auto-pairing alike.
+        """
+        response.set_cookie(
+            SESSION_COOKIE,
+            token,
+            max_age=max_age,
+            path="/",
+            httponly=True,
+            secure=False,  # TODO: set to True in production with HTTPS
+            samesite="Strict",
+        )
+
     def _rotate_pairing_code(self) -> None:
         """Generate a new 6-digit pairing code, valid for 10 minutes."""
         # A guessable code defeats the point of pairing; use the system CSPRNG.
@@ -478,11 +524,14 @@ class RemoteServer:
         return hashlib.sha256(token.encode()).hexdigest()
 
     def _find_client_by_token(self, token: str) -> Optional[dict]:
-        """Find a client by token (constant-time comparison)."""
+        """Find a live client by token (constant-time comparison)."""
         token_hash = self._hash_token(token)
+        now = time.time()
         for client in self._clients:
             # Use constant-time comparison
             if hmac.compare_digest(client.get("token_sha256", ""), token_hash):
+                if self._client_expired(client, now):
+                    return None
                 return client
         return None
 
@@ -667,7 +716,11 @@ class RemoteServer:
         max_age = float(data.get("max_age", 86400))
         cutoff = time.time() - max_age
         before = len(self._clients)
-        self._clients = [c for c in self._clients if (c.get("last_seen") or 0) >= cutoff]
+        now = time.time()
+        self._clients = [
+            c for c in self._clients
+            if not self._client_expired(c, now) and (c.get("last_seen") or 0) >= cutoff
+        ]
         self._save_clients()
         return aiohttp.web.json_response(
             {"ok": True, "removed": before - len(self._clients), "remaining": len(self._clients)}
@@ -836,12 +889,14 @@ class RemoteServer:
 
         token = secrets.token_hex(32)
         client_id = secrets.token_hex(8)
+        now = time.time()
         client = {
             "id": client_id,
             "name": name[:40],
             "token_sha256": self._hash_token(token),
-            "created_at": time.time(),
-            "last_seen": time.time(),
+            "created_at": now,
+            "last_seen": now,
+            "expires_at": now + SESSION_MAX_AGE,
             "auto_pair": True,
             "link": link,
         }
@@ -852,7 +907,7 @@ class RemoteServer:
             {"ok": True, "token": token, "link": link,
              "client": {"id": client_id, "name": client["name"]}}
         )
-        response.set_cookie("ib_session", token, httponly=True, samesite="Strict", max_age=31536000)
+        self._set_session_cookie(response, token)
         return response
 
     # A panel left open for days on a phone will go to sleep without closing its
@@ -920,12 +975,14 @@ class RemoteServer:
 
         # Create client record
         client_id = secrets.token_hex(8)  # 16 hex chars
+        now = time.time()
         client = {
             "id": client_id,
             "name": name,
             "token_sha256": token_hash,
-            "created_at": time.time(),
-            "last_seen": time.time(),
+            "created_at": now,
+            "last_seen": now,
+            "expires_at": now + SESSION_MAX_AGE,
         }
         self._clients.append(client)
         self._save_clients()
@@ -945,14 +1002,7 @@ class RemoteServer:
                 },
             }
         )
-        response.set_cookie(
-            "ib_session",
-            token,
-            max_age=86400 * 30,  # 30 days
-            httponly=True,
-            secure=False,  # TODO: set to True in production with HTTPS
-            samesite="Lax",
-        )
+        self._set_session_cookie(response, token)
         return response
 
     async def _handle_ws(self, request: aiohttp.web.Request) -> aiohttp.web.WebSocketResponse:
