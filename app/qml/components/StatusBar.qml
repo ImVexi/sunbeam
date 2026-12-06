@@ -43,7 +43,7 @@ Rectangle {
         }
         Text { text: "·"; color: controller.theme.textFaint; font.pixelSize: 11 }
         Text {
-            text: (controller.displayMode === "only" ? "iPad only"
+            text: (controller.displayMode === "only" ? "Client only"
                  : controller.displayMode === "extended" ? "Extended" : "Idle")
                   + " · " + (controller.resolution || "auto")
             color: controller.theme.textDim

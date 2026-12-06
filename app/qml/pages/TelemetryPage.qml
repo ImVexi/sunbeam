@@ -25,10 +25,6 @@ Item {
                 text: "Export CSV"
                 onClicked: controller.exportTelemetry()
             }
-            AppButton {
-                text: "Refresh"
-                onClicked: controller.refresh()
-            }
         }
 
         Card {
@@ -38,8 +34,8 @@ Item {
                 Segmented {
                     value: controller.telemetryTarget
                     options: [
-                        { key: "laptop", label: "Laptop" },
-                        { key: "ipad", label: "iPad" },
+                        { key: "laptop", label: "Host" },
+                        { key: "ipad", label: "Client" },
                         { key: "both", label: "Both" }
                     ]
                     onPicked: controller.setTelemetryTarget(value)

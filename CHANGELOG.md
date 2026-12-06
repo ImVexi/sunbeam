@@ -82,6 +82,17 @@ UI, performance, and documentation.
   Sunshine drop-in.
 - CI runs on `host-app` for Python 3.10–3.13 and installs dependencies from
   `pyproject.toml`.
+- The desktop interface is live by push instead of by a Refresh button: the four page
+  headers and the General settings copy are gone, and the five-second tick now also
+  notifies the pairing card, known Clients, and the privileged-helper badge.
+- The Network page shows the active Client link as a read-only badge with the
+  system's reason; choosing a transport is a separate **Connection priority**
+  preference (`network.prefer`), so status no longer looks like a selector.
+- Three inert profile switches (`large_targets`, `shaded_corners`,
+  `floating_button`) are no longer offered in QML; nothing read them at runtime.
+- QML wording follows `docs/GLOSSARY.md`: *Host*, *Client*, *pairing code*, *web
+  panel*, *Client only*. The Sunshine field controls, Settings category rows, and
+  pairing-code field are at least 44 px tall.
 
 ### Fixed
 
@@ -113,6 +124,9 @@ UI, performance, and documentation.
   feature and the package to install.
 - Network path selection could flap between transports; it now requires the
   alternative to stay healthy before switching.
+- A pending Moonlight pairing request never appeared on the QML Pairing page until an
+  unrelated command ran: `refresh()` never emitted `sunSettingsChanged`, which the
+  requests, Clients, and helper badge were bound to.
 
 ### Removed
 

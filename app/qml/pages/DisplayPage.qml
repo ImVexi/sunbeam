@@ -20,18 +20,18 @@ Item {
         PageHeader {
             Layout.fillWidth: true
             title: "Display"
-            subtitle: "Choose what the iPad sees, and how the desktop is arranged."
+            subtitle: "Choose what the Client sees, and how the Host desktop is arranged."
         }
 
         Card {
             heading: "Mode"
-            hint: "iPad only switches the laptop panel off and streams a virtual display. Extended keeps the laptop in use and adds the iPad beside it."
+            hint: "Client only switches the Host panel off and streams a virtual display. Extended keeps the Host in use and adds the Client beside it."
             FormRow {
                 label: "Mode"
                 Segmented {
                     value: controller.displayMode
                     options: [
-                        { key: "only", label: "iPad only" },
+                        { key: "only", label: "Client only" },
                         { key: "extended", label: "Extended" },
                         { key: "idle", label: "Idle" }
                     ]
@@ -70,7 +70,7 @@ Item {
             }
             FormRow {
                 label: "Resolution"
-                description: "Match this device hands sizing to the client."
+                description: "Match this Client lets the Client choose its own size."
                 ComboBox {
                     implicitWidth: 220
                     model: controller.resolutions
@@ -89,7 +89,7 @@ Item {
             FormRow {
                 label: "Profile"
                 Text {
-                    text: controller.profileDisplayName || "Unknown device"
+                    text: controller.profileDisplayName || "Unknown Client"
                     color: controller.theme.text
                     font.pixelSize: 13
                 }

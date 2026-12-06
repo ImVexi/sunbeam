@@ -39,7 +39,7 @@ Rectangle {
                 { label: "Overview",  section: "Operate" },
                 { label: "Display",   section: "" },
                 { label: "Streaming", section: "" },
-                { label: "Pairing",   section: "Devices" },
+                { label: "Pairing",   section: "Clients" },
                 { label: "Input",     section: "" },
                 { label: "Network",   section: "System" },
                 { label: "Telemetry", section: "" }
