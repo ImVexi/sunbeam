@@ -11,6 +11,7 @@ UI, performance, and documentation.
 
 ### Added
 
+- Optional client for the Sunshine fork's event socket (`app/core/sunshine_events.py`): session state from events with automatic fallback to inference; `state()["stream"]["source"]` reports `events` or `inferred`; settings `sunshine_events` (`auto|off`) and `sunshine_events_socket`.
 - **Virtual display helper.** `scripts/vdisplay` creates and removes the KWin
   `Virtual-Monitor` output, applies position/scale/priority, saves the chosen size,
   and installs a guard timer plus a Sunshine `ExecStopPost` drop-in.
