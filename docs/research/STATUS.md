@@ -9,11 +9,14 @@ Working tree: `/root/projects/sunbeam-overnight` (fresh clone; older trees in /r
 - Sunbeam deployed at ~/.local/share/sunbeam/src, user units: sunbeam, sunshine, krfb-virtualmonitor, vd-position, sunbeam-guard.timer.
 
 ## Phases
-- [ ] Wave 1 (parallel): P1+P2 env/code audit; P5+5B web research; Sunshine source study (6A/6C/workarounds); P6B UI audit; P3/P4 measurement (read-only, non-disruptive)
-- [ ] ROADMAP.md
-- [ ] Build wave: top items on feature branches off this branch
-- [ ] MORNING-REPORT.md
+- [x] Wave 1 (parallel): P1+P2 env/code audit; P5+5B web research; Sunshine source study (6A/6C/workarounds); P6B UI audit; P3/P4 measurement (read-only, non-disruptive)
+- [x] ROADMAP.md
+- [x] Build wave: top items on feature branches off this branch
+- [x] MORNING-REPORT.md
 
 ## Safety
 - No push, no PRs, no solo mode, no display-priv, no ufw/network changes on the laptop, no sudo password use.
 - Laptop measurements are read-only and nice'd; the live Sunshine/Sunbeam units are not restarted.
+
+## Result
+Run finished; see MORNING-REPORT.md. Integration HEAD tested 1308 passed. Staged on laptop at ~/.local/share/sunbeam/staged-overnight-b3a44b5 (not activated).
