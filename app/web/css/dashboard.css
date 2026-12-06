@@ -339,6 +339,10 @@
 /* One small frame per second; the badge is the visible "a preview is being
  * watched" signal and is driven by the server's snapshot, not by this tab. */
 
+.dash-preview-badge[hidden] {
+  display: none;
+}
+
 .dash-preview-badge {
   display: inline-flex;
   align-items: center;

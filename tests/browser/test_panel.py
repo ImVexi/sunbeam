@@ -564,6 +564,8 @@ def test_preview_stays_off_when_the_host_disables_it(browser, panel):
         page.locator("#dash-preview").click(force=True)
         page.wait_for_timeout(1200)
         assert not page.locator("#dash-preview-card").is_visible()
+        assert not page.locator("#dash-preview-on").is_visible(), \
+            "no preview is being watched, so the badge must be gone"
         assert "Off on this host" in page.locator("#dash-preview-note").inner_text()
         probe.assert_clean("preview disabled")
 
