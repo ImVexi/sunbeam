@@ -158,6 +158,7 @@
       this.loadTouchState();
       this.loadSettingsPage();
       this.renderSpeedAdvice();
+      this.renderDashboard();
     },
 
     capitalize(str) {
