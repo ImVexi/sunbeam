@@ -9,6 +9,18 @@ All notable changes to this project are documented here. The format follows
 Consolidates the audit work: cleanup, CI, security, display recovery, networking,
 UI, performance, and documentation.
 
+### Fixed (service/core audit, P2)
+
+- B06: `sunbeam-guard.timer` now runs 30 s after the previous run finishes (was every 5 s); tracked in `packaging/systemd/`.
+- B10: the credential check uses read-only `GET /api/clients/list` instead of submitting PIN `0000`.
+- B11: `clear_sessions()` refuses to restart Sunshine while any client holds a control connection.
+- B12: single-instance `flock` (`app/core/instance_lock.py`); only the owner runs the pairing, touch and vdisplay loops.
+- B15: Sunshine state, conf and web credentials are written atomically (temp file + `os.replace`, 0600 at creation).
+- B16: `adopt()` restarts Sunshine after any write failure, not only `OSError`.
+- B29: `restart_sunshine()` checks the result, refuses mid-stream, honours `SUNBEAM_SUNSHINE_UNIT`.
+- B30: log-derived PIN/client names are cached by inode/size/mtime and read incrementally.
+- B35: `ss` matching uses the exact local port only.
+
 ### Added
 
 - Optional client for the Sunshine fork's event socket (`app/core/sunshine_events.py`): session state from events with automatic fallback to inference; `state()["stream"]["source"]` reports `events` or `inferred`; settings `sunshine_events` (`auto|off`) and `sunshine_events_socket`.
