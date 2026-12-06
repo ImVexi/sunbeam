@@ -1241,9 +1241,21 @@ class RemoteServer:
         return client
 
     def _is_loopback(self, request: aiohttp.web.Request) -> bool:
-        """Check if request is from loopback."""
-        peer = request.remote
-        return peer in ("127.0.0.1", "localhost", "::1")
+        """True only when the TCP peer itself is a loopback address.
+
+        `request.remote` (and any forwarding header) is not evidence: a local process,
+        another user, or a proxy can claim anything there. The transport's peername is
+        the address the kernel accepted the connection from.
+        """
+        transport = getattr(request, "transport", None)
+        peer = transport.get_extra_info("peername") if transport is not None else None
+        if not peer:
+            return False
+        try:
+            address = str(peer[0]).split("%", 1)[0]
+            return ipaddress.ip_address(address).is_loopback
+        except (IndexError, TypeError, ValueError):
+            return False
 
     # -- service event handling --------------------------------------------------
 

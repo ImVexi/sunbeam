@@ -66,6 +66,9 @@ UI, performance, and documentation.
   closes the DNS-rebinding path to the local API. The Host allow-list accepts only
   `localhost`/`localhost.localdomain`, the configured `.local` name, and IP addresses
   actually assigned to a Sunbeam-owned interface; arbitrary IP literals are refused.
+- Loopback-only routes (`/api/pair/code`) decide from the TCP peer address
+  (`transport.peername`), not `request.remote` or a forwarding header, so a local
+  process cannot borrow the browser's apparent address.
 - Pairing codes are six digits, valid for ten minutes, rotated on use, and rate
   limited per peer and globally. Tokens are stored as SHA-256 hashes; the registry is
   written atomically with mode 0600. Session cookies are `HttpOnly; SameSite=Strict;

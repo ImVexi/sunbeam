@@ -134,6 +134,32 @@ def test_bare_hostname_is_not_a_trusted_name(monkeypatch):
     assert not remote_mod._host_allowed(socket.gethostname(), {"127.0.0.1"})
 
 
+# -- loopback detection -------------------------------------------------------
+
+
+class _PeerTransport:
+    def __init__(self, peer):
+        self.peer = peer
+
+    def get_extra_info(self, name):
+        return self.peer if name == "peername" else None
+
+
+def _fake_request(remote, peer=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(remote=remote,
+                           transport=_PeerTransport(peer) if peer is not None else None,
+                           headers={})
+
+
+def test_is_loopback_uses_the_socket_peer_not_the_claimed_address(srv):
+    assert srv._is_loopback(_fake_request("10.42.0.5", ("127.0.0.1", 5000)))
+    assert not srv._is_loopback(_fake_request("127.0.0.1", ("10.42.0.5", 5000)))
+    assert srv._is_loopback(_fake_request("10.0.0.9", ("::1", 5000, 0, 0)))
+    assert not srv._is_loopback(_fake_request("127.0.0.1", None))
+
+
 @pytest.mark.asyncio
 async def test_cross_origin_post_is_rejected(srv):
     async with aiohttp.ClientSession() as s:
