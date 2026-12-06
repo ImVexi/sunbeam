@@ -203,3 +203,34 @@ def test_settings_set_writes_atomically(tmp_path):
     import inspect
     from app.core import sunshine_settings
     assert "atomic_write" in inspect.getsource(sunshine_settings.SunshineSettings.set)
+
+
+def _ss(monkeypatch, out):
+    import subprocess
+    monkeypatch.setattr(subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(stdout=out, returncode=0))
+
+
+def test_local_port_is_exact():
+    from app.core.sunshine_pair import local_port
+    assert local_port("10.0.0.1:47989") == 47989
+    assert local_port("[::1]:47989") == 47989
+    assert local_port("10.0.0.1:147989") == 147989
+    assert local_port("*") is None
+
+
+def test_client_attached_ignores_foreign_peer_port(monkeypatch):
+    pairer = SunshinePairing()
+    # outbound connection from another app whose ephemeral port is 47989
+    _ss(monkeypatch, "0 0 10.0.0.9:51000 1.2.3.4:47989\n")
+    assert pairer.client_attached() == (False, [])
+    _ss(monkeypatch, "0 0 10.0.0.9:47989 10.0.0.35:50000\n")
+    assert pairer.client_attached() == (True, ["10.0.0.35:50000"])
+
+
+def test_streaming_only_counts_local_video_ports(monkeypatch):
+    pairer = SunshinePairing()
+    _ss(monkeypatch, "0 0 10.0.0.9:40000 10.0.0.35:47998\n")
+    assert pairer.streaming() is False
+    _ss(monkeypatch, "0 0 10.0.0.9:47998 10.0.0.35:40000\n")
+    assert pairer.streaming() is True

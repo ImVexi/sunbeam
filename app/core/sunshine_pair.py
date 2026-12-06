@@ -28,6 +28,13 @@ PEM_RE = re.compile(r"-----BEGIN CERTIFICATE-----\n(.*?)\n-----END CERTIFICATE--
 PORTS = ("47984", "47989")
 
 
+def local_port(address: str) -> Optional[int]:
+    """Port of an ``ss`` endpoint such as ``10.0.0.1:47989``, ``[::1]:47989`` or
+    ``*:47989``. Exact integer, so ``...:147989`` never matches."""
+    _, _, port = address.rpartition(":")
+    return int(port) if port.isdigit() else None
+
+
 def atomic_write(path: Path, text: str, mode: Optional[int] = None) -> None:
     """Write via a temp file in the same directory and os.replace, so a crash never
     leaves a truncated file. With ``mode`` the file is created with those permissions
@@ -320,7 +327,7 @@ class SunshinePairing:
             if len(parts) < 4:
                 continue
             local, remote = parts[2], parts[3]
-            if not any(local.endswith(":" + port) for port in PORTS):
+            if local_port(local) not in {int(p) for p in PORTS}:
                 continue
             address = remote.rsplit(":", 1)[0].strip("[]")
             if address and address not in found:
@@ -342,7 +349,9 @@ class SunshinePairing:
             parts = line.split()
             if len(parts) < 4:
                 continue
-            if any(parts[i].endswith(":" + port) for i in (2, 3) for port in self.VIDEO_PORTS):
+            # Only our own (listening) side: a peer's ephemeral port landing in the
+            # range is somebody else's traffic.
+            if local_port(parts[2]) in {int(p) for p in self.VIDEO_PORTS}:
                 return True
         return False
 
@@ -364,11 +373,9 @@ class SunshinePairing:
             parts = line.split()
             if len(parts) < 4:
                 continue
-            for index in (2, 3):
-                if any(parts[index].endswith(":" + port) for port in self.CONTROL_PORTS):
-                    peer = parts[3] if index == 2 else parts[2]
-                    if peer not in peers:
-                        peers.append(peer)
+            if local_port(parts[2]) in {int(p) for p in self.CONTROL_PORTS}:
+                if parts[3] not in peers:
+                    peers.append(parts[3])
         return bool(peers), peers
 
     def approve_if_trusted(self, trusted: Callable[[str], str], auto: bool = True,
