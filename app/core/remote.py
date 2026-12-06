@@ -31,18 +31,119 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import mimetypes
 import os
 import re
 import secrets
+import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 import aiohttp.web
+
+
+# Sunbeam's client links only ever live on these subnets. The list is duplicated here as a
+# last-resort fallback; AppService.CLIENT_SUBNETS is the source of truth and is used when
+# importable, so changing it there changes the bind set too.
+DEFAULT_CLIENT_SUBNETS = ("10.42.0.0/24", "10.42.1.0/24")
+LOOPBACK_HOST = "127.0.0.1"
+# Explicit opt-in to the old all-interfaces bind. "0.0.0.0" is deliberately NOT in this
+# set: existing remote.json files (and older callers) contain it, and honouring it would
+# keep the panel exposed on the home LAN after the upgrade. "all" is the documented way
+# back.
+WILDCARD_HOSTS = frozenset({"all", "any", "*"})
+AUTO_HOSTS = frozenset({"", "auto", "link", "links", "0.0.0.0", "::"})
+
+
+def client_link_subnets() -> tuple:
+    """Sunbeam-owned client subnets as IPv4Network objects."""
+    values = DEFAULT_CLIENT_SUBNETS
+    try:
+        from app.core.service import AppService
+
+        values = tuple(str(net) for net in AppService.CLIENT_SUBNETS) or values
+    except Exception:  # noqa: BLE001 - importing the service must never stop the panel
+        pass
+    parsed = []
+    for value in values:
+        try:
+            parsed.append(ipaddress.ip_network(value, strict=False))
+        except ValueError:
+            continue
+    if not parsed:
+        return tuple(ipaddress.ip_network(value) for value in DEFAULT_CLIENT_SUBNETS)
+    return tuple(parsed)
+
+
+def parse_ipv4_addresses(output: str) -> List[str]:
+    """Addresses from `ip -o -4 addr show` output, in order, without duplicates."""
+    addresses: List[str] = []
+    for match in re.finditer(r"\binet\s+(\d{1,3}(?:\.\d{1,3}){3})", output or ""):
+        address = match.group(1)
+        try:
+            ipaddress.IPv4Address(address)
+        except ValueError:
+            continue
+        if address not in addresses:
+            addresses.append(address)
+    return addresses
+
+
+def local_ipv4_addresses() -> List[str]:
+    """Every IPv4 address on this machine; used to find client-link bind addresses."""
+    try:
+        result = subprocess.run(
+            ["ip", "-o", "-4", "addr", "show"], capture_output=True, text=True, timeout=5,
+        )
+        if result.returncode == 0:
+            addresses = parse_ipv4_addresses(result.stdout)
+            if addresses:
+                return addresses
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
+        pass
+    addresses = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            address = info[4][0]
+            if address not in addresses:
+                addresses.append(address)
+    except OSError:
+        pass
+    return addresses
+
+
+def is_client_link_address(address: str) -> bool:
+    """True when `address` belongs to a subnet Sunbeam itself hands to a client."""
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return any(parsed in subnet for subnet in client_link_subnets())
+
+
+def bind_hosts(host: str, addresses: Optional[List[str]] = None) -> List[str]:
+    """Addresses to listen on for a configured `host` value.
+
+    ``auto`` (the default) is loopback plus the addresses of Sunbeam's own client links.
+    ``all`` restores the historical all-interfaces bind, and any other value is used
+    verbatim as a single address.
+    """
+    value = (host or "").strip().lower()
+    if value in WILDCARD_HOSTS:
+        return ["0.0.0.0"]
+    if value in AUTO_HOSTS:
+        hosts = [LOOPBACK_HOST]
+        for address in addresses if addresses is not None else local_ipv4_addresses():
+            if is_client_link_address(address) and address not in hosts:
+                hosts.append(address)
+        return hosts
+    return [host]
 
 
 def app_version() -> str:
@@ -188,7 +289,7 @@ class RemoteServer:
     def __init__(
         self,
         service,
-        host: str = "0.0.0.0",
+        host: str = "auto",
         port: int = 8787,
         config_dir: str | None = None,
         web_root: str | None = None,
@@ -197,7 +298,10 @@ class RemoteServer:
 
         Args:
             service: AppService instance providing state and execution.
-            host: Bind address (default: 0.0.0.0).
+            host: Bind selection. ``auto`` (default) listens on loopback and on the
+                  addresses of Sunbeam's own client links, following links that appear
+                  later. ``all`` listens on every interface; any other value is a single
+                  address. A legacy ``0.0.0.0`` is treated as ``auto``.
             port: Bind port (default: 8787).
             config_dir: Directory for remote.json and remote-clients.json
                         (default: ~/.config/sunbeam).
@@ -257,6 +361,8 @@ class RemoteServer:
         self._app = None
         self._runner = None
         self._site = None
+        self._sites: Dict[str, aiohttp.web.TCPSite] = {}
+        self._bind_task: Optional[asyncio.Task] = None
 
     # -- config management -------------------------------------------------------
 
@@ -1207,6 +1313,53 @@ class RemoteServer:
 
     # -- lifecycle ---------------------------------------------------------------
 
+    BIND_POLL_SECONDS = 2.0
+
+    def _wants_auto_bind(self) -> bool:
+        return (self.host or "").strip().lower() in AUTO_HOSTS
+
+    async def _bind_one(self, host: str) -> None:
+        """Open one listening socket; the runner accepts all of them."""
+        if host in self._sites or self._runner is None:
+            return
+        site = aiohttp.web.TCPSite(self._runner, host, self.port)
+        await site.start()
+        self._sites[host] = site
+        if self._site is None:
+            self._site = site
+
+    async def refresh_bind_sites(self) -> List[str]:
+        """Add a socket for any client link that appeared since the last check.
+
+        Binding only the addresses that exist at start would make the panel
+        unreachable for a tablet plugged in afterwards. Sockets are never removed:
+        when an interface disappears its address disappears with it, and keeping the
+        socket lets the same address work again without a rebind race.
+        """
+        added: List[str] = []
+        if not self._wants_auto_bind() or self._runner is None:
+            return added
+        for host in bind_hosts(self.host):
+            if host in self._sites:
+                continue
+            try:
+                await self._bind_one(host)
+            except OSError as exc:
+                # The address can vanish between enumeration and bind; the next poll
+                # tries again.
+                logging.getLogger("sunbeam.remote").debug("bind %s: %s", host, exc)
+                continue
+            added.append(host)
+        return added
+
+    async def _bind_watch_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.BIND_POLL_SECONDS)
+            try:
+                await self.refresh_bind_sites()
+            except Exception:  # noqa: BLE001 - a watcher must outlive one bad poll
+                pass
+
     async def start(self) -> None:
         """Start the server."""
         if self._runner is not None:
@@ -1267,8 +1420,23 @@ class RemoteServer:
 
         self._runner = aiohttp.web.AppRunner(self._app)
         await self._runner.setup()
-        self._site = aiohttp.web.TCPSite(self._runner, self.host, self.port)
-        await self._site.start()
+
+        bind_error: Optional[OSError] = None
+        for host in bind_hosts(self.host):
+            try:
+                await self._bind_one(host)
+            except OSError as exc:
+                bind_error = exc
+                logging.getLogger("sunbeam.remote").warning("bind %s:%s failed: %s",
+                                                            host, self.port, exc)
+        if not self._sites:
+            await self._runner.cleanup()
+            self._runner = None
+            raise bind_error or OSError(f"could not bind any address on port {self.port}")
+
+        # A tablet plugged in after start gets its address bound without a restart.
+        if self._wants_auto_bind() and (self._bind_task is None or self._bind_task.done()):
+            self._bind_task = asyncio.create_task(self._bind_watch_loop())
 
         # One change detector for the whole server, not one per socket.
         if self._push_task is None or self._push_task.done():
@@ -1300,9 +1468,22 @@ class RemoteServer:
             self._service_unsubscribe = None
 
         # Stop server
-        if self._site:
-            await self._site.stop()
-            self._site = None
+        if self._bind_task is not None:
+            self._bind_task.cancel()
+            try:
+                await self._bind_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001 - stopping must not raise
+                pass
+            self._bind_task = None
+        for site in list(self._sites.values()):
+            try:
+                await site.stop()
+            except Exception:  # noqa: BLE001
+                pass
+        self._sites.clear()
+        self._site = None
         if self._runner:
             await self._runner.cleanup()
             self._runner = None

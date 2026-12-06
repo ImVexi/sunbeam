@@ -94,10 +94,23 @@ Managed by the app.
 Web panel bind settings. Created on first start.
 
 ```json
-{"enabled": true, "host": "0.0.0.0", "port": 8787}
+{"enabled": true, "host": "auto", "port": 8787}
 ```
 
-Changing `host` or `port` takes effect on the next start.
+`host` accepts:
+
+| Value | Meaning |
+|---|---|
+| `auto` (default) | listen on `127.0.0.1` and on every address in Sunbeam's client subnets (`10.42.0.0/24`, `10.42.1.0/24`, read from `AppService.CLIENT_SUBNETS`). A link plugged in after the panel started is picked up within a couple of seconds; the panel does not need a restart. |
+| `all` | listen on every interface (`0.0.0.0`). This is the old behaviour and is an explicit opt-in only. |
+| an IP address | listen on that address alone. |
+
+A legacy `"host": "0.0.0.0"` (written by earlier versions and still passed by older
+callers) is treated as `auto`, not as `all`, so upgrading does not leave the panel
+reachable from the home LAN. Write `"host": "all"` to restore the all-interfaces bind.
+
+Changing `host` or `port` takes effect on the next start. The panel still speaks plain
+HTTP; see [Web panel](#web-panel).
 
 ### `remote-clients.json`
 
@@ -281,8 +294,12 @@ The unmerged installer/display branch adds `SUNBEAM_BACKLIGHT_ROOT`,
 
 ## Web panel
 
-The panel is served over plain HTTP by aiohttp on `0.0.0.0:8787` by default. There is
-no TLS. Open `http://<address>:8787`; `https://` will not connect.
+The panel is served over plain HTTP by aiohttp on port 8787. By default it listens only
+on `127.0.0.1` and on the addresses of Sunbeam's own client links (`10.42.0.0/24`,
+`10.42.1.0/24`), so the home LAN cannot reach it; a link that appears after start is
+bound without a restart. Set `"host": "all"` in `remote.json` to listen on every
+interface instead (see [`remote.json`](#remotejson)). There is no TLS. Open
+`http://<address>:8787`; `https://` will not connect.
 
 Authentication:
 
