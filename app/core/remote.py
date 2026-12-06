@@ -1276,13 +1276,14 @@ class RemoteServer:
             raise aiohttp.web.HTTPNotFound() from None
 
     def _asset_stamp(self) -> str:
-        """Fingerprint of the client bundle, used to version its URLs."""
-        cached = getattr(self, "_stamp_cache", None)
-        if cached:
-            return cached
+        """Fingerprint of the client bundle, used to version its URLs.
+
+        SHA-256 rather than MD5 (FIPS builds refuse MD5), and the cache is keyed by
+        the files' mtimes: a redeploy that replaces a bundle changes the stamp even if
+        the service is not restarted. A new or removed file changes the key too.
+        """
         import hashlib
 
-        digest = hashlib.md5()
         names = ["app.js", "styles.css"]
         js_root = Path(self.web_root) / "js"
         if js_root.is_dir():
@@ -1291,13 +1292,30 @@ class RemoteServer:
             names.extend(
                 str(p.relative_to(self.web_root)) for p in sorted(js_root.rglob("*.js"))
             )
+        files = []
+        key_parts = []
         for name in names:
+            path = Path(self.web_root) / name
             try:
-                digest.update((Path(self.web_root) / name).read_bytes())
+                mtime = path.stat().st_mtime_ns
+            except OSError:
+                continue
+            files.append(path)
+            key_parts.append((name, mtime))
+
+        key = tuple(key_parts)
+        cached = getattr(self, "_stamp_cache", None)
+        if cached and cached[0] == key:
+            return cached[1]
+
+        digest = hashlib.sha256()
+        for path in files:
+            try:
+                digest.update(path.read_bytes())
             except OSError:
                 pass
         stamp = digest.hexdigest()[:8]
-        self._stamp_cache = stamp
+        self._stamp_cache = (key, stamp)
         return stamp
 
     # -- authentication helper ---------------------------------------------------

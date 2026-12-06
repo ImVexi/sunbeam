@@ -116,6 +116,8 @@ UI, performance, and documentation.
 
 ### Fixed
 
+- The client bundle's `?v=` stamp is now SHA-256 (FIPS builds reject MD5) and is
+  keyed by each asset's mtime, so a redeploy changes the stamp without a restart.
 - Stream telemetry now parses the lines this Sunshine build actually writes
   (`Creating encoder [...]`, `[wayland] Resolution:`, `Streaming bitrate is <bps>`,
   `Requested frame rate: 60fps`). The old patterns matched nothing, so the card showed
