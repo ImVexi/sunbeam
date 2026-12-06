@@ -801,6 +801,8 @@ parse_flags() {
             *) POSARGS+=("$1"); shift ;;
         esac
     done
+    case "$ARG_NAME" in "") ;; *[!A-Za-z0-9._-]*) echo "bad --name: $ARG_NAME" >&2; exit 2 ;; esac
+    case "$ARG_AT" in ""|-[0-9]*,-[0-9]*|-[0-9]*,[0-9]*|[0-9]*,-[0-9]*|[0-9]*,[0-9]*) ;; *) echo "bad --at: $ARG_AT" >&2; exit 2 ;; esac
     case "$ARG_POSITION" in ""|right|left|above) ;; *) echo "bad --position: $ARG_POSITION" >&2; exit 2 ;; esac
     local v
     for v in "$ARG_W" "$ARG_H" "$ARG_REFRESH"; do
