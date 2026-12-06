@@ -472,19 +472,11 @@ class AppService:
         sessions = self.cached_pairings()
         if sessions is None:
             sessions = self._remember_pairings(pairer.pairings())
-        # A pending PIN session used to block adoption outright, but tapping "pair" in
-        # Moonlight always opens one, so auto-pairing never fired. When every waiting
-        # session comes over a link we own, trust the certificate instead: the restart
-        # drops the PIN attempt and the client's next try finds itself already paired.
-        if sessions and not all(self.trusted_link(row.get("address", ""))
-                                for row in sessions):
+        if sessions:
             return
         certificates = pairer.new_certificates()
         if not certificates:
             return
-        # Only the newest certificate belongs to the client asking now; older ones in
-        # the log may be from untrusted networks and must not ride along.
-        certificates = certificates[-1:]
         peers = pairer.peers()
         labels = {peer: self.trusted_link(peer) for peer in peers} if peers else {}
         if not peers or not all(labels.values()):
@@ -521,10 +513,6 @@ class AppService:
             "last": self._pair_state,
             "pending": pending,
         }
-
-    def pairing_settings(self) -> dict:
-        """Cheap read of the pairing switches; no request to Sunshine."""
-        return {"auto_pair": bool(self._settings.get("auto_pair", True))}
 
     def _pairing_auto(self, payload: dict) -> dict:
         self._settings["auto_pair"] = bool(payload.get("enabled"))
