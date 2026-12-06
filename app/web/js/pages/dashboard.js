@@ -92,6 +92,8 @@
         });
       }
 
+      this.initDashboardPreview();
+
       const close = document.getElementById('dash-drawer-close');
       if (close) close.addEventListener('click', () => this.closeDashboardDrawer());
       const scrim = document.getElementById('dash-drawer-scrim');
@@ -181,6 +183,7 @@
         this.renderDashboardMap(topology);
         this.renderDashboardTable(topology);
         this.renderDashboardDiagnosis(state);
+        this.renderDashboardPreview(state);
         if (this.dashSelection) this.renderDashboardDrawer();
       } catch (err) {
         // One bad snapshot must not take the other pages down with it.
@@ -609,6 +612,128 @@
         list.appendChild(item);
       });
       box.appendChild(list);
+    },
+
+    /* ---- opt-in screen preview ------------------------------------------- */
+    // The preview is private and off by default. The server decides whether this
+    // host allows it, and only serves a paired session on loopback or on the
+    // host's own cable/hotspot link; the dashboard just asks for a frame per
+    // second while it is visible, and stops the moment it is not.
+
+    dashPreviewWanted: false,
+    dashPreviewTimer: 0,
+    dashPreviewObjectUrl: null,
+    dashPreviewError: '',
+
+    initDashboardPreview() {
+      const box = document.getElementById('dash-preview');
+      if (!box) return;
+      let stored = null;
+      try { stored = global.localStorage.getItem('sunbeam_dash_preview'); } catch (err) { /* private mode */ }
+      this.dashPreviewWanted = stored === '1';
+      box.checked = this.dashPreviewWanted;
+      box.addEventListener('change', () => {
+        this.dashPreviewWanted = box.checked;
+        try {
+          global.localStorage.setItem('sunbeam_dash_preview', box.checked ? '1' : '0');
+        } catch (err) { /* private mode */ }
+        this.dashPreviewError = '';
+        this.renderDashboardPreview(this.state);
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') this.stopDashboardPreview();
+        else this.renderDashboardPreview(this.state);
+      });
+    },
+
+    renderDashboardPreview(state) {
+      const preview = (state && state.preview) || {};
+      const enabled = preview.enabled === true;
+      const box = document.getElementById('dash-preview');
+      const card = document.getElementById('dash-preview-card');
+      const note = document.getElementById('dash-preview-note');
+      const badge = document.getElementById('dash-preview-on');
+      const flag = document.getElementById('dash-preview-flag');
+      const watching = Number(preview.watching || 0) > 0;
+      const onPage = this.currentPage === 'dashboard' && !document.hidden;
+      const active = enabled && this.dashPreviewWanted && onPage && !this.dashPreviewError;
+
+      if (box) {
+        box.disabled = !enabled;
+        box.title = enabled ? '' : 'Previews are off on this host.';
+      }
+      // Server-side truth: shown while any dashboard is actually receiving frames.
+      if (badge) badge.hidden = !watching;
+      if (flag) flag.hidden = !(active || watching);
+      if (card) card.hidden = !active;
+      if (note) {
+        if (!enabled) {
+          note.textContent = 'Off on this host. Set previews_enabled=true in remote.json '
+            + 'to allow a private 1 fps thumbnail.';
+        } else if (!this.dashPreviewWanted) {
+          note.textContent = 'Off. Nothing is captured until you turn this on.';
+        } else if (this.dashPreviewError) {
+          note.textContent = this.dashPreviewError;
+        } else {
+          note.textContent = 'One frame per second, at most 320 px wide. Only a paired '
+            + 'session on the host or its cable/hotspot link can request it.';
+        }
+      }
+      if (active) this.startDashboardPreview();
+      else this.stopDashboardPreview();
+    },
+
+    startDashboardPreview() {
+      if (this.dashPreviewTimer) return;
+      const tick = async () => {
+        this.dashPreviewTimer = 0;
+        if (!this.dashPreviewWanted || this.currentPage !== 'dashboard' || document.hidden) return;
+        await this.fetchDashboardPreview();
+        if (this.dashPreviewWanted && this.currentPage === 'dashboard' && !document.hidden) {
+          this.dashPreviewTimer = setTimeout(tick, 1000);
+        }
+      };
+      this.dashPreviewTimer = setTimeout(tick, 0);
+    },
+
+    stopDashboardPreview() {
+      clearTimeout(this.dashPreviewTimer);
+      this.dashPreviewTimer = 0;
+      if (this.dashPreviewObjectUrl) {
+        try { URL.revokeObjectURL(this.dashPreviewObjectUrl); } catch (err) { /* ignore */ }
+        this.dashPreviewObjectUrl = null;
+      }
+      const image = document.getElementById('dash-preview-image');
+      if (image) image.removeAttribute('src');
+    },
+
+    async fetchDashboardPreview() {
+      const output = (this.state && this.state.preview && this.state.preview.output) || '';
+      try {
+        const response = await fetch(
+          `/api/preview?output=${encodeURIComponent(output)}&t=${Date.now()}`,
+          { headers: { 'Authorization': `Bearer ${this.token}` }, cache: 'no-store' });
+        if (!response.ok) {
+          let detail = '';
+          try { detail = (await response.json()).error || ''; } catch (err) { /* not JSON */ }
+          this.dashPreviewError = detail || `The preview is unavailable (HTTP ${response.status}).`;
+          this.stopDashboardPreview();
+          this.renderDashboardPreview(this.state);
+          return;
+        }
+        const blob = await response.blob();
+        const image = document.getElementById('dash-preview-image');
+        if (!image) return;
+        const url = URL.createObjectURL(blob);
+        if (this.dashPreviewObjectUrl) URL.revokeObjectURL(this.dashPreviewObjectUrl);
+        this.dashPreviewObjectUrl = url;
+        image.src = url;
+        this.dashPreviewError = '';
+      } catch (err) {
+        this.dashPreviewError = 'The preview could not be fetched.';
+        this.stopDashboardPreview();
+        this.renderDashboardPreview(this.state);
+      }
     },
 
     /* ---- drawer ---------------------------------------------------------- */
