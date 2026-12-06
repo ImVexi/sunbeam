@@ -1,5 +1,5 @@
 #!/bin/bash
-# Reassert the iPad bridge rules when a link appears or disappears.
+# Reassert the Sunbeam client rules when a link appears or disappears.
 #
 # This runs on every up/down event and NetworkManager waits for its children.
 # ufw reloads its whole ruleset per invocation, so doing the work inline can hold
