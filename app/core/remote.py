@@ -44,6 +44,30 @@ from typing import Dict, List, Optional, Set
 
 import aiohttp.web
 
+
+def app_version() -> str:
+    """The running application's version, from the one source the service reports.
+
+    Imported lazily: ``app.core.service`` imports this module, so a module-level import
+    would be circular.
+    """
+    try:
+        from app.core.service import VERSION
+
+        if VERSION:
+            return str(VERSION)
+    except Exception:  # noqa: BLE001 - a version string must never break the server
+        pass
+    try:
+        import tomllib
+
+        root = Path(__file__).resolve().parents[2]
+        with open(root / "pyproject.toml", "rb") as handle:
+            return str(tomllib.load(handle).get("project", {}).get("version", ""))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 # One cached buffer per chunk size, so a speed test never allocates inside the write loop.
 SPEED_CHUNK = 64 * 1024
 SPEED_MAX_BYTES = 32 * 1024 * 1024
@@ -217,6 +241,11 @@ class RemoteServer:
         self._state_cache_at = 0.0
         self._state_task: Optional[asyncio.Future] = None
         self._state_error: Optional[str] = None
+        # Live push: one hash of the serialized snapshot decides whether anything changed,
+        # so a quiet host produces no traffic and a changed card is broadcast within a second.
+        self._push_digest: Optional[str] = None
+        self._push_task: Optional[asyncio.Task] = None
+        self._version = app_version()
         # Failed pairing attempts per peer. A six-digit code is guessable by a script
         # given an unlimited number of tries; this is the only thing that bounds it.
         self._pair_failures: Dict[str, list] = {}
@@ -376,6 +405,7 @@ class RemoteServer:
     async def _build_state(self, gen: int) -> dict:
         try:
             state = await asyncio.to_thread(self._safe_state)
+            state = self._decorate_state(state)
             if gen == self._state_gen:  # a build older than the last command is not cached
                 self._state_cache = state
                 self._state_cache_at = time.monotonic()
@@ -384,6 +414,49 @@ class RemoteServer:
             current = self._state_task
             if current is not None and getattr(current, "_sunbeam_gen", gen) == gen:
                 self._state_task = None
+
+    def _decorate_state(self, state: dict) -> dict:
+        """Add what only the server knows to a service snapshot.
+
+        The browser cannot ask a loopback-only endpoint for the pairing code or its
+        expiry, cannot see the other paired clients, and cannot know which backend
+        build it is talking to. All of that belongs in the one snapshot every page
+        already reads, so no page needs a second request or a "refresh".
+        """
+        if not isinstance(state, dict):
+            return state
+        app = state.get("app")
+        app = dict(app) if isinstance(app, dict) else {}
+        app["backend_version"] = self._version
+        state["app"] = app
+
+        connected_ids = {ws_id.split("|")[0] for ws_id in self._ws_subscriptions}
+        state["remote"] = {
+            "version": self._version,
+            "port": self.port,
+            "pairing_code": self.pairing_code,
+            "pairing_code_expires_at": self.pairing_expires_at,
+            "clients": [
+                {
+                    "id": client.get("id", ""),
+                    "name": client.get("name", ""),
+                    "last_seen": client.get("last_seen"),
+                    "created_at": client.get("created_at"),
+                    "connected": client.get("id", "") in connected_ids,
+                }
+                for client in self._clients
+            ],
+        }
+        return state
+
+    @staticmethod
+    def _state_digest(state: dict) -> str:
+        """One cheap fingerprint of a snapshot, used to decide if it changed."""
+        try:
+            payload = json.dumps(state, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            payload = repr(state)
+        return hashlib.sha256(payload.encode("utf-8", "replace")).hexdigest()
 
     @staticmethod
     async def _json_object(request: aiohttp.web.Request) -> dict:
@@ -810,12 +883,14 @@ class RemoteServer:
 
         try:
             # Send hello
+            hello = await self.state_async()
             await ws.send_json(
                 {
                     "event": "hello",
-                    "state": await self.state_async(),
+                    "state": hello,
                 }
             )
+            self._push_digest = self._state_digest(hello)
 
             # Subscribe to service updates
             if self._service_unsubscribe is None:
@@ -892,10 +967,21 @@ class RemoteServer:
                     lambda m: f'{m.group(1)}={m.group(2)}{m.group(3)}?v={stamp}{m.group(2)}',
                     html,
                 )
+                # index.html is rewritten on the way out, so the build version a browser
+                # actually loaded can be stamped into it too. A tab keeps this value
+                # across server upgrades, which is what makes "Update app" honest.
+                html = re.sub(
+                    r'(<meta name="sunbeam-version" content=")[^"]*(")',
+                    lambda m: f"{m.group(1)}{self._version}{m.group(2)}",
+                    html,
+                )
                 return aiohttp.web.Response(
                     text=html,
                     headers={"Content-Type": "text/html",
-                             "Cache-Control": "no-store, must-revalidate"},
+                             # `no-store` also stopped the browser from revalidating;
+                             # `no-cache` keeps an open panel on the newest build and
+                             # still lets it reuse a copy when nothing changed.
+                             "Cache-Control": "no-cache, must-revalidate"},
                 )
 
             headers = {"Content-Type": content_type}
@@ -1035,12 +1121,12 @@ class RemoteServer:
         # Only broadcast state changes, not every event
         if event.get("event") == "command":
             # Send the new state after a command
-            msg = {
-                "event": "state",
-                "state": await self._fresh_state(),
-            }
-        else:
-            msg = event
+            state = await self._fresh_state()
+            self._push_digest = self._state_digest(state)
+            await self._send_state(state)
+            return
+
+        msg = event
 
         # Snapshot under the lock, send outside it: one stalled client must not hold
         # the lock (and with it every other client and every new connection).
@@ -1069,6 +1155,55 @@ class RemoteServer:
                         await asyncio.wait_for(close(), 1.0)
                     except Exception:  # noqa: BLE001
                         pass
+
+    async def _send_state(self, state: dict) -> None:
+        """Send one full snapshot to every subscriber, dropping sockets that cannot take it."""
+        msg = {"event": "state", "state": state}
+        async with self._ws_lock:
+            targets = list(self._ws_subscriptions.items())
+
+        async def send(ws_id, ws):
+            try:
+                await asyncio.wait_for(ws.send_json(msg), self.WS_SEND_TIMEOUT)
+                return None
+            except Exception:  # noqa: BLE001 - closed, reset, or too slow
+                return ws_id
+
+        failed = await asyncio.gather(*(send(i, entry[0]) for i, entry in targets))
+        to_remove = [i for i in failed if i]
+        if to_remove:
+            async with self._ws_lock:
+                for ws_id in to_remove:
+                    self._ws_subscriptions.pop(ws_id, None)
+                    self._ws_client_ids.pop(ws_id, None)
+
+    STATE_PUSH_SECONDS = 1.0
+
+    async def _push_state_if_changed(self) -> bool:
+        """Build the snapshot once and broadcast it if its fingerprint moved.
+
+        The build itself is the existing cached one, so this adds no subprocess work of
+        its own; the only new cost per second is one JSON encode and one SHA-256.
+        """
+        if not self._ws_subscriptions:
+            return False
+        try:
+            state = await self.state_async()
+        except Exception:  # noqa: BLE001 - the next tick tries again
+            logging.getLogger(__name__).debug("state push skipped", exc_info=True)
+            return False
+        digest = self._state_digest(state)
+        if digest == self._push_digest:
+            return False
+        self._push_digest = digest
+        await self._send_state(state)
+        return True
+
+    async def _push_state_loop(self) -> None:
+        """Server-side change detector: at most one snapshot per second, only when needed."""
+        while True:
+            await asyncio.sleep(self.STATE_PUSH_SECONDS)
+            await self._push_state_if_changed()
 
     # -- lifecycle ---------------------------------------------------------------
 
@@ -1135,8 +1270,21 @@ class RemoteServer:
         self._site = aiohttp.web.TCPSite(self._runner, self.host, self.port)
         await self._site.start()
 
+        # One change detector for the whole server, not one per socket.
+        if self._push_task is None or self._push_task.done():
+            self._push_task = asyncio.create_task(self._push_state_loop())
+
     async def stop(self) -> None:
         """Stop the server."""
+        if self._push_task is not None:
+            self._push_task.cancel()
+            try:
+                await self._push_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001 - stopping must not raise
+                pass
+            self._push_task = None
         # Close all websockets
         async with self._ws_lock:
             for ws, _client_name in self._ws_subscriptions.values():
