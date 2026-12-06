@@ -304,7 +304,9 @@ interface instead (see [`remote.json`](#remotejson)). There is no TLS. Open
 Authentication:
 
 - Pair with the six-digit code shown in the desktop app. Codes are valid for
-  10 minutes and are rotated on use and after repeated failures.
+  10 minutes and are rotated on use. Failed attempts are limited to five per minute
+  per peer, with a global ceiling of 30 per minute that refuses further attempts
+  (without invalidating the current code) until the window passes.
 - On a link Sunbeam owns — USB tether, direct Ethernet, or its own hotspot — the panel
   may pair automatically (`auto_pair` in `settings.json`, default on).
 - The browser receives a token and stores it as the `ib_session` cookie; the server

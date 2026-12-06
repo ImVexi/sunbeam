@@ -80,6 +80,22 @@ def session_token(request) -> str:
     return value.strip()
 
 
+def peer_address(request) -> str:
+    """The address the kernel accepted this connection from.
+
+    `request.remote` is normally the same value, but the transport peername is the
+    authoritative one for trust and rate-limit decisions.
+    """
+    transport = getattr(request, "transport", None)
+    peer = transport.get_extra_info("peername") if transport is not None else None
+    if peer:
+        try:
+            return str(peer[0])
+        except (IndexError, TypeError):
+            pass
+    return getattr(request, "remote", "") or ""
+
+
 def client_link_subnets() -> tuple:
     """Sunbeam-owned client subnets as IPv4Network objects."""
     values = DEFAULT_CLIENT_SUBNETS
@@ -391,6 +407,9 @@ class RemoteServer:
         # Failed pairing attempts per peer. A six-digit code is guessable by a script
         # given an unlimited number of tries; this is the only thing that bounds it.
         self._pair_failures: Dict[str, list] = {}
+        # Every failure in the current window, across peers. This is a ceiling on total
+        # guessing, not a reason to invalidate a code a legitimate device is typing.
+        self._pair_global_failures: list = []
 
         # Service subscription
         self._service_unsubscribe = None
@@ -953,22 +972,32 @@ class RemoteServer:
         self._pair_failures[peer] = recent
         return recent
 
-    PAIR_GLOBAL_MAX_FAILURES = 15
+    # A ceiling on total guessing across every peer. Reaching it refuses further
+    # attempts for the rest of the window; it never rotates the code, because doing so
+    # would let one attacker invalidate the code a legitimate device is about to type.
+    PAIR_GLOBAL_MAX_FAILURES = 30
 
-    _pair_global_failures = 0
+    def _pair_global_recent(self) -> list:
+        now = time.time()
+        self._pair_global_failures = [
+            stamp for stamp in self._pair_global_failures
+            if now - stamp < self.PAIR_WINDOW_SECONDS
+        ]
+        return self._pair_global_failures
 
     def _note_pair_failure(self, peer: str) -> None:
-        self._pair_failures.setdefault(peer, []).append(time.time())
-        # Many addresses guessing together: retire the code so brute force restarts.
-        self._pair_global_failures += 1
-        if self._pair_global_failures >= self.PAIR_GLOBAL_MAX_FAILURES:
-            self._pair_global_failures = 0
-            self._rotate_pairing_code()
+        now = time.time()
+        self._pair_failures.setdefault(peer, []).append(now)
+        self._pair_global_recent().append(now)
+
+    def _pair_blocked(self, peer: str) -> bool:
+        return (len(self._pair_failures_for(peer)) >= self.PAIR_MAX_FAILURES
+                or len(self._pair_global_recent()) >= self.PAIR_GLOBAL_MAX_FAILURES)
 
     async def _handle_pair(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """POST /api/pair -> authenticate with pairing code."""
-        peer = request.remote or ""
-        if len(self._pair_failures_for(peer)) >= self.PAIR_MAX_FAILURES:
+        peer = peer_address(request)
+        if self._pair_blocked(peer):
             return aiohttp.web.json_response(
                 {"ok": False, "error": "too many attempts, wait a minute"}, status=429
             )

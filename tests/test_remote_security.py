@@ -160,6 +160,12 @@ def test_is_loopback_uses_the_socket_peer_not_the_claimed_address(srv):
     assert not srv._is_loopback(_fake_request("127.0.0.1", None))
 
 
+def test_pair_rate_limit_key_is_the_socket_peer():
+    from app.core.remote import peer_address
+
+    assert peer_address(_fake_request("127.0.0.1", ("10.42.0.5", 5000))) == "10.42.0.5"
+
+
 @pytest.mark.asyncio
 async def test_cross_origin_post_is_rejected(srv):
     async with aiohttp.ClientSession() as s:
@@ -334,12 +340,32 @@ async def test_pair_name_is_capped(srv):
 
 
 @pytest.mark.asyncio
-async def test_many_failures_rotate_the_code_globally(srv):
+async def test_global_failures_do_not_rotate_the_code(srv):
     code = srv.pairing_code
-    wrong = "000000" if code != "000000" else "111111"
     for i in range(srv.PAIR_GLOBAL_MAX_FAILURES):
-        srv._note_pair_failure(f"10.42.0.{i}")
-    assert srv.pairing_code != code or srv._pair_global_failures == 0
+        srv._note_pair_failure(f"10.42.1.{i % 250}")
+    assert srv.pairing_code == code
+    assert len(srv._pair_global_recent()) >= srv.PAIR_GLOBAL_MAX_FAILURES
+
+
+@pytest.mark.asyncio
+async def test_global_ceiling_refuses_pairing_instead_of_invalidating_the_code(srv):
+    code = srv.pairing_code
+    srv._pair_global_failures = [time.time()] * srv.PAIR_GLOBAL_MAX_FAILURES
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": code, "name": "iPad"}) as r:
+            assert r.status == 429
+    assert srv.pairing_code == code
+
+
+@pytest.mark.asyncio
+async def test_per_peer_limit_is_independent_of_other_peers(srv):
+    srv._pair_failures["10.42.0.9"] = [time.time()] * srv.PAIR_MAX_FAILURES
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": srv.pairing_code, "name": "iPad"}) as r:
+            assert r.status == 200
 
 
 @pytest.mark.asyncio

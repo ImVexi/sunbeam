@@ -70,7 +70,10 @@ UI, performance, and documentation.
   (`transport.peername`), not `request.remote` or a forwarding header, so a local
   process cannot borrow the browser's apparent address.
 - Pairing codes are six digits, valid for ten minutes, rotated on use, and rate
-  limited per peer and globally. Tokens are stored as SHA-256 hashes; the registry is
+  limited to five failures per minute per peer. A global ceiling of 30 failures per
+  minute refuses further attempts for the rest of the window instead of rotating the
+  code, so a distributed guesser cannot invalidate the code a real device is typing.
+  Tokens are stored as SHA-256 hashes; the registry is
   written atomically with mode 0600. Session cookies are `HttpOnly; SameSite=Strict;
   Path=/` on every pairing path, and both the cookie and the stored record expire
   after 30 days (auto-pairing included).
