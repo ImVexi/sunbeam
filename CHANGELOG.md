@@ -17,7 +17,16 @@ UI, performance, and documentation.
 
 ### Fixed (service/core audit, P2)
 
-- B06: `sunbeam-guard.timer` now runs 30 s after the previous run finishes (was every 5 s); tracked in `packaging/systemd/`.
+- B06: `sunbeam-guard.timer` now runs 30 s after the previous run finishes (was every 5 s); tracked in `packaging/systemd/` and embedded verbatim by `vdisplay install`.
+- B01: `vdisplay` panel writes go through the exact-argv `display-priv` helper; `packaging/sudoers.d/sunbeam` + `apply-b01.sh`/`revert-b01.sh` install and validate the grant.
+- B17: saved hotspot config is normalised (band/channel pairs, width, refusal of `open` unless explicit) and `network.json` wins on security.
+- B20: `app/core/sunshine_hooks.py` validates and repairs `global_prep_cmd`/`apps.json`; `"elevated": "false"` becomes a boolean.
+- B21: `sunbeam-firewall` derives client subnets from USB/AP interfaces or `/etc/sunbeam/firewall.conf` and opens only 47984/47989/48010 TCP and 47998-48000/48002/48010 UDP (47990 stays closed).
+- B22: the app and `vdisplay` share `vd-panel.state`, and restore works without it.
+- B23: Sunshine liveness uses `pgrep -x`; stations are counted only on AP interfaces.
+- B28: `.github/workflows/tests.yml` installs `requirements-test.txt` (now with aiohttp/PySide6) and runs pytest offscreen plus `node --test`.
+- B31: remove the broken `packaging/PKGBUILD` and the remaining "iPad Bridge" notes in shipped scripts.
+- B36: `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1` is shipped as a `sunshine.service` drop-in and documented; never session-wide.
 - B10: the credential check uses read-only `GET /api/clients/list` instead of submitting PIN `0000`.
 - B11: `clear_sessions()` refuses to restart Sunshine while any client holds a control connection.
 - B12: single-instance `flock` (`app/core/instance_lock.py`); only the owner runs the pairing, touch and vdisplay loops.

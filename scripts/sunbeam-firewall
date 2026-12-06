@@ -1,15 +1,17 @@
 #!/bin/bash
-# Keep the iPad bridge reachable over any cable, hub, port or function.
+# Keep the Sunbeam client reachable over any cable, hub, port or function.
 #
-# The iPad's interface name is derived from its route through the machine
+# The client's interface name is derived from its route through the machine
 # (enp0s20f0u3c5i2, usb0, enp0s13f0u1c5i2, ...) and changes whenever the cable is
 # re-plugged, a hub is inserted, or a port is swapped. Any ufw rule scoped to an
 # interface name therefore dies silently on the next physical change: mDNS, DNS,
 # the panel and Sunshine all stop at once.
 #
-# What is stable is the address: NetworkManager's shared profile always hands the
-# tethered client 10.42.1.0/24, the hotspot is always 10.42.0.0/24, and link-local
-# IPv6 is always fe80::/10 on a directly attached link.
+# What is stable is the *subnet* on those links. It is not baked into this script:
+# set CLIENT_NETS in /etc/sunbeam/firewall.conf (one CIDR per line), or leave it
+# unset and the addresses are read from the interfaces that are on the USB bus or
+# are running an access point. Link-local IPv6 is always fe80::/10 on a directly
+# attached link.
 #
 # Two rules for this script's own behaviour:
 #   1. Never make ufw apply more than the minimum. `ufw` reloads the whole ruleset
@@ -19,70 +21,111 @@
 #      actually missing.
 set -u
 
-USB_NET="10.42.1.0/24"
-HOTSPOT_NET="10.42.0.0/24"
+SYSFS_NET="${SYSFS_NET:-/sys/class/net}"
+FW_CONF="${FW_CONF:-/etc/sunbeam/firewall.conf}"
+UFW_BIN="${UFW_BIN:-ufw}"
+LOCK_FILE="${LOCK_FILE:-/run/sunbeam-firewall.lock}"
 LINK_LOCAL="fe80::/10"
 
-# Names that encode a physical route. wlan0 is left alone: it is stable hardware.
+if [ -r "$FW_CONF" ]; then
+    # shellcheck disable=SC1090
+    . "$FW_CONF"
+fi
+CLIENT_NETS="${CLIENT_NETS:-}"
+
+# Names that encode a physical route.
 VOLATILE='on (enp0s|usb[0-9])'
 
-exec 9>/run/sunbeam-firewall.lock
+# Subnets for the client links, discovered from the machine. A USB netdev or an
+# interface in AP mode has no default route, so its scope-link prefix is the client
+# link and nothing else. This removes every hardcoded 10.42.x/10.0.0.x address.
+discover_client_nets() {
+    local dev iface prefix
+    for dev in "$SYSFS_NET"/*; do
+        iface="$(basename "$dev")"
+        [ "$iface" = "lo" ] && continue
+        if [ -e "$dev/device" ] && readlink -f "$dev/device" 2>/dev/null | grep -q '/usb[0-9]'; then
+            :
+        elif command -v iw >/dev/null 2>&1 \
+             && iw dev "$iface" info 2>/dev/null | grep -Eq '^[[:space:]]*type AP$'; then
+            :
+        else
+            continue
+        fi
+        prefix="$(ip -4 route show dev "$iface" scope link 2>/dev/null \
+                  | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ {print $1; exit}')"
+        [ -n "$prefix" ] && printf '%s\n' "$prefix"
+    done | sort -u
+}
+
+if [ -z "$CLIENT_NETS" ]; then
+    CLIENT_NETS="$(discover_client_nets)"
+fi
+
+exec 9>"$LOCK_FILE"
 flock -n 9 || exit 0
 
-ufw status >/dev/null 2>&1 || exit 0
-current=$(ufw status 2>/dev/null)
+"$UFW_BIN" status >/dev/null 2>&1 || exit 0
+current=$("$UFW_BIN" status 2>/dev/null)
 
 purge_volatile() {
     local numbers
     numbers=$(printf '%s\n' "$current" | grep -E "$VOLATILE" \
               | sed -n 's/^\[ *\([0-9]\+\)\].*/\1/p' | sort -rn)
     [ -z "$numbers" ] && return 0
-    ufw status numbered >/dev/null 2>&1 || return 0
+    "$UFW_BIN" status numbered >/dev/null 2>&1 || return 0
     for number in $numbers; do
-        ufw --force delete "$number" >/dev/null 2>&1
+        "$UFW_BIN" --force delete "$number" >/dev/null 2>&1
     done
-    current=$(ufw status 2>/dev/null)
+    current=$("$UFW_BIN" status 2>/dev/null)
 }
 
 present() {  # port/proto  spec  source
     printf '%s\n' "$current" | grep -qE "^$1[[:space:]]+ALLOW[[:space:]]+$3[[:space:]]*$"
 }
-add_tcp() { present "$2/tcp" tcp "$1" || ufw allow from "$1" to any port "$2" proto tcp >/dev/null 2>&1; }
-add_udp() { present "$2/udp" udp "$1" || ufw allow from "$1" to any port "$2" proto udp >/dev/null 2>&1; }
+add_tcp() { present "$2/tcp" tcp "$1" || "$UFW_BIN" allow from "$1" to any port "$2" proto tcp >/dev/null 2>&1; }
+add_udp() { present "$2/udp" udp "$1" || "$UFW_BIN" allow from "$1" to any port "$2" proto udp >/dev/null 2>&1; }
 
 purge_volatile
 
-for net in "$USB_NET" "$HOTSPOT_NET"; do
+for net in $CLIENT_NETS; do
     add_tcp "$net" 8787
     add_udp "$net" 5353
-    # LLMNR: iPads and Windows machines multicast to 5355 and log a block per packet.
+    # LLMNR: tablets and Windows machines multicast to 5355 and log a block per packet.
     add_udp "$net" 5355
     add_udp "$net" 53
     add_tcp "$net" 53
-    add_tcp "$net" "47984:48010"
-    add_udp "$net" "47998:48010"
-    printf '%s\n' "$current" | grep -q "ALLOW FWD.*$net" || ufw route allow from "$net" >/dev/null 2>&1
+    # Only the ports a stream needs. The old 47984:48010 range also opened 47990,
+    # Sunshine's admin UI/API, to every client subnet.
+    add_tcp "$net" 47984
+    add_tcp "$net" 47989
+    add_tcp "$net" 48010
+    add_udp "$net" "47998:48000"
+    add_udp "$net" 48002
+    add_udp "$net" 48010
+    printf '%s\n' "$current" | grep -q "ALLOW FWD.*$net" || "$UFW_BIN" route allow from "$net" >/dev/null 2>&1
 done
 
 # iOS reaches for the link-local IPv6 address first whenever one exists.
 add_tcp "$LINK_LOCAL" 8787
 add_udp "$LINK_LOCAL" 5353
 add_udp "$LINK_LOCAL" 5355
-add_tcp "$LINK_LOCAL" "47984:48010"
-add_udp "$LINK_LOCAL" "47998:48010"
+add_tcp "$LINK_LOCAL" 47984
+add_tcp "$LINK_LOCAL" 47989
+add_tcp "$LINK_LOCAL" 48010
+add_udp "$LINK_LOCAL" "47998:48000"
+add_udp "$LINK_LOCAL" 48002
+add_udp "$LINK_LOCAL" 48010
 
 # DHCP requests are broadcasts from 0.0.0.0 and cannot be matched by subnet.
-printf '%s\n' "$current" | grep -qE "^67/udp[[:space:]]+ALLOW" || ufw allow 67/udp >/dev/null 2>&1
+printf '%s\n' "$current" | grep -qE "^67/udp[[:space:]]+ALLOW" || "$UFW_BIN" allow 67/udp >/dev/null 2>&1
 
 # Whoever administers this machine should survive a ruleset rewrite. The address is
 # not baked in: set SSH_ALLOW in /etc/sunbeam/firewall.conf (one address or CIDR
-# per line, keyed "SSH_ALLOW=10.0.0.117"), or leave it unset and manage SSH yourself.
-if [ -r /etc/sunbeam/firewall.conf ]; then
-    . /etc/sunbeam/firewall.conf
-fi
+# per line, keyed "SSH_ALLOW=..."), or leave it unset and manage SSH yourself.
 for admin in ${SSH_ALLOW:-}; do
     printf '%s\n' "$current" | grep -q "22/tcp.*$admin" \
-        || ufw allow from "$admin" to any port 22 proto tcp comment 'admin access' >/dev/null 2>&1
+        || "$UFW_BIN" allow from "$admin" to any port 22 proto tcp comment 'admin access' >/dev/null 2>&1
 done
 
 exit 0

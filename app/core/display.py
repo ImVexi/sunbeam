@@ -6,6 +6,7 @@ caller's job, through an injected runner, so the module stays testable without a
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
@@ -254,8 +255,67 @@ class DisplayManager:
         return DisplayPlan(DisplayMode.IDLE, [self.kscreen_doctor_bin, *args] if args else [])
 
 
-# ---- touch devices ---------------------------------------------------------
+# ---- shared panel-state record --------------------------------------------
 
+PANEL_STATE_PATH = "~/.config/sunshine/vd-panel.state"
+
+
+def panel_state_path() -> str:
+    return os.path.expanduser(PANEL_STATE_PATH)
+
+
+def write_panel_state(
+    panel_ops: List[List[str]],
+    connectors=None,
+    path: Optional[str] = None,
+    backlight_root: str = "/sys/class/backlight",
+) -> bool:
+    """Record what the app switched off, in the file `vdisplay` reads.
+
+    The app and the prep script both switch the panel, but only the script wrote this
+    record. When the app forced the panel off and Sunshine's undo ran `vdisplay`, the
+    missing record made panel_on() return immediately and the panel stayed dark. One
+    file format, written by both sides.
+
+    Returns True when a connector-off op was found and the record was written.
+    """
+    connector = None
+    state = None
+    for op in panel_ops or []:
+        if "connector" in op:
+            index = op.index("connector")
+            if index + 2 < len(op):
+                connector, state = op[index + 1], op[index + 2]
+                break
+    if connector is None or state != "off":
+        return False
+
+    directory = None
+    for candidate in connectors if connectors is not None else scan_connectors():
+        if candidate.name == connector:
+            directory = os.path.basename(candidate.sysfs.rstrip("/"))
+            break
+    if directory is None:
+        return False
+
+    lines = [f"drm={directory}"]
+    try:
+        backlight = sorted(os.listdir(backlight_root))[0]
+    except (OSError, IndexError):
+        backlight = ""
+    if backlight:
+        lines.append(f"bl={backlight}")
+
+    target = path or panel_state_path()
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    tmp = target + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+    os.replace(tmp, target)
+    return True
+
+
+# ---- touch devices ---------------------------------------------------------
 def parse_input_devices(content: str) -> List[Tuple[str, str]]:
     """Return (name, handlers) for every device in /proc/bus/input/devices."""
     devices: List[Tuple[str, str]] = []
