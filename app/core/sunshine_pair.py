@@ -194,7 +194,7 @@ class SunshinePairing:
             found.append((fp, pem))
         return found
 
-    def clear_sessions(self) -> dict:
+    def clear_sessions(self, force: bool = False) -> dict:
         """Drop half-finished pairing sessions.
 
         Sunshine keeps one session per client id, and Moonlight always sends the same
@@ -202,8 +202,16 @@ class SunshinePairing:
         this uniqueid already exists". Sessions live in memory only: a restart clears
         them. Refused while video is flowing, because that would end the stream.
         """
+        # Sunshine has no API to cancel a pairing session, so a restart is the only way.
+        # An idle client sitting in Moonlight's app list holds a control connection but no
+        # media sockets: restarting then drops its session and the virtual display.
         if self.streaming():
             return {"ok": False, "error": "a stream is running; not restarting Sunshine"}
+        if not force:
+            attached, peers = self.client_attached()
+            if attached:
+                return {"ok": False, "error": "a client is connected; not restarting Sunshine",
+                        "peers": peers}
         subprocess.run(["systemctl", "--user", "restart", "sunshine"], timeout=40,
                        capture_output=True)
         time.sleep(3)

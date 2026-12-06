@@ -125,3 +125,28 @@ def test_service_credentials_probe_never_submits_a_pin():
     from app.core import service
     src = inspect.getsource(service.AppService._pairing_credentials)
     assert "submit(" not in src and "check_credentials" in src
+
+
+def test_clear_sessions_refuses_while_a_client_is_attached(monkeypatch):
+    import subprocess
+    pairer = SunshinePairing()
+    monkeypatch.setattr(pairer, "streaming", lambda: False)
+    monkeypatch.setattr(pairer, "client_attached", lambda: (True, ["10.0.0.5:5000"]))
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+    result = pairer.clear_sessions()
+    assert result["ok"] is False and calls == []
+
+
+def test_clear_sessions_restarts_when_idle(monkeypatch):
+    import subprocess
+    import time
+    pairer = SunshinePairing()
+    monkeypatch.setattr(pairer, "streaming", lambda: False)
+    monkeypatch.setattr(pairer, "client_attached", lambda: (False, []))
+    monkeypatch.setattr(pairer, "pairings", lambda: [])
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a[0]))
+    assert pairer.clear_sessions()["ok"] is True
+    assert calls and calls[0][-2:] == ["restart", "sunshine"]
