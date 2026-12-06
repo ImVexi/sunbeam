@@ -285,6 +285,17 @@ install_vdisplay() {
     # that only ends cleanly when it ends politely.
     if "${BIN_DIR}/vdisplay" install >/dev/null 2>&1; then
         log_info "Crash-recovery guard installed (sunbeam-guard.timer)"
+        # The tracked units poll every 30 s instead of 5 s (recovery is event-driven
+        # through Sunshine's ExecStopPost); they replace what `vdisplay install` wrote.
+        local unit_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
+        if [[ -f "${SOURCE_ROOT}/packaging/systemd/sunbeam-guard.timer" ]]; then
+            install -m 0644 "${SOURCE_ROOT}/packaging/systemd/sunbeam-guard.timer" \
+                "${unit_dir}/sunbeam-guard.timer" \
+                && install -m 0644 "${SOURCE_ROOT}/packaging/systemd/sunbeam-guard.service" \
+                    "${unit_dir}/sunbeam-guard.service" \
+                && systemctl --user daemon-reload 2>/dev/null \
+                && systemctl --user restart sunbeam-guard.timer 2>/dev/null || true
+        fi
     else
         log_warn "Could not install the crash-recovery guard"
     fi

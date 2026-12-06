@@ -1,0 +1,16 @@
+[Unit]
+Description=Reconcile leftover Sunbeam session state
+
+# The prompt path is event-driven: sunshine.service's ExecStopPost (sunbeam-recover.conf)
+# runs `vdisplay reconcile` the moment Sunshine stops or crashes. This timer is only a
+# slow safety net for cases that produce no stop event (reboot leftovers, kill -9 of a
+# prep script), so it runs every 30 s *after the previous run finished* instead of
+# every 5 s - the old rate forked ss/pw-dump/iw/kscreen-doctor ~17k times a day.
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+Unit=sunbeam-guard.service
+
+[Install]
+WantedBy=timers.target
