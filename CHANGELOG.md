@@ -52,6 +52,9 @@ UI, performance, and documentation.
   (`10.42.0.0/24`, `10.42.1.0/24`) and follows links that appear after start; the home
   LAN can no longer reach the unauthenticated pairing route. `"host": "all"` restores
   the old all-interfaces bind explicitly, and a legacy `"0.0.0.0"` is read as `auto`.
+- The session cookie no longer carries a `secure=False` flag with a "set this in
+  production" TODO. The panel is HTTP-only by design, so the flag could never be
+  turned on without breaking login; cookies are documented as not `Secure`.
 - **Trusted link no longer keys on USB driver alone.** A USB Ethernet dongle using
   `cdc_ncm` that carries the home LAN used to get code-less `/api/pair/auto`. Trust now
   needs a direct route inside the Sunbeam client subnets on an interface without a default route.

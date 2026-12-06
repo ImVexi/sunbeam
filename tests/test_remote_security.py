@@ -410,6 +410,17 @@ async def test_auto_pair_cookie_has_the_same_attributes_and_30_day_cap(srv, monk
 
 
 @pytest.mark.asyncio
+async def test_session_cookie_does_not_claim_secure_over_plain_http(srv):
+    token = await _pair(srv)
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": srv.pairing_code, "name": "t2"}) as r:
+            cookie = _session_cookie_header(r)
+    assert "secure" not in cookie
+    assert token
+
+
+@pytest.mark.asyncio
 async def test_expired_token_is_refused_even_if_the_cookie_is_still_sent(srv):
     token = await _pair(srv)
     client = srv._find_client_by_token(token)

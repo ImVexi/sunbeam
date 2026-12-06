@@ -481,9 +481,9 @@ class RemoteServer:
     def _set_session_cookie(self, response, token: str, max_age: int = SESSION_MAX_AGE) -> None:
         """Set the one session cookie with attributes identical on every path.
 
-        The panel is plain HTTP, so the cookie cannot carry `Secure`; everything else
-        (HttpOnly, SameSite=Strict, Path=/, a 30-day cap) applies to code pairing and
-        auto-pairing alike.
+        The panel is plain HTTP by design, so the cookie deliberately has no `Secure`
+        attribute (a Secure cookie would never be sent back); HttpOnly, SameSite=Strict,
+        Path=/ and the 30-day cap are enforced on every pairing path.
         """
         response.set_cookie(
             SESSION_COOKIE,
@@ -491,7 +491,6 @@ class RemoteServer:
             max_age=max_age,
             path="/",
             httponly=True,
-            secure=False,  # TODO: set to True in production with HTTPS
             samesite="Strict",
         )
 
