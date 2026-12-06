@@ -101,6 +101,12 @@ UI, performance, and documentation.
 
 ### Fixed
 
+- Stream telemetry now parses the lines this Sunshine build actually writes
+  (`Creating encoder [...]`, `[wayland] Resolution:`, `Streaming bitrate is <bps>`,
+  `Requested frame rate: 60fps`). The old patterns matched nothing, so the card showed
+  no data. Metrics this build does not log (dropped frames, capture/encode times) stay
+  explicitly unavailable instead of inventing numbers. A scrubbed real-log fixture
+  covers the parser, and the dead `get_pairing_pin` stub is gone.
 - `parse_log` returned the oldest encoder in the log instead of the newest: the
   newest-first scan let every older `Creating encoder [...]` line overwrite the
   current one. Client connection flags now also follow the most recent event rather

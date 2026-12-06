@@ -1,0 +1,17 @@
+[2026-12-06 04:15:53.786]: Info: [wayland] Resolution: 2360x1640
+[2026-12-06 04:15:53.797]: Info: Creating encoder [hevc_vaapi]
+[2026-12-06 04:15:53.797]: Info: Color coding: SDR (Rec. 709)
+[2026-12-06 04:15:53.797]: Info: Color depth: 10-bit
+[2026-12-06 04:15:53.817]: Info: Streaming bitrate is 1000000
+[2026-12-06 04:15:54.151]: Info: Creating encoder [av1_vaapi]
+[2026-12-06 04:15:54.151]: Info: Color coding: SDR (Rec. 709)
+[2026-12-06 04:15:54.151]: Info: Color depth: 10-bit
+[2026-12-06 04:15:54.178]: Info: Streaming bitrate is 1000000
+[2026-12-06 04:15:54.285]: Info: [wayland] Resolution: 1920x1200
+[2026-12-06 04:15:54.285]: Info: [wayland] Resolution: 2360x1640
+[2026-12-06 04:15:54.297]: Info: Found H.264 encoder: h264_vaapi [vaapi]
+[2026-12-06 04:15:54.297]: Info: Found HEVC encoder: hevc_vaapi [vaapi]
+[2026-12-06 04:15:54.297]: Info: Found AV1 encoder: av1_vaapi [vaapi]
+[2026-12-06 04:18:58.177]: Info: [pipewire] Compositor negotiated frame rate: 0/1, max: 60/1
+[2026-12-06 04:18:58.289]: Info: [pipewire] Requested frame rate: 60fps
+[2026-12-06 04:18:58.308]: Info: [pipewire] Compositor negotiated frame rate: 0/1, max: 60/1

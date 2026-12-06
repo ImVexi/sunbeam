@@ -211,21 +211,6 @@ class SunshineManager:
             encoder=log_entry.encoder
         )
     
-    def get_pairing_pin(self) -> Optional[str]:
-        """
-        Get current pairing PIN from logs.
-        
-        Returns:
-            PIN string if available
-        """
-        try:
-            log_entry = self.parse_log()
-            # PIN information could be in log entries; for now return None
-            # as it requires parsing specific log lines
-            return None
-        except Exception:
-            return None
-    
     def get_config(self) -> Optional[SunshineConfig]:
         """
         Parse Sunshine configuration.
