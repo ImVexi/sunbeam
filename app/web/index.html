@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Sunbeam</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="css/dashboard.css">
   <script src="js/theme.js" defer></script>
   <script src="js/core.js" defer></script>
   <script src="js/ui.js" defer></script>
@@ -24,6 +25,8 @@
   <script src="js/pages/telemetry.js" defer></script>
   <script src="js/pages/settings.js" defer></script>
   <script src="js/pages/speed.js" defer></script>
+  <script src="js/dashboard/model.js" defer></script>
+  <script src="js/pages/dashboard.js" defer></script>
   <script src="app.js" defer></script>
   <link rel="manifest" href="/manifest.webmanifest">
   <meta name="theme-color" id="theme-color-meta" content="#4da6ff">
@@ -84,6 +87,7 @@
           <nav class="nav-section">
             <p class="nav-label">Operate</p>
             <ul class="nav-list">
+              <li><a href="#" data-page="dashboard" class="nav-link">Dashboard</a></li>
               <li><a href="#" data-page="overview" class="nav-link active">Overview</a></li>
               <li><a href="#" data-page="display" class="nav-link">Display</a></li>
               <li><a href="#" data-page="streaming" class="nav-link">Streaming</a></li>
@@ -131,6 +135,73 @@
       </div>
       <main id="main" class="main" role="main">
         <div id="pages" class="pages">
+          <!-- Mission control Dashboard -->
+          <section id="page-dashboard" class="page" data-page="dashboard">
+            <div class="page-content dash">
+              <div class="dash-head">
+                <div>
+                  <h2>Mission control</h2>
+                  <p class="dash-sub" id="dash-summary">Waiting for the first snapshot…</p>
+                </div>
+                <label class="dash-toggle" for="dash-motion">
+                  <input type="checkbox" id="dash-motion">
+                  Animate traffic
+                </label>
+              </div>
+
+              <div class="dash-layout">
+                <div class="card dash-stage">
+                  <div class="dash-map" id="dash-map">
+                    <svg id="dash-svg" role="group" aria-labelledby="dash-svg-title">
+                      <title id="dash-svg-title">Live network topology. The same data is in the table below.</title>
+                      <g id="dash-edges"></g>
+                      <g id="dash-nodes"></g>
+                    </svg>
+                    <canvas id="dash-canvas" aria-hidden="true"></canvas>
+                  </div>
+                  <div class="dash-legend" aria-hidden="true">
+                    <span><i></i> up</span>
+                    <span><i class="down"></i> down</span>
+                    <span><i class="degraded"></i> degraded</span>
+                    <span><i class="candidate"></i> failover candidate</span>
+                    <span>particles = measured traffic</span>
+                  </div>
+                </div>
+
+                <aside class="dash-side">
+                  <section class="card dash-timeline" aria-labelledby="dash-timeline-title">
+                    <h3 id="dash-timeline-title">Timeline</h3>
+                    <ol id="dash-timeline" aria-live="polite">
+                      <li class="dash-timeline-empty">Watching the snapshot for changes…</li>
+                    </ol>
+                  </section>
+                  <section class="card dash-diagnosis" id="dash-diagnosis" aria-live="polite">
+                    <h3>Diagnosis</h3>
+                    <p class="dash-muted">Waiting for a snapshot.</p>
+                  </section>
+                </aside>
+              </div>
+
+              <section class="card dash-table-card" aria-labelledby="dash-table-title">
+                <h3 id="dash-table-title">Devices and links</h3>
+                <table class="dash-table">
+                  <caption>Text equivalent of the topology map. Select a row for details.</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Entity</th>
+                      <th scope="col">Kind</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Throughput</th>
+                      <th scope="col">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dash-table-body">
+                    <tr><td colspan="5" class="dash-muted">Waiting for the first snapshot…</td></tr>
+                  </tbody>
+                </table>
+              </section>
+            </div>
+          </section>
           <!-- Overview Page -->
           <section id="page-overview" class="page" data-page="overview">
             <div class="page-content">
@@ -800,12 +871,28 @@
 
       <!-- Bottom tab bar for small screens -->
       <nav id="tab-bar" class="tab-bar" role="tablist" aria-label="Quick navigation">
+        <a href="#" data-page="dashboard" role="tab" class="tab-btn" aria-label="Dashboard">Dashboard</a>
         <a href="#" data-page="overview" role="tab" class="tab-btn active" aria-label="Overview">Overview</a>
         <a href="#" data-page="display" role="tab" class="tab-btn" aria-label="Display">Display</a>
         <a href="#" data-page="streaming" role="tab" class="tab-btn" aria-label="Streaming">Streaming</a>
         <a href="#" data-page="settings" role="tab" class="tab-btn" aria-label="Settings">Settings</a>
       </nav>
     </div>
+
+    <!-- Dashboard node detail drawer -->
+    <div id="dash-drawer-scrim" class="dash-drawer-scrim" hidden></div>
+    <aside id="dash-drawer" class="dash-drawer" role="dialog" aria-modal="true"
+           aria-labelledby="dash-drawer-title" hidden>
+      <div class="dash-drawer-head">
+        <div>
+          <h3 id="dash-drawer-title">Details</h3>
+          <p id="dash-drawer-subtitle"></p>
+        </div>
+        <button id="dash-drawer-close" class="dash-drawer-close" type="button"
+                aria-label="Close details">×</button>
+      </div>
+      <div class="dash-drawer-body" id="dash-drawer-body"></div>
+    </aside>
 
     <!-- Modal Overlay -->
     <div id="modal-overlay" class="modal-overlay hidden" role="presentation"></div>

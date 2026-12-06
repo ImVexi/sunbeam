@@ -87,6 +87,9 @@
       if (page === 'pairing') {
         this.loadPairingPage(true);
       }
+      if (page === 'dashboard' && this.dashboardReady) {
+        this.startDashboardAnimation();
+      }
     },
 
     navigateTo(page) {
@@ -158,6 +161,7 @@
       this.loadTouchState();
       this.loadSettingsPage();
       this.renderSpeedAdvice();
+      this.renderDashboard();
     },
 
     capitalize(str) {
