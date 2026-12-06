@@ -24,6 +24,7 @@ import os
 import re
 import secrets
 import subprocess
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -90,6 +91,8 @@ def drop_private_usb(rows: List[dict]) -> List[dict]:
 
 # Idle pairing-watch interval: a local `ss` read only, no request to Sunshine.
 IDLE_PAIR_INTERVAL = 5.0
+PAIR_MISS_LIMIT = 2   # consecutive ticks a pending id may be absent from ss
+PAIR_MIN_AGE = 4.0    # seconds a session must have been seen before it can be cancelled
 
 
 class AppService:
@@ -128,13 +131,15 @@ class AppService:
         self._touch = None
         self._touch_gap_since = 0.0
         self._live_cache: tuple = (0.0, None)
-        self._pending_cache: tuple = (0.0, [])
         self._network_config = self._load_network_config()
         self._pairer = None
         self._pair_state: dict = {}
-        # Last /api/pin snapshot, so an idle watcher and the UI can share one answer
-        # instead of each paying for its own request. (timestamp, rows)
-        self._last_pairings: tuple = (0.0, [])
+        # One cached pairing snapshot shared by the watcher, desktop and web state.
+        self._pair_lock = threading.RLock()
+        self._pair_snap: tuple = (0.0, None)
+        self._pair_track: Dict[str, dict] = {}
+        self._pair_refreshing = False
+        self._clock = time.monotonic
         # Throughput collectors for each interface (created on demand in connections())
         self._throughput_collectors: Dict[str, ThroughputCollector] = {}
         self._install_touch_hooks()
@@ -157,7 +162,6 @@ class AppService:
             "sunshine.restart": self._sunshine_restart,
             "theme.select": self._theme_select,
             "apple.refresh": self._apple_refresh,
-            "pairing.auto": self._pairing_auto,
             "pairing.credentials": self._pairing_credentials,
             "pairing.pin": self._pairing_pin,
             "pairing.clear": self._pairing_clear,
@@ -386,106 +390,120 @@ class AppService:
 
         threading.Thread(target=link_loop, name="client-links", daemon=True).start()
 
-    def _pair_tick(self) -> float:
-        """Run one pairing pass and return how long to wait before the next.
+    @staticmethod
+    def _norm_addr(address: str) -> str:
+        address = str(address or "").strip().strip("[]")
+        if address.lower().startswith("::ffff:"):
+            address = address[7:]
+        return address.split("%", 1)[0]
 
-        ``client_attached`` is a local socket check, while ``pairings`` is an HTTPS GET
-        to Sunshine. With no client on the control channel and no session we already
-        know about, there is nothing to pair and polling every two seconds just fills
-        Sunshine's log. The idle check itself is a local socket table read, so it
-        still runs every few seconds: adoption needs the client still connected, and a
-        long idle gap would let a quick pairing attempt come and go unseen. The fast cadence comes back the
-        moment a client appears or a session is still pending.
+    def _invalidate_pairing(self) -> None:
+        with self._pair_lock:
+            self._pair_snap = (0.0, None)
+
+    def _pair_tick(self) -> float:
+        """One watcher pass; returns the delay before the next.
+
+        Idle (no client attached, nothing pending): local ``ss`` read only. Otherwise
+        fetch pending sessions and cancel any whose device has had no connection to
+        Sunshine for two consecutive passes and has been pending for at least
+        PAIR_MIN_AGE seconds. An unreadable ``ss`` never cancels. Sunshine is never
+        restarted from here.
         """
         pairer = self.pairing()
         attached, _peers = pairer.client_attached()
-        if not attached and not self._known_sessions():
+        with self._pair_lock:
+            known = bool(self._pair_snap[1] and self._pair_snap[1].get("pending"))
+        if not attached and not known:
+            self._pair_track.clear()
             return IDLE_PAIR_INTERVAL
-        auto = bool(self._settings.get("auto_pair", True))
-        results = pairer.approve_if_trusted(self.trusted_link, auto=auto)
-        for row in results:
-            self._pair_state = dict(row, at=int(time.time()))
-            self._audit_pairing(row)
-        self._expire_stale_session(pairer)
-        self._adopt_trusted_clients(pairer, auto)
+        snap = self.pairing_snapshot(max_age=0)
+        pending = snap["pending"]
+        now = self._clock()
+        ids = {row.get("id", "") for row in pending}
+        for gone in [i for i in self._pair_track if i not in ids]:
+            del self._pair_track[gone]
+        if pending:
+            found = pairer.peers()
+            if found is not None:
+                live = {self._norm_addr(a) for a in found}
+                for row in pending:
+                    pid = row.get("id", "")
+                    track = self._pair_track.setdefault(pid, {"first": now, "miss": 0})
+                    if self._norm_addr(row.get("address")) in live:
+                        track["miss"] = 0
+                        continue
+                    track["miss"] += 1
+                    if track["miss"] < PAIR_MISS_LIMIT or now - track["first"] < PAIR_MIN_AGE:
+                        continue
+                    result = pairer.cancel(pid)
+                    self._pair_track.pop(pid, None)
+                    event = {"event": "pairing.cancel_dead", "id": pid,
+                             "name": row.get("name"), "address": row.get("address"),
+                             "ok": bool(result.get("ok")), "error": result.get("error")}
+                    self._audit_pairing(event)
+                    self._invalidate_pairing()
+            self.pairing_snapshot(max_age=0)
         return 2.0
 
-    def _known_sessions(self) -> bool:
-        """Is there a session we have already seen that may still need attention?"""
-        return bool(self._last_pairings[1]) or bool(getattr(self, "_session_seen", {}))
+    def cached_pairing_snapshot(self) -> dict:
+        """Last snapshot, however old. Never touches the network; safe on the UI thread."""
+        with self._pair_lock:
+            snap = self._pair_snap[1]
+        if snap is None:
+            return {"pending": [], "error": None, "paired": []}
+        return dict(snap, pending=list(snap["pending"]), paired=list(snap["paired"]))
 
-    def _remember_pairings(self, rows) -> List[dict]:
-        rows = list(rows or [])
-        self._last_pairings = (time.time(), rows)
-        return rows
+    def refresh_pairing_async(self, done=None) -> None:
+        """Refresh the snapshot on a worker thread; ``done`` runs afterwards."""
+        import threading
 
-    def cached_pairings(self, max_age: float = 5.0) -> Optional[List[dict]]:
-        """The last ``pairings()`` answer, or None when it is too old to trust.
-
-        Sharing one snapshot keeps the watcher and the panel from each making the same
-        request; None tells the caller a fresh one is actually needed.
-        """
-        at, rows = self._last_pairings
-        if rows is not None and at and time.time() - at <= max_age:
-            return list(rows)
-        return None
-
-    def _expire_stale_session(self, pairer) -> None:
-        """Abandoned sessions block the next attempt, so retire them on a timer."""
-        try:
-            rows = self._remember_pairings(pairer.pairings())
-        except Exception:
-            return
-        ids = {row.get("id") or row.get("name") for row in rows}
-        now = time.time()
-        if not ids:
-            self._session_seen = {}
-            return
-        if not hasattr(self, "_session_seen"):
-            self._session_seen = {}
-        self._session_seen = {key: self._session_seen.get(key, now) for key in ids}
-        oldest = min(self._session_seen.values())
-        if now - oldest > 120:
-            # A client sitting on the control channel is mid-pairing: it is showing a PIN
-            # and waiting for it. Restarting Sunshine here destroys that attempt and the
-            # client simply mints another PIN, which reads as "the PIN was wrong".
-            attached, peers = pairer.client_attached()
-            if attached or pairer.streaming():
-                self._session_seen = {key: now for key in ids}
+        with self._pair_lock:
+            if self._pair_refreshing:
                 return
-            result = pairer.clear_sessions()
-            self._session_seen = {}
-            self._pair_state = dict(result, event="pairing.expired", at=int(now))
-            self._audit_pairing(self._pair_state)
+            self._pair_refreshing = True
 
-    def _adopt_trusted_clients(self, pairer, auto: bool) -> None:
-        """Register a client certificate outright when it arrives over a link we own.
+        def work():
+            try:
+                self.pairing_snapshot(max_age=0)
+            except Exception:
+                pass
+            finally:
+                with self._pair_lock:
+                    self._pair_refreshing = False
+            if done:
+                try:
+                    done()
+                except Exception:
+                    pass
 
-        This needs no Sunshine password and no PIN: possession of the cable or the
-        hotspot is the credential.
-        """
-        if not auto or pairer.streaming():
-            return
-        # A restart to load a new certificate would kill the very pairing session the
-        # client is waiting on, and Moonlight answers that with an immediate unpair.
-        # The watcher has just fetched this; only ask again when that snapshot is stale.
-        sessions = self.cached_pairings()
-        if sessions is None:
-            sessions = self._remember_pairings(pairer.pairings())
-        if sessions:
-            return
-        certificates = pairer.new_certificates()
-        if not certificates:
-            return
-        peers = pairer.peers()
-        labels = {peer: self.trusted_link(peer) for peer in peers} if peers else {}
-        if not peers or not all(labels.values()):
-            return
-        link = next(iter(labels.values()))
-        result = pairer.adopt(certificates, f"Auto-paired on {link}")
-        result.update({"at": int(time.time()), "link": link, "event": "pairing.adopt"})
-        self._pair_state = result
-        self._audit_pairing(result)
+        threading.Thread(target=work, name="pairing-refresh", daemon=True).start()
+
+    def pairing_snapshot(self, max_age: float = 2.0) -> dict:
+        """The single source of pairing state: pending sessions, error, paired names."""
+        with self._pair_lock:
+            at, snap = self._pair_snap
+            if snap is not None and time.time() - at <= max_age:
+                return dict(snap, pending=list(snap["pending"]), paired=list(snap["paired"]))
+        pairer = self.pairing()
+        pending: List[dict] = []
+        error = None
+        if pairer.has_credentials():
+            rows, error = pairer.pairings_status()
+            for row in rows:
+                address = row.get("address", "")
+                pending.append({"id": row.get("id", ""), "name": row.get("name", ""),
+                                "address": address, "link": self.trusted_link(address)})
+        else:
+            error = None
+        try:
+            paired = list(pairer.clients()) if pairer.has_credentials() else []
+        except Exception:
+            paired = []
+        snap = {"pending": pending, "error": error, "paired": paired}
+        with self._pair_lock:
+            self._pair_snap = (time.time(), snap)
+        return dict(snap, pending=list(pending), paired=list(paired))
 
     def _audit_pairing(self, row: dict) -> None:
         try:
@@ -496,28 +514,13 @@ class AppService:
             pass
 
     def pairing_state(self) -> dict:
-        pairer = self.pairing()
-        now = time.time()
-        pending = self._pending_cache[1]
-        if now - self._pending_cache[0] > 3:
-            pending = []
-            if pairer.has_credentials():
-                for row in pairer.pairings():
-                    address = row.get("address", "")
-                    pending.append({"name": row.get("name", ""), "address": address,
-                                    "id": row.get("id", ""), "link": self.trusted_link(address)})
-            self._pending_cache = (now, pending)
+        snap = self.pairing_snapshot()
         return {
-            "auto": bool(self._settings.get("auto_pair", True)),
-            "has_credentials": pairer.has_credentials(),
+            "has_credentials": self.pairing().has_credentials(),
             "last": self._pair_state,
-            "pending": pending,
+            "pending": snap["pending"],
+            "error": snap["error"],
         }
-
-    def _pairing_auto(self, payload: dict) -> dict:
-        self._settings["auto_pair"] = bool(payload.get("enabled"))
-        self._save_settings()
-        return self.pairing_state()
 
     def _pairing_credentials(self, payload: dict) -> dict:
         username = str(payload.get("username") or "admin").strip() or "admin"
@@ -525,35 +528,45 @@ class AppService:
         if not password:
             raise ServiceError("a Sunshine web password is required")
         self.pairing().set_credentials(username, password)
-        # Prove it now rather than discovering it at the moment a client asks.
-        probe = self.pairing().submit("0000", "credential check")
+        self._invalidate_pairing()
+        # Prove it now with a read-only request; no pairing session is touched.
+        ok, error = self.pairing().check_credentials()
         state = self.pairing_state()
-        state["probe"] = probe
+        state["probe"] = {"ok": ok, "error": error}
         return state
 
     def _pairing_clear(self, payload: dict) -> dict:
         pairer = self.pairing()
-        # Clearing restarts Sunshine. With the client still on the control channel it
-        # is mid-handshake and showing its PIN; a restart kills that attempt and leaves
-        # Moonlight stuck without a fresh code. Only an explicit force overrides.
-        if not payload.get("force"):
-            attached, _peers = pairer.client_attached()
-            if attached:
-                raise ServiceError(
-                    "A device is pairing right now. Type its PIN, or cancel on the device first.")
-        result = pairer.clear_sessions()
-        self._pending_cache = (0.0, [])
-        self._pair_state = dict(result, event="pairing.clear", at=int(time.time()))
-        return result
+        wanted = str(payload.get("id") or "")
+        rows, error = pairer.pairings_status()
+        if error:
+            raise ServiceError(error)
+        ids = [r.get("id", "") for r in rows if not wanted or r.get("id") == wanted]
+        if wanted and not ids:
+            self._invalidate_pairing()
+            raise ServiceError("That pairing request is gone")
+        failures = []
+        for pairing_id in ids:
+            result = pairer.cancel(pairing_id)
+            if not result.get("ok"):
+                failures.append(result.get("error") or "cancel failed")
+        self._invalidate_pairing()
+        self._pair_state = {"ok": not failures, "event": "pairing.clear",
+                            "cancelled": len(ids) - len(failures), "at": int(time.time())}
+        if failures:
+            raise ServiceError(failures[0])
+        return {"ok": True, "cancelled": len(ids)}
 
     def _pairing_pin(self, payload: dict) -> dict:
         pin = str(payload.get("pin") or "").strip()
-        if not pin.isdigit():
-            raise ServiceError("PIN must be digits")
-        result = self.pairing().submit(pin, str(payload.get("name") or ""))
-        # The PIN itself is not kept: it is a one-shot credential, and _pair_state is
-        # served to every authenticated client in /api/state.
-        self._pair_state = dict(result, at=int(time.time()))
+        result = self.pairing().submit(pin, str(payload.get("name") or ""),
+                                       str(payload.get("id") or "") or None)
+        self._invalidate_pairing()
+        # The PIN itself is not kept: _pair_state is served to every web client.
+        self._pair_state = {"ok": bool(result.get("ok")), "event": "pairing.pin",
+                            "error": result.get("error"), "at": int(time.time())}
+        if not result.get("ok"):
+            raise ServiceError(result.get("error") or "pairing failed")
         return result
 
     def _restore_leftover_profile(self) -> None:
@@ -582,7 +595,6 @@ class AppService:
     def _load_settings(self) -> dict:
         defaults = {
             "touch_profile": False, 
-            "auto_pair": True, 
             "touch_keyboard": False,
             "uplinks": UplinkSettings().to_dict(),
             "uplink_apply_enabled": False,
@@ -2061,7 +2073,6 @@ class AppService:
             {"name": "sunshine.restart", "disruptive": True},
             {"name": "theme.select", "disruptive": False},
             {"name": "apple.refresh", "disruptive": False},
-            {"name": "pairing.auto", "disruptive": False},
             {"name": "pairing.credentials", "disruptive": False},
             {"name": "pairing.pin", "disruptive": False},
             {"name": "pairing.clear", "disruptive": False},

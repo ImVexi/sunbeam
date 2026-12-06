@@ -82,15 +82,16 @@
         }
       });
 
-      // Export telemetry
-      const autoPair = document.getElementById('toggle-auto-pair');
-      if (autoPair) {
-        autoPair.addEventListener('click', () => {
-          const want = !autoPair.classList.contains('active');
-          autoPair.classList.toggle('active', want);
-          this.sendCommand('pairing.auto', { enabled: want });
-        });
-      }
+      // PIN fields take exactly four digits. Strip anything else on paste/type and keep
+      // each Approve in step; rows added later are covered by listening on the document.
+      document.addEventListener('input', e => {
+        const input = e.target?.closest?.('[data-pin-input]');
+        if (!input) return;
+        const digits = input.value.replace(/[^0-9]/g, '').slice(0, 4);
+        if (input.value !== digits) input.value = digits;
+        this.syncPinButtons();
+      });
+
       const saveCreds = document.getElementById('btn-save-sunshine-creds');
       if (saveCreds) {
         saveCreds.addEventListener('click', async () => {
@@ -103,46 +104,119 @@
           const result = await this.sendCommand('pairing.credentials', { username: user, password: pass });
           const probe = result?.probe;
           document.getElementById('pairing-status').textContent = probe?.ok
-            ? 'Credentials work. Trusted clients will be approved automatically.'
+            ? 'Credentials work. Enter the PIN a client shows to pair it.'
             : `Could not authenticate: ${probe?.error || 'unknown error'}`;
           document.getElementById('sunshine-pass').value = '';
         });
       }
+
+      // A command reply is only a success when it says ok. The backend reports a refusal
+      // as ok:false with an error, and "Approved" would be a lie otherwise.
+      const approvedToast = (result, who) => {
+        const ok = result?.ok === true;
+        this.showToast(ok
+          ? `${who || 'Client'} approved`
+          : `Not approved: ${result?.error || 'Sunshine did not answer'}`,
+          ok ? 'success' : 'error');
+        return ok;
+      };
+
       const approveBanner = document.getElementById('btn-pair-request-approve');
       if (approveBanner) {
         approveBanner.addEventListener('click', async () => {
           const field = document.getElementById('pair-request-pin');
           const pin = field.value.trim();
-          if (!pin) {
+          const waiting = (this.state?.pairing?.pending || [])[0];
+          if (!this.isValidPin(pin)) {
             field.focus();
             return;
           }
-          const waiting = (this.state?.pairing?.pending || [])[0];
-          const result = await this.sendCommand('pairing.pin', { pin, name: waiting?.name || '' });
-          this.showToast(result?.ok ? 'Client approved' : `Not approved: ${result?.error || 'unknown'}`,
-                         result?.ok ? 'success' : 'error');
-          field.value = '';
+          // The id is what ties the PIN to this request; a name is only a label.
+          if (!waiting || waiting.id === undefined || waiting.id === null) {
+            this.showToast('No pairing request is waiting', 'error');
+            return;
+          }
+          approveBanner.disabled = true;
+          const result = await this.sendCommand('pairing.pin', { pin, id: waiting.id, name: waiting.name || '' });
+          approveBanner.disabled = false;
+          if (approvedToast(result, waiting.name)) field.value = '';
+          this.syncPinButtons();
         });
       }
 
       const clearSession = document.getElementById('btn-pair-request-clear');
       if (clearSession) {
         clearSession.addEventListener('click', async () => {
-          const result = await this.sendCommand('pairing.clear', {});
-          this.showToast(result?.ok ? 'Session cleared — tap Connect on the iPad again'
-                                    : `Could not clear: ${result?.error || 'unknown'}`,
-                         result?.ok ? 'success' : 'error');
+          const waiting = (this.state?.pairing?.pending || [])[0];
+          if (!waiting || waiting.id === undefined || waiting.id === null) return;
+          clearSession.disabled = true;
+          const result = await this.sendCommand('pairing.clear', { id: waiting.id });
+          clearSession.disabled = false;
+          const ok = result?.ok === true;
+          this.showToast(ok ? 'Pairing request cancelled'
+                            : `Could not cancel: ${result?.error || 'unknown error'}`,
+                         ok ? 'success' : 'error');
+        });
+      }
+
+      // Pending requests on the Pairing page: approve or cancel the row acted on.
+      const requestList = document.getElementById('pairing-requests');
+      if (requestList) {
+        requestList.addEventListener('click', async e => {
+          const row = e.target.closest('.pairing-request');
+          if (!row) return;
+          const id = row.dataset.id;
+          if (!id) return;
+
+          const cancel = e.target.closest('[data-action="cancel"]');
+          if (cancel) {
+            cancel.disabled = true;
+            const result = await this.sendCommand('pairing.clear', { id });
+            cancel.disabled = false;
+            const ok = result?.ok === true;
+            this.showToast(ok ? 'Pairing request cancelled'
+                              : `Could not cancel: ${result?.error || 'unknown error'}`,
+                           ok ? 'success' : 'error');
+            return;
+          }
+
+          const approve = e.target.closest('[data-pin-approve]');
+          if (!approve) return;
+          const field = row.querySelector('[data-pin-input]');
+          const pin = field ? field.value.trim() : '';
+          if (!this.isValidPin(pin)) {
+            if (field) field.focus();
+            return;
+          }
+          const name = row.querySelector('.request-name')?.textContent || '';
+          approve.disabled = true;
+          const result = await this.sendCommand('pairing.pin', { pin, id, name });
+          approve.disabled = false;
+          if (approvedToast(result, name) && field) field.value = '';
+          this.syncPinButtons();
         });
       }
 
       const submitPin = document.getElementById('btn-submit-pin');
       if (submitPin) {
         submitPin.addEventListener('click', async () => {
-          const pin = document.getElementById('manual-pin').value.trim();
-          if (!pin) return;
-          const result = await this.sendCommand('pairing.pin', { pin });
-          this.showToast(result?.ok ? 'Client approved' : `Not approved: ${result?.error || 'unknown'}`, result?.ok ? 'success' : 'error');
-          document.getElementById('manual-pin').value = '';
+          const field = document.getElementById('manual-pin');
+          const pin = field.value.trim();
+          const waiting = (this.state?.pairing?.pending || [])[0];
+          if (!this.isValidPin(pin)) {
+            field.focus();
+            return;
+          }
+          // Only one request can be waiting if there is no row to pick from.
+          if (!waiting || waiting.id === undefined || waiting.id === null) {
+            this.showToast('No pairing request is waiting', 'error');
+            return;
+          }
+          submitPin.disabled = true;
+          const result = await this.sendCommand('pairing.pin', { pin, id: waiting.id, name: waiting.name || '' });
+          submitPin.disabled = false;
+          if (approvedToast(result, waiting.name)) field.value = '';
+          this.syncPinButtons();
         });
       }
 

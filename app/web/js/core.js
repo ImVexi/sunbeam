@@ -92,7 +92,8 @@
       }
 
       if (page === 'pairing') {
-        // Fetch once on entry: the PIN and the client list are not in the state push.
+        // The PIN and client list still come from their endpoints; pending requests are
+        // in the state push and are rendered on every applyState.
         this.loadPairingPage(true);
       }
     },
@@ -161,6 +162,7 @@
       this.renderUplinkStatus();
       this.loadTelemetryPage();
       this.loadIpadPage();
+      this.loadPairingStatus();
       this.loadTouchState();
       this.loadSettingsPage();
     },

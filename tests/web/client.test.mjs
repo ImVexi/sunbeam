@@ -471,6 +471,93 @@ async function run() {
     check("unreachable banner styles exist", css.includes(".backend-banner[hidden]"));
   }
 
+  // 11. Pairing requests: ids, four-digit PINs, cancel, errors, live re-render.
+  {
+    const request = { id: "req-42", name: "iPad", address: "10.0.0.5", link: "usb (cable)" };
+    const pairingState = {
+      ...STATE,
+      pairing: { has_credentials: true, last: {}, pending: [request], error: null },
+    };
+    const { window, calls } = makeWindow({ authenticated: true, state: pairingState });
+    await sleep(60);
+    const doc = window.document;
+    const app = window.__app;
+
+    const pairingLink = Array.from(doc.querySelectorAll("[data-page]")).find(n => n.dataset.page === "pairing");
+    pairingLink.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await sleep(40);
+
+    const rows = () => Array.from(doc.querySelectorAll(".pairing-request"));
+    check("pending request rendered on the pairing page", rows().length === 1, `${rows().length} rows`);
+    check("request row is keyed by id", rows()[0]?.dataset.id === "req-42");
+    check("request shows the client name", rows()[0]?.textContent.includes("iPad"));
+
+    const pinField = rows()[0]?.querySelector("[data-pin-input]");
+    const approve = rows()[0]?.querySelector("[data-pin-approve]");
+    check("pin field takes four digits", pinField?.maxLength === 4 && pinField?.getAttribute("pattern") === "[0-9]{4}");
+    check("approve starts disabled", approve?.disabled === true);
+    pinField.value = "12";
+    pinField.dispatchEvent(new window.Event("input", { bubbles: true }));
+    check("approve stays disabled for a short PIN", approve.disabled === true);
+    pinField.value = "4821";
+    pinField.dispatchEvent(new window.Event("input", { bubbles: true }));
+    check("approve enables for four digits", approve.disabled === false);
+
+    approve.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await sleep(40);
+    const pinCall = calls.filter(c => c.url.includes("/api/command")).pop();
+    const pinBody = pinCall ? JSON.parse(pinCall.options.body) : {};
+    check("approval sends the request id", pinBody.name === "pairing.pin" && pinBody.payload?.id === "req-42",
+      JSON.stringify(pinBody));
+    check("approval sends the typed PIN", pinBody.payload?.pin === "4821", JSON.stringify(pinBody));
+    check("approval sends the client name", pinBody.payload?.name === "iPad");
+
+    const cancel = rows()[0]?.querySelector('[data-action="cancel"]');
+    cancel.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await sleep(40);
+    const clearCall = calls.filter(c => c.url.includes("/api/command")).pop();
+    const clearBody = clearCall ? JSON.parse(clearCall.options.body) : {};
+    check("cancel sends pairing.clear with the id",
+      clearBody.name === "pairing.clear" && clearBody.payload?.id === "req-42", JSON.stringify(clearBody));
+
+    // A vanished request must not leave a stale row behind.
+    app.state.pairing = { ...app.state.pairing, pending: [] };
+    app.applyState();
+    await sleep(10);
+    check("rows disappear when the request is gone", rows().length === 0, `${rows().length} rows`);
+    const manual = doc.getElementById("manual-pin");
+    check("manual PIN is disabled with no request", manual?.disabled === true);
+    check("manual PIN says no device is asking", doc.getElementById("manual-pin-note")?.textContent.includes("No device is asking to pair"));
+
+    // A new request id clears whatever was typed for the previous one.
+    manual.value = "1111";
+    app.state.pairing = { ...app.state.pairing, pending: [{ ...request, id: "req-43" }] };
+    app.applyState();
+    await sleep(10);
+    check("input clears when the request id changes", manual.value === "" && rows()[0]?.dataset.id === "req-43");
+  }
+
+  // 12. pairing.error is shown instead of the cheerful waiting line.
+  {
+    const error = "Sunshine did not answer: wrong password";
+    const pairingState = {
+      ...STATE,
+      pairing: { has_credentials: true, last: {}, pending: [], error },
+    };
+    const { window } = makeWindow({ authenticated: true, state: pairingState });
+    await sleep(60);
+    const doc = window.document;
+    const pairingLink = Array.from(doc.querySelectorAll("[data-page]")).find(n => n.dataset.page === "pairing");
+    pairingLink.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await sleep(30);
+    const shown = doc.getElementById("pairing-error");
+    check("pairing error is visible", Boolean(shown) && !shown.hidden && shown.textContent.includes("wrong password"));
+    const status = doc.getElementById("pairing-status");
+    check("settings status shows the refusal", status?.textContent.includes("wrong password"),
+      status?.textContent);
+    check("settings status is flagged as a refusal", status?.classList.contains("rejected"));
+  }
+
   console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) failed`);
   process.exit(failures === 0 ? 0 : 1);
 }

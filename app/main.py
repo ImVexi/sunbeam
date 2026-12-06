@@ -1219,65 +1219,45 @@ def build_engine(runner=None, controller=None):
                 sunshineRows = Property(list, lambda self: self._sun.snapshot(), notify=sunSettingsChanged)
                 pairingRequests = Property(list, lambda self: self._pairing_requests(),
                                            notify=sunSettingsChanged)
+                pairingError = Property(str, lambda self: self._pairing_error(),
+                                        notify=sunSettingsChanged)
                 pairedClients = Property(list, lambda self: self._paired_clients(),
                                           notify=sunSettingsChanged)
                 sunshineConfigPath = Property(str, lambda self: self._sun.config_path, notify=sunSettingsChanged)
                 helperAvailable = Property(bool, lambda self: self._controller.helper_available(),
                                            notify=sunSettingsChanged)
 
-                def _pairing_requests(self):
-                    """Pairing sessions Sunshine is holding, with the link they came from.
+                def _pair_snap(self):
+                    try:
+                        return self._service.cached_pairing_snapshot()
+                    except Exception:
+                        return {"pending": [], "error": "Pairing state unavailable", "paired": []}
 
-                    Sunshine never prints the PIN — the client generates it — so the app
-                    can only tell you who is asking and take the digits. The service's
-                    watcher already polls this endpoint; reuse that snapshot so a repaint
-                    does not add another GET to Sunshine.
-                    """
-                    import time as _time
-                    rows: list | None = None
-                    cached = getattr(self._service, "cached_pairings", None)
-                    if callable(cached):
-                        try:
-                            snapshot = cached(2)
-                            rows = snapshot if isinstance(snapshot, list) else None
-                        except Exception:
-                            rows = None
-                    if rows is None:
-                        cache = getattr(self, "_pair_cache", (0.0, []))
-                        if _time.time() - cache[0] < 2.0:
-                            return cache[1]
-                        try:
-                            rows = self._service.pairing().pairings()
-                        except Exception:
-                            rows = []
-                    mapped = []
-                    for row in rows:
-                        address = row.get("address", "")
-                        mapped.append({"name": row.get("name", ""), "address": address,
-                                       "id": row.get("id", ""),
-                                       "link": self._service.trusted_link(address)})
-                    self._pair_cache = (_time.time(), mapped)
-                    return mapped
+                def _pairing_requests(self):
+                    """Pending Sunshine sessions; one snapshot shared with the web panel."""
+                    return self._pair_snap()["pending"]
+
+                def _pairing_error(self):
+                    return self._pair_snap().get("error") or ""
 
                 def _paired_clients(self):
-                    names = []
-                    try:
-                        names = self._service.pairing().clients()
-                    except Exception:
-                        names = []
+                    names = self._pair_snap().get("paired") or []
                     return names or self._sun.paired_clients()
 
-                @Slot(result=str)
-                def clearPairingSession(self):
-                    result = self._service.execute("pairing.clear", {}, "desktop")
-                    self.sunSettingsChanged.emit()
-                    return "" if result["ok"] else (result.get("error") or "could not clear")
-
-                @Slot(str, str, result=str)
-                def submitPairingPin(self, pin, name):
+                @Slot(str, result=str)
+                def clearPairingSession(self, pairing_id):
                     result = self._service.execute(
-                        "pairing.pin", {"pin": pin, "name": name}, "desktop")
+                        "pairing.clear", {"id": pairing_id} if pairing_id else {}, "desktop")
                     self.sunSettingsChanged.emit()
+                    self._service.refresh_pairing_async(self.sunSettingsChanged.emit)
+                    return "" if result["ok"] else (result.get("error") or "could not cancel")
+
+                @Slot(str, str, str, result=str)
+                def submitPairingPin(self, pin, pairing_id, name):
+                    result = self._service.execute(
+                        "pairing.pin", {"pin": pin, "id": pairing_id, "name": name}, "desktop")
+                    self.sunSettingsChanged.emit()
+                    self._service.refresh_pairing_async(self.sunSettingsChanged.emit)
                     return "" if result["ok"] else (result.get("error") or "pairing failed")
 
                 @Slot(str, str, result=str)
@@ -1293,7 +1273,10 @@ def build_engine(runner=None, controller=None):
 
                 @Slot()
                 def refreshSunshine(self):
+                    # Cached read now; the network refresh runs off the UI thread and
+                    # signals again when it lands.
                     self.sunSettingsChanged.emit()
+                    self._service.refresh_pairing_async(self.sunSettingsChanged.emit)
 
                 @Slot()
                 def restartSunshine(self):

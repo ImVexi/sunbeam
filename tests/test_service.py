@@ -63,51 +63,6 @@ def _service_for_expiry():
     return service
 
 
-def test_expiry_leaves_a_pairing_session_alone_while_the_client_is_attached():
-    """Restarting Sunshine to tidy up a pending session kills the attempt it is
-    authorising: the client is sitting on that connection showing a PIN, and it comes
-    back with a different PIN, which looks like a wrong digit."""
-    import time
-    from types import SimpleNamespace
-
-    service = _service_for_expiry()
-    calls = []
-    pairer = SimpleNamespace(
-        pairings=lambda: [{"id": "a" * 32, "name": "roth", "address": "10.0.0.35"}],
-        client_attached=lambda: (True, ["10.0.0.35:5000"]),
-        streaming=lambda: False,
-        clear_sessions=lambda: calls.append("restarted"),
-    )
-    service._session_seen = {"a" * 32: time.time() - 600}
-
-    service._expire_stale_session(pairer)
-
-    assert calls == []
-    assert time.time() - service._session_seen["a" * 32] < 5
-
-
-def test_expiry_retires_an_abandoned_session_nobody_is_attached_to():
-    """With no client holding the control channel the id collision is real, so the
-    session must go, otherwise Moonlight's fixed client id blocks the next attempt."""
-    import time
-    from types import SimpleNamespace
-
-    service = _service_for_expiry()
-    calls = []
-    pairer = SimpleNamespace(
-        pairings=lambda: [{"id": "b" * 32, "name": "roth", "address": "10.0.0.35"}],
-        client_attached=lambda: (False, []),
-        streaming=lambda: False,
-        clear_sessions=lambda: (calls.append("restarted"), {"ok": True})[1],
-    )
-    service._session_seen = {"b" * 32: time.time() - 600}
-
-    service._expire_stale_session(pairer)
-
-    assert calls == ["restarted"]
-
-
-
 def test_ipad_only_requires_a_streamed_output_not_just_the_flag():
     """stream_live is a flag the controller sets; it outlived a disconnect and left the
     desktop in touch mode with nothing streaming. The output has to exist."""
@@ -527,10 +482,14 @@ def test_speed_advice_works_when_the_app_hands_over_settings_not_a_manager(tmp_p
 
 def test_submitted_pairing_pin_is_not_kept_in_state():
     """The PIN is a one-shot credential; state is served to every paired client."""
+    import pytest
+
+    from app.core.service import ServiceError
+
     service, _ = _mode_service()
 
     class StubPairer:
-        def submit(self, pin, name):
+        def submit(self, pin, name, pairing_id=None):
             return {"ok": False, "error": "no credentials"}
 
         def has_credentials(self):
@@ -538,7 +497,8 @@ def test_submitted_pairing_pin_is_not_kept_in_state():
 
     service.pairing = lambda: StubPairer()
 
-    service._pairing_pin({"pin": "424242", "name": "iPad"})
+    with pytest.raises(ServiceError):
+        service._pairing_pin({"pin": "424242", "name": "iPad"})
 
     assert "pin" not in service.pairing_state()["last"]
 

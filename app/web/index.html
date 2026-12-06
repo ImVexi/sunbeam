@@ -122,10 +122,11 @@
           <span id="pair-request-note">Type the PIN shown on the iPad.</span>
         </div>
         <div class="pair-banner-actions">
-          <input type="text" id="pair-request-pin" class="text-input pin-input"
-                 inputmode="numeric" maxlength="9" placeholder="PIN" aria-label="Pairing PIN">
-          <button id="btn-pair-request-approve" class="btn btn-primary btn-compact">Approve</button>
-          <button id="btn-pair-request-clear" class="btn btn-secondary btn-compact">New session</button>
+          <input type="text" id="pair-request-pin" class="text-input pin-input" data-pin-input
+                 inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="one-time-code"
+                 placeholder="PIN" aria-label="Pairing PIN">
+          <button id="btn-pair-request-approve" class="btn btn-primary btn-compact" data-pin-approve>Approve</button>
+          <button id="btn-pair-request-clear" class="btn btn-secondary btn-compact">Cancel request</button>
         </div>
       </div>
       <main id="main" class="main" role="main">
@@ -276,6 +277,13 @@
                   <button id="btn-copy-pin" class="btn btn-secondary" aria-label="Copy PIN">Copy</button>
                   <p class="text-dim" id="pin-expires">Expires in —</p>
                 </div>
+              </div>
+
+              <div class="card" id="pairing-requests-card">
+                <h3>Pairing requests</h3>
+                <p class="note-line rejected" id="pairing-error" role="alert" hidden></p>
+                <div id="pairing-requests" class="pairing-requests"></div>
+                <p class="note-line" id="pairing-requests-empty">No device is asking to pair.</p>
               </div>
 
               <div class="card">
@@ -696,14 +704,8 @@
               <!-- Streaming client pairing -->
               <div class="card" id="pairing-settings-card">
                 <h3>Streaming client pairing</h3>
-                <label class="toggle">
-                  <span class="toggle-label">Approve clients automatically on USB and hotspot</span>
-                  <button type="button" class="toggle-switch" id="toggle-auto-pair"
-                          role="switch" aria-label="Approve clients automatically on USB and hotspot"></button>
-                </label>
                 <p class="note-line">
-                  A client on the cable or on this machine's hotspot is approved without typing its
-                  PIN. Anything arriving over the home network still needs the PIN entered by hand.
+                  Each streaming client shows a PIN; enter it here to approve the pairing.
                   Once approved, the client stays paired on any connection.
                 </p>
                 <div class="form-group">
@@ -719,9 +721,12 @@
                 <div class="form-group">
                   <label for="manual-pin">Approve a PIN by hand</label>
                   <div class="inline-field">
-                    <input type="text" id="manual-pin" class="text-input" inputmode="numeric" maxlength="9" placeholder="1234">
-                    <button id="btn-submit-pin" class="btn btn-secondary btn-compact">Approve</button>
+                    <input type="text" id="manual-pin" class="text-input" data-pin-input
+                           inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="one-time-code"
+                           placeholder="1234">
+                    <button id="btn-submit-pin" class="btn btn-secondary btn-compact" data-pin-approve>Approve</button>
                   </div>
+                  <p class="note-line" id="manual-pin-note" hidden>No device is asking to pair</p>
                 </div>
               </div>
 

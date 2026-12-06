@@ -117,6 +117,9 @@ Item {
             readonly property var request: controller.pairingRequests.length > 0
                                            ? controller.pairingRequests[0] : null
 
+            property string requestId: request ? request.id : ""
+            onRequestIdChanged: { pinEntry.text = ""; approvalNote.text = "" }
+
             // Requests arrive from the device, not from this window: re-read while the
             // page is on screen, or a waiting client stays invisible until a click.
             Timer {
@@ -139,7 +142,9 @@ Item {
                     TextField {
                         id: pinEntry
                         placeholderText: "PIN"
-                        maximumLength: 9
+                        maximumLength: 4
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        validator: RegularExpressionValidator { regularExpression: /[0-9]{0,4}/ }
                         selectByMouse: true
                         implicitWidth: 110
                         horizontalAlignment: TextInput.AlignHCenter
@@ -149,12 +154,12 @@ Item {
                         onAccepted: approveButton.clicked()
                     }
                     AppButton {
-                        text: "New session"
+                        text: "Cancel request"
                         enabled: pairingCard.request !== null
                         onClicked: {
-                            var err = controller.clearPairingSession()
+                            var err = controller.clearPairingSession(pairingCard.request.id)
                             approvalNote.text = err === ""
-                                ? "Old session dropped. Start the connection again on the device."
+                                ? "Request cancelled. Start the connection again on the device."
                                 : err
                             approvalNote.color = err === "" ? controller.theme.good : controller.theme.bad
                         }
@@ -162,9 +167,10 @@ Item {
                     AppButton {
                         id: approveButton
                         text: "Approve"
-                        enabled: pairingCard.request !== null && pinEntry.text.length >= 4
+                        enabled: pairingCard.request !== null && /^[0-9]{4}$/.test(pinEntry.text)
                         onClicked: {
-                            var err = controller.submitPairingPin(pinEntry.text.trim(),
+                            var err = controller.submitPairingPin(pinEntry.text,
+                                                                  pairingCard.request.id,
                                                                   pairingCard.request.name)
                             if (err === "") {
                                 pinEntry.text = ""
@@ -189,9 +195,18 @@ Item {
             }
 
             FormRow {
-                visible: pairingCard.request === null
+                visible: pairingCard.request === null && controller.pairingError === ""
                 label: "No client is asking to pair"
-                description: "Start the connection on the device; the request appears here within a second."
+                description: "Start the connection on the device; the request appears here within a couple of seconds."
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: controller.pairingError !== ""
+                text: controller.pairingError
+                color: controller.theme.bad
+                font.pixelSize: 13
+                wrapMode: Text.WordWrap
             }
         }
 

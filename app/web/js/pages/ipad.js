@@ -5,6 +5,78 @@
   const ns = global.Sunbeam || (global.Sunbeam = {});
   ns.parts = ns.parts || {};
   Object.assign(ns.parts, {
+    // Pairing status is updated independently of the touch card: applyState calls it on
+    // every push even when the snapshot carries no touch section.
+    loadPairingStatus() {
+      const pairing = this.state?.pairing;
+      if (!pairing) return;
+
+      const pending = Array.isArray(pairing.pending) ? pairing.pending : [];
+      const waiting = pending[0];
+      const error = typeof pairing.error === 'string' ? pairing.error.trim() : '';
+
+      // A different request means the PIN in the field belongs to the previous one.
+      const requestId = waiting ? String(waiting.id === null || waiting.id === undefined ? '' : waiting.id) : '';
+      if (this._pairRequestId !== requestId) {
+        this._pairRequestId = requestId;
+        ['pair-request-pin', 'manual-pin'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.value = '';
+        });
+      }
+
+      const status = document.getElementById('pairing-status');
+      if (status) {
+        const last = pairing.last || {};
+        status.classList.toggle('rejected', Boolean(error));
+        if (error) {
+          // Sunshine refused or did not answer. That reason is the useful part, so it
+          // replaces the cheerful "waiting" line instead of hiding behind it.
+          status.textContent = error;
+        } else if (!pairing.has_credentials) {
+          status.textContent = 'No Sunshine password stored yet.';
+        } else if (waiting) {
+          const link = (waiting.link || '').split(' (')[0];
+          status.textContent = `${waiting.name || 'A client'} is asking to pair from ${waiting.address}`
+            + `${link ? ' over ' + link : ''} — type the PIN from the iPad and press Approve.`;
+        } else if (last.pin) {
+          status.textContent = `${last.ok ? 'Approved' : 'Not approved'} PIN ${last.pin}${last.error ? ' — ' + last.error : ''}`;
+        } else {
+          status.textContent = 'Ready: waiting for a client to ask.';
+        }
+      }
+
+      const card = document.getElementById('pairing-settings-card');
+      if (card) card.classList.toggle('attention', Boolean(waiting));
+
+      // The request only lives for a moment, so put the field where the eyes already are.
+      const banner = document.getElementById('pair-request-banner');
+      if (banner) {
+        banner.hidden = !waiting;
+        if (waiting) {
+          document.getElementById('pair-request-title').textContent =
+            `${waiting.name || 'A client'} is asking to pair`;
+          const link = (waiting.link || '').split(' (')[0];
+          document.getElementById('pair-request-note').textContent =
+            `from ${waiting.address}${link ? ' over ' + link : ''} — type the PIN shown on the iPad.`;
+        }
+      }
+
+      // Without a request there is nothing a typed PIN could be matched to.
+      const manual = document.getElementById('manual-pin');
+      const manualNote = document.getElementById('manual-pin-note');
+      if (manual) {
+        manual.disabled = !waiting;
+        manual.placeholder = waiting ? '1234' : 'No device is asking to pair';
+      }
+      if (manualNote) {
+        manualNote.hidden = Boolean(waiting);
+        manualNote.textContent = waiting ? '' : 'No device is asking to pair';
+      }
+
+      this.syncPinButtons();
+    },
+
     loadTouchState() {
       const touch = this.state?.touch;
       if (!touch) return;
@@ -31,44 +103,6 @@
         settingsNote.textContent = touch.supported === false
           ? 'Not available: kwriteconfig6 was not found, so no KDE profile can be managed safely.'
           : touch.note || '';
-      }
-
-      const pairing = this.state?.pairing;
-      if (pairing) {
-        const toggle = document.getElementById('toggle-auto-pair');
-        if (toggle) toggle.classList.toggle('active', !!pairing.auto);
-        const status = document.getElementById('pairing-status');
-        const waiting = (pairing.pending || [])[0];
-        if (status) {
-          const last = pairing.last || {};
-          if (!pairing.has_credentials) {
-            status.textContent = 'No Sunshine password stored yet.';
-          } else if (waiting) {
-            const link = (waiting.link || '').split(' (')[0];
-            status.textContent = `${waiting.name || 'A client'} is asking to pair from ${waiting.address}`
-              + `${link ? ' over ' + link : ''} — type the PIN from the iPad and press Approve.`;
-          } else if (last.pin) {
-            status.textContent = `${last.ok ? 'Approved' : 'Not approved'} PIN ${last.pin}${last.error ? ' — ' + last.error : ''}`;
-          } else {
-            status.textContent = 'Ready: waiting for a client to ask.';
-          }
-        }
-        const card = document.getElementById('pairing-settings-card');
-        if (card && waiting) card.classList.add('attention');
-        if (card && !waiting) card.classList.remove('attention');
-
-        // The request only lives for a moment, so put the field where the eyes already are.
-        const banner = document.getElementById('pair-request-banner');
-        if (banner) {
-          banner.hidden = !waiting;
-          if (waiting) {
-            document.getElementById('pair-request-title').textContent =
-              `${waiting.name || 'A client'} is asking to pair`;
-            const link = (waiting.link || '').split(' (')[0];
-            document.getElementById('pair-request-note').textContent =
-              `from ${waiting.address}${link ? ' over ' + link : ''} — type the PIN shown on the iPad.`;
-          }
-        }
       }
 
       const input = touch.input || {};
