@@ -9,6 +9,12 @@ All notable changes to this project are documented here. The format follows
 Consolidates the audit work: cleanup, CI, security, display recovery, networking,
 UI, performance, and documentation.
 
+### Added (multi-client, off by default)
+
+- `app/core/instances.py`: extra Sunshine fork instances (one per extra device) as `sunshine-sunbeam@n.service`, each with its own port base (47989+100n), config, appdata, virtual output and events socket; `instances.list/add/remove/layout.set` service commands and an `instances` snapshot section. See `docs/MULTI-CLIENT.md`.
+- `scripts/vdisplay --name N [--at X,Y]`: several named virtual outputs; stopping one never removes another.
+- `app/core/layout.py`: pure layout planner (left/right/above of the panel, top-aligned, logical sizes).
+
 ### Fixed (service/core audit, P2)
 
 - B06: `sunbeam-guard.timer` now runs 30 s after the previous run finishes (was every 5 s); tracked in `packaging/systemd/`.
