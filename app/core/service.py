@@ -2186,7 +2186,8 @@ class AppService:
         return None
 
     def _sunshine_restart(self, payload):
-        self.controller.restart_sunshine()
+        if self.controller.restart_sunshine() is False:
+            raise ServiceError(getattr(self.controller, "last_error", "") or "Sunshine restart failed")
         self._restart_pending = False
         return None
 
