@@ -287,11 +287,12 @@
           }, edge.iface + ' · ' + (edge.speedLabel === 'not available'
             ? 'speed not reported' : edge.speedLabel));
           group.appendChild(label);
-          if (edge.candidate) {
+          if (edge.candidate || edge.health === 'down' || edge.health === 'degraded') {
             group.appendChild(svgEl('text', {
               x: mid.x, y: mid.y + 14, class: 'dash-edge-reason',
               'text-anchor': 'middle',
-            }, edge.healthReason || 'failover candidate'));
+            }, clipLabel(edge.healthReason ||
+              (edge.candidate ? 'failover candidate' : edge.health), 48)));
           } else if (edge.throughputMeasured) {
             group.appendChild(svgEl('text', {
               x: mid.x, y: mid.y + 14, class: 'dash-edge-bps',
@@ -395,12 +396,15 @@
         : global.setTimeout(() => callback(Date.now()), 16));
       this.dashLastFrame = 0;
       const loop = ts => {
-        this.dashRaf = schedule(loop);
+        this.dashRaf = 0;
         const page = document.getElementById('page-dashboard');
         const map = document.getElementById('dash-map');
         const hidden = document.hidden || !page || !page.classList.contains('active') ||
           !map || map.clientWidth === 0;
+        // Stop scheduling while nothing can be seen; activatePage/applyState starts
+        // the loop again when the dashboard returns.
         if (hidden) return;
+        this.dashRaf = schedule(loop);
         const dt = this.dashLastFrame ? Math.min(0.05, (ts - this.dashLastFrame) / 1000) : 0;
         this.dashLastFrame = ts;
         this.drawDashboardParticles(dt);

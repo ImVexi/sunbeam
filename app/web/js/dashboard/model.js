@@ -243,7 +243,8 @@
       if (!iface) return false;
       if (iface === activeUplink || iface === internetIface) return true;
       if (link.has_route) return true;
-      return iface in uplinkMap && text(link.kind) === 'ethernet';
+      return Object.prototype.hasOwnProperty.call(uplinkMap, iface) &&
+        text(link.kind) === 'ethernet';
     };
 
     const hasUnidentified = links.some(link => !isUplinkLink(link)) && clients.length === 0;
