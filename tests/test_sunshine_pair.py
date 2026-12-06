@@ -81,3 +81,47 @@ def test_submit_asks_for_a_name_when_two_clients_are_waiting(monkeypatch):
 
     assert result["ok"] is False
     assert result["pairings"] == ["roth", "tablet"]
+
+
+def test_check_credentials_is_a_read_only_get(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    pairer = SunshinePairing()
+    monkeypatch.setattr(pairer, "credentials", lambda: ("admin", "pw"))
+    seen = []
+
+    class _R:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake(request, **kw):
+        seen.append((request.get_method(), request.full_url, request.data))
+        return _R()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    assert pairer.check_credentials()["ok"] is True
+    assert seen == [("GET", "https://127.0.0.1:47990/api/clients/list", None)]
+
+
+def test_check_credentials_reports_wrong_password(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+
+    pairer = SunshinePairing()
+    monkeypatch.setattr(pairer, "credentials", lambda: ("admin", "pw"))
+
+    def fake(request, **kw):
+        raise urllib.error.HTTPError(request.full_url, 401, "no", {}, io.BytesIO(b""))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    assert pairer.check_credentials() == {"ok": False, "error": "wrong password", "status": 401}
+
+
+def test_service_credentials_probe_never_submits_a_pin():
+    import inspect
+    from app.core import service
+    src = inspect.getsource(service.AppService._pairing_credentials)
+    assert "submit(" not in src and "check_credentials" in src

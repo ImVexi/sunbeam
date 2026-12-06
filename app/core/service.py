@@ -488,7 +488,7 @@ class AppService:
             raise ServiceError("a Sunshine web password is required")
         self.pairing().set_credentials(username, password)
         # Prove it now rather than discovering it at the moment a client asks.
-        probe = self.pairing().submit("0000", "credential check")
+        probe = self.pairing().check_credentials()
         state = self.pairing_state()
         state["probe"] = probe
         return state

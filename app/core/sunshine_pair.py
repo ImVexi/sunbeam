@@ -59,6 +59,23 @@ class SunshinePairing:
         self._creds_path.write_text(json.dumps({"username": username, "password": password}))
         os.chmod(self._creds_path, 0o600)
 
+    def check_credentials(self) -> dict:
+        """Verify the stored web login with a read-only call (never submits a PIN)."""
+        username, password = self.credentials()
+        if not password:
+            return {"ok": False, "error": "No Sunshine web password stored."}
+        token = base64.b64encode(f"{username}:{password}".encode()).decode()
+        request = urllib.request.Request(
+            f"{self._base}/api/clients/list", headers={"Authorization": f"Basic {token}"})
+        try:
+            with urllib.request.urlopen(request, timeout=8, context=self._ssl) as response:
+                return {"ok": True, "status": response.status}
+        except urllib.error.HTTPError as error:
+            reason = "wrong password" if error.code in (401, 403) else f"HTTP {error.code}"
+            return {"ok": False, "error": reason, "status": error.code}
+        except (urllib.error.URLError, OSError) as error:
+            return {"ok": False, "error": f"Sunshine is not answering: {error}"}
+
     # ---------------------------------------------------------------- pairing
 
     def pairings(self) -> List[dict]:
