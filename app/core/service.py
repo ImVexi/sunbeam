@@ -624,10 +624,28 @@ class AppService:
             path = str(self._settings.get("sunshine_events_socket", "") or "")
             events = SunshineEvents(path=path, mode=mode)
             events.add_callback(lambda _event: setattr(self, "_live_cache", (0.0, None)))
+            events.add_callback(self._on_session_launch)
             events.start()
             return events
         except Exception:
             return None
+
+    def _on_session_launch(self, event) -> None:
+        """Learn the client's requested mode into its device profile."""
+        if not isinstance(event, dict) or event.get("type") != "session.launch":
+            return
+        try:
+            from app.core.device_profiles import DeviceProfiles, handle_launch
+            if getattr(self, "_device_profiles", None) is None:
+                self._device_profiles = DeviceProfiles()
+            handle_launch(event, self._device_profiles)
+        except Exception:
+            pass
+
+    def _diagnosis_section(self, state: dict) -> dict:
+        from app.core.diagnosis import diagnose, summarize
+        findings = diagnose(self._telemetry_rows(), state)
+        return {"findings": findings, "counts": summarize(findings)}
 
     def stream_state(self) -> dict:
         """Where the session truth comes from: the event socket, else inference."""
@@ -1112,7 +1130,7 @@ class AppService:
 
     def state(self) -> dict:
         c = self.controller
-        return {
+        snapshot = {
             "app": {
                 "name": "Sunbeam",
                 "version": VERSION,
@@ -1163,6 +1181,9 @@ class AppService:
             "speed": self._section("speed", self._speed_section, {}),
             "uplinks": self._section("uplinks", self._uplink_snapshot, {}),
         }
+        snapshot["diagnosis"] = self._section(
+            "diagnosis", lambda: self._diagnosis_section(snapshot), {"findings": [], "counts": {}})
+        return snapshot
 
     def _prune_stale_connections(self, snapshot: dict, settings) -> None:
         """Forget toggles for interfaces that no longer exist.
