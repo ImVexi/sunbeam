@@ -131,8 +131,14 @@ class AppService:
         # Throughput collectors for each interface (created on demand in connections())
         self._throughput_collectors: Dict[str, ThroughputCollector] = {}
         self._events = self._start_events()
+        # Only one process per user runs the background loops (B12); other instances
+        # serve their UI/web surface and leave pairing, touch and vdisplay upkeep alone.
+        from app.core import instance_lock
+
+        self.owns_loops = instance_lock.acquire()
         self._install_touch_hooks()
-        self._install_pairing_watch()
+        if self.owns_loops:
+            self._install_pairing_watch()
         self._listeners: List[Callable[[dict], None]] = []
         self._restart_pending = False
         self._revision = 0
@@ -261,6 +267,8 @@ class AppService:
         # start, before anything draws the desktop.
         import threading
 
+        if not getattr(self, "owns_loops", True):
+            return
         threading.Thread(target=self._restore_leftover_profile, daemon=True).start()
         self._install_touch_watch()
         self._install_vdisplay_watch()
