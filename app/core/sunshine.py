@@ -254,7 +254,8 @@ class SunshineManager:
             
             # Parse log - look for recent encoder, resolution, and client connection lines
             lines = content.split('\n')
-            
+            client_event_seen = False
+
             # Scan from end backwards to find most recent info
             for line in reversed(lines):
                 if not line.strip():
@@ -263,9 +264,11 @@ class SunshineManager:
                 line_lower = line.lower()
                 
                 # Look for encoder lines from any vendor, e.g. hevc_vaapi,
-                # h264_nvenc, hevc_amdvce, hevc_qsv or libx264.
+                # h264_nvenc, hevc_amdvce, hevc_qsv or libx264. The scan is newest
+                # first, so the first match is the one in use; older sessions must
+                # not overwrite it.
                 encoder_match = ENCODER_RE.search(line)
-                if encoder_match:
+                if encoder_match and not entry.encoder:
                     entry.encoder = encoder_match.group(1).lower()
                 
                 # Look for stream resolution
@@ -273,11 +276,16 @@ class SunshineManager:
                 if res_match and not entry.stream_resolution:
                     entry.stream_resolution = res_match.group(1)
                 
-                # Look for client connection/disconnection
-                if 'client connected' in line_lower or 'client_connected' in line_lower:
-                    entry.client_connected = True
-                elif 'client disconnected' in line_lower or 'client_disconnected' in line_lower:
-                    entry.client_disconnected = True
+                # Look for client connection/disconnection. Only the newest event
+                # decides the state: a connect followed by a disconnect is not both
+                # "connected" and "disconnected".
+                if not client_event_seen:
+                    if 'client connected' in line_lower or 'client_connected' in line_lower:
+                        entry.client_connected = True
+                        client_event_seen = True
+                    elif 'client disconnected' in line_lower or 'client_disconnected' in line_lower:
+                        entry.client_disconnected = True
+                        client_event_seen = True
             
             return entry
         except (FileNotFoundError, IOError, Exception):

@@ -101,6 +101,10 @@ UI, performance, and documentation.
 
 ### Fixed
 
+- `parse_log` returned the oldest encoder in the log instead of the newest: the
+  newest-first scan let every older `Creating encoder [...]` line overwrite the
+  current one. Client connection flags now also follow the most recent event rather
+  than reporting both connected and disconnected.
 - The Streaming settings no longer offer `fps` or `min_fps_factor`; this Sunshine
   build rejects both keys (`Unrecognized configurable option`). `minimum_fps_target`
   is offered instead, and the frame rate now comes from the client as Sunshine
