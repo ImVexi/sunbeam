@@ -36,7 +36,7 @@ Item {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         implicitWidth: 200
-        implicitHeight: 34
+        implicitHeight: 44
 
         ComboBox {
             visible: root.field.kind === "choice"

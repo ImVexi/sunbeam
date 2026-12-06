@@ -31,7 +31,7 @@ Rectangle {
 
         Text {
             width: parent.width
-            text: "This screen is display-only. Input belongs to the iPad. Switch mode from the iPad or the app to regain control."
+            text: "This screen is display-only. Input belongs to the Client. Switch mode from the Client or the app to regain control."
             color: "#4a515c"
             font.pixelSize: 18
             wrapMode: Text.Wrap

@@ -12,6 +12,30 @@ Item {
     readonly property var bands: ["2.4GHz", "5GHz", "6GHz"]
     readonly property var widths: [20, 40, 80, 160, 320]
     readonly property var hotspotState: controller.hotspotStatus || ({})
+    readonly property var network: controller.networkState || ({})
+    readonly property var path: network.path || ({})
+    readonly property var preferenceOptions: network.preference_options || []
+    readonly property string pathLabel: {
+        var kind = ({ "usb": "USB-C", "ethernet": "Ethernet",
+                      "wifi": "Wi-Fi", "hotspot": "Hotspot" })[path.kind] || ""
+        if (!path.interface) return "No link"
+        return kind ? kind + " · " + path.interface : path.interface
+    }
+    readonly property string pathReason: path.reason || "No interface is carrying a client right now."
+    // Why a saved preference is not in force, in words, instead of a silent fallback.
+    readonly property string preferenceNote: {
+        var opts = preferenceOptions
+        var chosen = network.preferred || "auto"
+        for (var i = 0; i < opts.length; i++) {
+            if (opts[i].value === chosen) {
+                if (!opts[i].enabled)
+                    return "Saved: " + opts[i].label + ". " + opts[i].reason +
+                           " Automatic is used until it returns."
+                return opts[i].reason || ""
+            }
+        }
+        return ""
+    }
     property string selectedBand: "5GHz"
     property int selectedChannel: 0
     property int selectedWidth: 80
@@ -50,33 +74,66 @@ Item {
         PageHeader {
             Layout.fillWidth: true
             title: "Network"
-            subtitle: "How the iPad reaches this machine, and how fast that path is."
-            AppButton {
-                text: "Refresh"
-                onClicked: controller.refresh()
-            }
+            subtitle: "How the Client reaches this Host, and how fast that path is."
         }
 
         Card {
-            heading: "Interface"
+            heading: "Client link"
+            hint: "The active path is chosen from the links that are up. A preference only moves it while that transport is connected."
+
+            FormRow {
+                label: "Active link"
+                RowLayout {
+                    spacing: 10
+                    StatusPill {
+                        label: page.pathLabel
+                        tone: page.path.interface ? controller.theme.good : controller.theme.warn
+                    }
+                    Text {
+                        Layout.maximumWidth: 320
+                        text: page.pathReason
+                        color: controller.theme.textDim
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
+            FormRow {
+                label: "Connection priority"
+                description: "Preference, not the current state. Applies at once while the chosen transport is up."
+                ComboBox {
+                    id: priorityBox
+                    implicitWidth: 240
+                    textRole: "label"
+                    valueRole: "value"
+                    model: page.preferenceOptions
+                    currentIndex: {
+                        var opts = page.preferenceOptions
+                        var chosen = page.network.preferred || "auto"
+                        for (var i = 0; i < opts.length; i++) {
+                            if (opts[i].value === chosen) return i
+                        }
+                        return 0
+                    }
+                    onActivated: controller.setConnectionPreference(currentValue)
+                }
+            }
+            Text {
+                visible: page.preferenceNote !== ""
+                text: page.preferenceNote
+                color: controller.theme.textFaint
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
             FormRow {
                 label: "Address"
                 Text {
-                    text: controller.hostAddress || "unknown"
+                    text: controller.hostAddress || "Unavailable"
                     color: controller.theme.text
                     font.pixelSize: 13
-                }
-            }
-            FormRow {
-                label: "Connection"
-                ComboBox {
-                    implicitWidth: 280
-                    model: controller.connections.map(function (c) { return c.name || c.interface || c })
-                    onActivated: {
-                        var list = controller.connections
-                        var item = list[currentIndex]
-                        controller.selectConnection(item.interface !== undefined ? item.interface : item)
-                    }
                 }
             }
 
@@ -112,6 +169,7 @@ Item {
             }
             FormRow {
                 label: "Controls"
+                description: "Stop is available only while the shared hotspot is running."
                 RowLayout {
                     spacing: 8
                     AppButton {
@@ -183,6 +241,7 @@ Item {
             }
             FormRow {
                 label: "Control"
+                description: "Stop is available only while the hotspot is running."
                 RowLayout {
                     spacing: 8
                     AppButton {
@@ -250,7 +309,7 @@ Item {
 
         Card {
             heading: "Measured throughput"
-            hint: "Run the speed test from the iPad or web client — it measures the link that device is actually using."
+            hint: "Run the speed test from the Client or web panel — it measures the link that Client is actually using."
             FormRow {
                 label: "Download"
                 Text {
