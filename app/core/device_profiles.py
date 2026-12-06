@@ -227,15 +227,16 @@ def plan_output(launch_event: Mapping, profile: Optional[Mapping] = None) -> Out
     ev_w, ev_h = _int(launch_event.get("width")), _int(launch_event.get("height"))
     ev_fps = _int(launch_event.get("fps"))
 
-    if _int(ov.get("width")) and _int(ov.get("height")):
-        w, h, source = _int(ov["width"]), _int(ov["height"]), "override"
+    ow, oh = _int(ov.get("width")), _int(ov.get("height"))
+    lw, lh = _int(learned.get("width")), _int(learned.get("height"))
+    if ow and oh:
+        w, h, source = ow, oh, "override"
     elif ev_w and ev_h:
         w, h, source = ev_w, ev_h, "launch"
-    elif _int(learned.get("width")) and _int(learned.get("height")):
-        w, h, source = _int(learned["width"]), _int(learned["height"]), "learned"
+    elif lw and lh:
+        w, h, source = lw, lh, "learned"
     else:
-        w, h, _fps = FALLBACK_MODE
-        source = "fallback"
+        w, h, source = FALLBACK_MODE[0], FALLBACK_MODE[1], "fallback"
     w, h = _even(w), _even(h)
 
     fps = (_int(ov.get("fps")) or ev_fps or _int(learned.get("fps"))
@@ -277,3 +278,25 @@ def handle_launch(event: Mapping, store: Optional[DeviceProfiles] = None) -> Out
     mode = plan_output(event, profile)
     store.learn(event)
     return mode
+
+
+def main(argv: Optional[list] = None) -> int:
+    """`python -m app.core.device_profiles plan`: print the plan for the SUNSHINE_CLIENT_* env.
+
+    Output is `key=value` lines (width, height, fps, scale, position, source) so a shell
+    prep command can read it without parsing JSON.
+    """
+    import sys
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] != ["plan"]:
+        print("usage: python -m app.core.device_profiles plan", file=sys.stderr)
+        return 2
+    mode = plan_from_env(os.environ, DeviceProfiles())
+    for field in ("width", "height", "fps", "scale", "position", "source"):
+        print(f"{field}={getattr(mode, field):g}" if field == "scale"
+              else f"{field}={getattr(mode, field)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
