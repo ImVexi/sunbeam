@@ -43,7 +43,8 @@ def make(tmp_path, ss="", **kw):
                           main_state=str(main / "state.json"), unit_dir=str(tmp_path / "units"),
                           run=fake, ss=lambda: ss, hostname="box", runtime_dir="/run/user/1000",
                           vdisplay="/u/vdisplay", sunshine_bin="/usr/bin/sunshine",
-                          panel_size=lambda: (1536, 864), **kw)
+                          panel_size=lambda: (1536, 864),
+                          panel_enabled=kw.pop("panel_enabled", lambda: True), **kw)
     return mgr, fake
 
 
@@ -141,6 +142,14 @@ def test_layout_set_saves_and_applies(tmp_path):
     assert all(x >= 0 and y >= 0 for x, y in (r["xy"] for r in mgr.list()))
     with pytest.raises(InstanceError):
         mgr.set_layout({1: "diag"})
+
+
+def test_layout_left_refuses_when_panel_is_off(tmp_path):
+    # Moving a disabled output is a silent no-op in KWin; say so instead of claiming success.
+    mgr, _ = make(tmp_path, panel_enabled=lambda: False)
+    mgr.add(slot=1)
+    res = mgr.set_layout({1: "left"})
+    assert res["applied"] is False and "panel is off" in res["reason"]
 
 
 def test_ufw_commands_not_applied(tmp_path):

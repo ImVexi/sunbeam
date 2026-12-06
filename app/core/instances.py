@@ -142,7 +142,8 @@ class InstanceManager:
                  ss: Optional[Callable[[], str]] = None, max_instances: Optional[int] = None,
                  hostname: str = "", runtime_dir: str = "", vdisplay: str = "",
                  sunshine_bin: str = "", events_factory: Optional[Callable[[str], object]] = None,
-                 panel_size: Optional[Callable[[], Tuple[int, int]]] = None) -> None:
+                 panel_size: Optional[Callable[[], Tuple[int, int]]] = None,
+                 panel_enabled: Optional[Callable[[], bool]] = None) -> None:
         home = os.path.expanduser("~")
         cfg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
         self.base_dir = Path(base_dir or os.path.join(cfg, "sunshine-sunbeam"))
@@ -152,6 +153,7 @@ class InstanceManager:
         self.template = Path(template or Path(__file__).resolve().parents[2]
                              / "packaging" / "systemd" / UNIT_TEMPLATE)
         self._run = run or _default_run
+        self._panel_enabled_probe = panel_enabled
         self._ss = ss or self._default_ss
         self._max_arg = max_instances
         self.hostname = hostname or socket.gethostname().split(".")[0]
@@ -387,6 +389,21 @@ class InstanceManager:
 
         return plan
 
+    def _panel_enabled(self) -> bool:
+        """Whether the laptop panel is currently an active output (not 'only' mode)."""
+        probe = getattr(self, "_panel_enabled_probe", None)
+        if probe is not None:
+            return bool(probe())
+        try:
+            _, out = self._run(["kscreen-doctor", "-o"])
+        except Exception:
+            return True
+        for block in (out or "").split("Output: ")[1:]:
+            head = block.splitlines()[0] if block else ""
+            if "eDP" in head:
+                return "disabled" not in block.lower()
+        return False
+
     def set_layout(self, positions: Dict[int, str], apply: bool = True) -> dict:
         """Save per-slot sides (right/left/above) and optionally apply with kscreen-doctor."""
         data = self._load()
@@ -408,10 +425,23 @@ class InstanceManager:
         translated = bool(panel and (panel.x or panel.y))
         argv = layout_mod.kscreen_args(plan, panel if translated else None)
         applied = False
-        if apply and plan:
+        reason = ""
+        # A side that needs a coordinate origin only exists if the panel is on. Moving a
+        # disabled output is a silent no-op in KWin, which used to be reported as success.
+        needs_panel = bool(panel and translated) if translated else False
+        if needs_panel and not self._panel_enabled():
+            reason = ("the laptop panel is off in this display mode, so there is nothing to "
+                      "place the display beside; switch to Extended and try again")
+            rc = 1
+        elif apply and plan:
             rc, _ = self._run(argv)
             applied = rc == 0
-        return {"layout": [p.to_dict() for p in plan], "argv": argv, "applied": applied}
+            if not applied:
+                reason = "kscreen-doctor rejected the layout"
+        else:
+            rc = 0
+        return {"layout": [p.to_dict() for p in plan], "argv": argv,
+                "applied": applied, "reason": reason}
 
     # -- firewall ---------------------------------------------------------------------------------
     def ufw_commands(self, slots: Optional[List[int]] = None, source: str = "") -> List[str]:
