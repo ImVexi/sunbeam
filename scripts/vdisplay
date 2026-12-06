@@ -149,9 +149,9 @@ client_present() {
     # a client that walked out of range look identical from inside the stream: both have
     # no capture, no media flow, no control socket. The transport is what tells them
     # apart, so ask the access point and the USB link instead of the stream.
-    # Interfaces are discovered, never named: Wi-Fi is whatever `iw dev` lists (wlan0,
-    # wlp3s0, ...) and a USB tether is any netdev whose device sits on the USB bus
-    # (usb0, enp0s20f0u2, ...).
+    # Interfaces are discovered, never named: Wi-Fi is whatever `iw dev` lists (wlp*, wlan*,
+    # ...) and a USB tether is any netdev whose device sits on the USB bus
+    # (whatever its name).
     local stations=0 iface n carrier dev
     if command -v iw >/dev/null 2>&1; then
         for iface in $(iw dev 2>/dev/null | awk '$1=="Interface"{print $2}'); do
@@ -814,7 +814,7 @@ profile_plan() {
     # Ask Sunbeam's profile store for this device. Silent and optional: the script has to
     # work on a machine where only the script was installed.
     [ -n "${SUNBEAM_HOME:-}" ] && [ -d "$SUNBEAM_HOME/app" ] || return 0
-    PLAN_OUT="$(cd "$SUNBEAM_HOME" && python3 -I -m app.core.device_profiles plan 2>/dev/null)" || return 0
+    PLAN_OUT="$(cd "$SUNBEAM_HOME" && python3 -m app.core.device_profiles plan 2>/dev/null)" || return 0
     [ -n "$PLAN_OUT" ] || return 0
     local k v
     while IFS='=' read -r k v; do
