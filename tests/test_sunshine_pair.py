@@ -81,3 +81,16 @@ def test_submit_asks_for_a_name_when_two_clients_are_waiting(monkeypatch):
 
     assert result["ok"] is False
     assert result["pairings"] == ["roth", "tablet"]
+
+
+def test_new_certificates_reads_the_journal_when_log_lacks_them(monkeypatch, tmp_path):
+    from app.core import sunshine_pair as sp
+
+    pairer = sp.SunshinePairing.__new__(sp.SunshinePairing)
+    pairer._log_path = tmp_path / "sunshine.log"
+    pairer._log_path.write_text("no certs here\n")
+    monkeypatch.setattr(sp.SunshinePairing, "paired_fingerprints", lambda self: [])
+    monkeypatch.setattr(sp.SunshinePairing, "_fingerprint", staticmethod(lambda pem: "fp-" + pem[28:34]))
+    monkeypatch.setattr(sp.SunshinePairing, "_journal_text", staticmethod(
+        lambda: "-----BEGIN CERTIFICATE-----\nABCDEF\n-----END CERTIFICATE-----\n"))
+    assert [fp for fp, _ in pairer.new_certificates()] == ["fp-ABCDEF"]

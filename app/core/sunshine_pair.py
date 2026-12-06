@@ -163,7 +163,10 @@ class SunshinePairing:
         try:
             text = self._log_path.read_text(errors="replace")
         except OSError:
-            return []
+            text = ""
+        # Sunshine under systemd prints the client certificate to stdout, which lands
+        # in the journal; the log file then never contains it and adoption never fires.
+        text += "\n" + self._journal_text()
         trusted = set(self.paired_fingerprints())
         found: List[Tuple[str, str]] = []
         seen = set()
@@ -176,6 +179,17 @@ class SunshinePairing:
             seen.add(fp)
             found.append((fp, pem))
         return found
+
+    @staticmethod
+    def _journal_text() -> str:
+        """Recent raw Sunshine output from the user journal, or "" when unavailable."""
+        try:
+            return subprocess.run(
+                ["journalctl", "--user", "-u", "sunshine", "--since", "-10min",
+                 "-o", "cat", "--no-pager"],
+                capture_output=True, text=True, timeout=5).stdout or ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
 
     def clear_sessions(self) -> dict:
         """Drop half-finished pairing sessions.
