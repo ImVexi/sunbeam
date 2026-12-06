@@ -607,6 +607,26 @@ async def test_index_html_asset_urls_are_stamped(remote_server):
 
 
 @pytest.mark.asyncio
+async def test_asset_stamp_is_sha256_and_invalidates_on_mtime(remote_server):
+    """The stamp must change when a bundle file changes, without restarting the server."""
+    import hashlib
+
+    web = Path(remote_server.web_root)
+    (web / "app.js").write_text("one")
+    first = remote_server._asset_stamp()
+    assert first == hashlib.sha256(b"one").hexdigest()[:8]
+    # Unchanged files reuse the cached stamp.
+    assert remote_server._asset_stamp() == first
+
+    (web / "app.js").write_text("two")
+    stat = (web / "app.js").stat()
+    os.utime(web / "app.js", ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    second = remote_server._asset_stamp()
+    assert second != first
+    assert second == hashlib.sha256(b"two").hexdigest()[:8]
+
+
+@pytest.mark.asyncio
 async def test_static_file_path_traversal(remote_server):
     """Test that path traversal is blocked."""
     jar = aiohttp.CookieJar()

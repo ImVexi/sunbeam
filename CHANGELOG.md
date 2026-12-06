@@ -64,6 +64,9 @@ UI, performance, and documentation.
   (`10.42.0.0/24`, `10.42.1.0/24`) and follows links that appear after start; the home
   LAN can no longer reach the unauthenticated pairing route. `"host": "all"` restores
   the old all-interfaces bind explicitly, and a legacy `"0.0.0.0"` is read as `auto`.
+- The session cookie no longer carries a `secure=False` flag with a "set this in
+  production" TODO. The panel is HTTP-only by design, so the flag could never be
+  turned on without breaking login; cookies are documented as not `Secure`.
 - **Trusted link no longer keys on USB driver alone.** A USB Ethernet dongle using
   `cdc_ncm` that carries the home LAN used to get code-less `/api/pair/auto`. Trust now
   needs a direct route inside the Sunbeam client subnets on an interface without a default route.
@@ -71,13 +74,29 @@ UI, performance, and documentation.
   exactly one unknown certificate and one (trusted) peer are present.
 - **`sunshine.set` injection closed.** Values with CR/LF/NUL or characters outside a
   conservative set are rejected, and `*_cmd` keys (`global_prep_cmd`) can't be set.
+- `sunshine-web.json` (Sunshine's admin password, which has to be plain text for HTTP
+  Basic) is written atomically with mode 0600 and repaired on read if it is wider; no
+  API response or state snapshot contains the password. The docs note that Sunshine's
+  own :47990 UI accepts the same credentials and is LAN-reachable when
+  `origin_web_ui_allowed = lan`; Sunbeam does not change that setting.
 - Web panel rejects foreign `Host` headers and cross-origin state changes, which
-  closes the DNS-rebinding path to the local API.
+  closes the DNS-rebinding path to the local API. The Host allow-list accepts only
+  `localhost`/`localhost.localdomain`, the configured `.local` name, and IP addresses
+  actually assigned to a Sunbeam-owned interface; arbitrary IP literals are refused.
+- Loopback-only routes (`/api/pair/code`) decide from the TCP peer address
+  (`transport.peername`), not `request.remote` or a forwarding header, so a local
+  process cannot borrow the browser's apparent address.
 - Pairing codes are six digits, valid for ten minutes, rotated on use, and rate
-  limited per peer and globally. Tokens are stored as SHA-256 hashes; the registry is
-  written atomically with mode 0600.
+  limited to five failures per minute per peer. A global ceiling of 30 failures per
+  minute refuses further attempts for the rest of the window instead of rotating the
+  code, so a distributed guesser cannot invalidate the code a real device is typing.
+  Tokens are stored as SHA-256 hashes; the registry is
+  written atomically with mode 0600. Session cookies are `HttpOnly; SameSite=Strict;
+  Path=/` on every pairing path, and both the cookie and the stored record expire
+  after 30 days (auto-pairing included).
 - Request bodies are capped at 64 KiB (32 MiB for upload speed tests); non-JSON
-  bodies are rejected.
+  bodies are rejected. A speed test also has a 10-second wall-clock limit, one
+  concurrent transfer per paired token, and a server-wide ceiling of four.
 - The access log records the path without the query string, so bearer tokens in
   `/ws?token=...` do not reach the journal.
 - Shared access points validate the SSID and passphrase before they reach hostapd,
@@ -114,6 +133,8 @@ UI, performance, and documentation.
 
 ### Fixed
 
+- The client bundle's `?v=` stamp is now SHA-256 (FIPS builds reject MD5) and is
+  keyed by each asset's mtime, so a redeploy changes the stamp without a restart.
 - Stream telemetry now parses the lines this Sunshine build actually writes
   (`Creating encoder [...]`, `[wayland] Resolution:`, `Streaming bitrate is <bps>`,
   `Requested frame rate: 60fps`). The old patterns matched nothing, so the card showed

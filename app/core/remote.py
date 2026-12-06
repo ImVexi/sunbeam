@@ -60,6 +60,41 @@ LOOPBACK_HOST = "127.0.0.1"
 WILDCARD_HOSTS = frozenset({"all", "any", "*"})
 AUTO_HOSTS = frozenset({"", "auto", "link", "links", "0.0.0.0", "::"})
 
+# Typed application key: string keys are deprecated by aiohttp and warn per access.
+ALLOWED_HOSTS_KEY = aiohttp.web.AppKey("sunbeam_allowed_host_addresses", set)
+
+# The browser's session cookie. It must be looked up by name through the parsed
+# cookie jar: a substring search also matches `not_ib_session` and truncates values.
+SESSION_COOKIE = "ib_session"
+# Absolute lifetime of a paired token, enforced in the client registry as well as in
+# the cookie. Auto-pair links are convenient, not permanent: the same 30 days applies.
+SESSION_MAX_AGE = 30 * 86400
+
+
+def session_token(request) -> str:
+    """The session cookie value, parsed by aiohttp rather than found by substring."""
+    try:
+        value = request.cookies.get(SESSION_COOKIE) or ""
+    except (AttributeError, ValueError):
+        return ""
+    return value.strip()
+
+
+def peer_address(request) -> str:
+    """The address the kernel accepted this connection from.
+
+    `request.remote` is normally the same value, but the transport peername is the
+    authoritative one for trust and rate-limit decisions.
+    """
+    transport = getattr(request, "transport", None)
+    peer = transport.get_extra_info("peername") if transport is not None else None
+    if peer:
+        try:
+            return str(peer[0])
+        except (IndexError, TypeError):
+            pass
+    return getattr(request, "remote", "") or ""
+
 
 def client_link_subnets() -> tuple:
     """Sunbeam-owned client subnets as IPv4Network objects."""
@@ -172,6 +207,11 @@ def app_version() -> str:
 # One cached buffer per chunk size, so a speed test never allocates inside the write loop.
 SPEED_CHUNK = 64 * 1024
 SPEED_MAX_BYTES = 32 * 1024 * 1024
+# A paired device may measure the link, not occupy it: one test at a time per token,
+# a small server-wide ceiling, and a hard wall-clock cap on how long a test may run.
+SPEED_MAX_SECONDS = 10.0
+SPEED_MAX_CONCURRENT_PER_TOKEN = 1
+SPEED_MAX_CONCURRENT_TOTAL = 4
 SPEED_BUFFER = bytes((index * 37 + 11) % 256 for index in range(SPEED_CHUNK))
 
 
@@ -207,25 +247,42 @@ async def body_limit_middleware(request, handler):
 
 
 def _allowed_host_names() -> set:
-    """Names this machine legitimately answers to, besides IP literals and localhost."""
-    import socket
+    """The local names this machine legitimately answers to.
 
-    names = set()
-    try:
-        host = socket.gethostname().lower()
-        if host:
-            names.update({host, host + ".local"})
-    except OSError:
-        pass
+    Only loopback names and the single configured mDNS (`*.local`) name qualify. The
+    bare hostname is deliberately absent: it is resolved through DNS, which is exactly
+    the lookup a rebinding attack controls. Additional names are an explicit opt-in.
+    """
+    names = {"localhost", "localhost.localdomain"}
     try:
         from app.core.remote_runtime import mdns_name
 
-        names.add(mdns_name().lower())
+        name = mdns_name().strip().lower().rstrip(".")
+        if name:
+            names.add(name)
     except Exception:  # noqa: BLE001 - the allowlist must not depend on optional modules
         pass
     extra = os.environ.get("SUNBEAM_ALLOWED_HOSTS", "")
-    names.update(n.strip().lower() for n in extra.split(",") if n.strip())
+    names.update(n.strip().lower().rstrip(".") for n in extra.split(",") if n.strip())
     return names
+
+
+def allowed_host_addresses(host: str = "auto") -> Set[str]:
+    """IP literals the panel is actually served on.
+
+    A Host header naming an arbitrary address is not a local address and must not pass:
+    only loopback plus the addresses on Sunbeam-owned client links count. An explicit
+    single bind address is itself allowed; ``all`` means every address this machine holds.
+    """
+    addresses: Set[str] = {"127.0.0.1", "::1"}
+    value = (host or "").strip().lower()
+    if value in WILDCARD_HOSTS:
+        addresses.update(local_ipv4_addresses())
+    elif value in AUTO_HOSTS:
+        addresses.update(a for a in local_ipv4_addresses() if is_client_link_address(a))
+    else:
+        addresses.add(value)
+    return addresses
 
 
 def _split_host(value: str) -> str:
@@ -239,18 +296,20 @@ def _split_host(value: str) -> str:
     return value  # bare name, or a bare IPv6 literal
 
 
-def _host_allowed(value: str) -> bool:
+def _host_allowed(value: str, addresses: Optional[Set[str]] = None) -> bool:
     import ipaddress
 
     name = _split_host(value).rstrip(".")
     if not name:
         return False
-    try:
-        ipaddress.ip_address(name.split("%", 1)[0])
+    if name in _allowed_host_names():
         return True
+    try:
+        parsed = ipaddress.ip_address(name.split("%", 1)[0])
     except ValueError:
-        pass
-    return name == "localhost" or name in _allowed_host_names()
+        return False
+    allowed = addresses if addresses is not None else allowed_host_addresses()
+    return str(parsed) in allowed
 
 
 @aiohttp.web.middleware
@@ -262,7 +321,7 @@ async def host_origin_middleware(request, handler):
     websocket upgrade must also be same-origin whenever the browser sends an Origin.
     """
     host = request.headers.get("Host", "")
-    if not _host_allowed(host):
+    if not _host_allowed(host, request.app.get(ALLOWED_HOSTS_KEY)):
         return aiohttp.web.json_response({"error": f"Host not allowed ({host or 'missing'}): add it to SUNBEAM_ALLOWED_HOSTS"},
             status=403)
 
@@ -353,6 +412,12 @@ class RemoteServer:
         # Failed pairing attempts per peer. A six-digit code is guessable by a script
         # given an unlimited number of tries; this is the only thing that bounds it.
         self._pair_failures: Dict[str, list] = {}
+        # Every failure in the current window, across peers. This is a ceiling on total
+        # guessing, not a reason to invalidate a code a legitimate device is typing.
+        self._pair_global_failures: list = []
+        # Speed-test leases, held only for the life of one down/up transfer.
+        self._speed_active: Dict[str, int] = {}
+        self._speed_lock = asyncio.Lock()
 
         # Service subscription
         self._service_unsubscribe = None
@@ -396,14 +461,40 @@ class RemoteServer:
         self._write_private_json(self._remote_config_path, cfg)
 
     def _load_clients(self) -> None:
-        """Load client registry."""
+        """Load client registry, dropping tokens whose absolute lifetime has passed."""
         self._clients: List[dict] = []
         try:
             with open(self._clients_path, "r") as f:
                 loaded = json.load(f)
                 self._clients = loaded if isinstance(loaded, list) else []
         except (OSError, json.JSONDecodeError):
-            pass
+            return
+        kept = [client for client in self._clients if not self._client_expired(client)]
+        if len(kept) != len(self._clients):
+            self._clients = kept
+            self._save_clients()
+
+    @staticmethod
+    def _client_expires_at(client: dict) -> float:
+        """Absolute expiry of a client record.
+
+        Records written before expiry existed have no `expires_at`; they are given the
+        same 30 days from creation, so an old long-lived token cannot outlive the rule.
+        """
+        value = client.get("expires_at")
+        if value is None:
+            try:
+                created = float(client.get("created_at") or 0)
+            except (TypeError, ValueError):
+                created = 0.0
+            return created + SESSION_MAX_AGE if created else 0.0
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _client_expired(self, client: dict, now: Optional[float] = None) -> bool:
+        return self._client_expires_at(client) <= (now if now is not None else time.time())
 
     def _save_clients(self) -> None:
         """Persist client registry."""
@@ -436,6 +527,22 @@ class RemoteServer:
 
     # -- pairing code management -------------------------------------------------
 
+    def _set_session_cookie(self, response, token: str, max_age: int = SESSION_MAX_AGE) -> None:
+        """Set the one session cookie with attributes identical on every path.
+
+        The panel is plain HTTP by design, so the cookie deliberately has no `Secure`
+        attribute (a Secure cookie would never be sent back); HttpOnly, SameSite=Strict,
+        Path=/ and the 30-day cap are enforced on every pairing path.
+        """
+        response.set_cookie(
+            SESSION_COOKIE,
+            token,
+            max_age=max_age,
+            path="/",
+            httponly=True,
+            samesite="Strict",
+        )
+
     def _rotate_pairing_code(self) -> None:
         """Generate a new 6-digit pairing code, valid for 10 minutes."""
         # A guessable code defeats the point of pairing; use the system CSPRNG.
@@ -465,11 +572,14 @@ class RemoteServer:
         return hashlib.sha256(token.encode()).hexdigest()
 
     def _find_client_by_token(self, token: str) -> Optional[dict]:
-        """Find a client by token (constant-time comparison)."""
+        """Find a live client by token (constant-time comparison)."""
         token_hash = self._hash_token(token)
+        now = time.time()
         for client in self._clients:
             # Use constant-time comparison
             if hmac.compare_digest(client.get("token_sha256", ""), token_hash):
+                if self._client_expired(client, now):
+                    return None
                 return client
         return None
 
@@ -654,7 +764,11 @@ class RemoteServer:
         max_age = float(data.get("max_age", 86400))
         cutoff = time.time() - max_age
         before = len(self._clients)
-        self._clients = [c for c in self._clients if (c.get("last_seen") or 0) >= cutoff]
+        now = time.time()
+        self._clients = [
+            c for c in self._clients
+            if not self._client_expired(c, now) and (c.get("last_seen") or 0) >= cutoff
+        ]
         self._save_clients()
         return aiohttp.web.json_response(
             {"ok": True, "removed": before - len(self._clients), "remaining": len(self._clients)}
@@ -707,6 +821,31 @@ class RemoteServer:
 
     # -- throughput measurement ---------------------------------------------
 
+    @staticmethod
+    def _speed_key(client: dict) -> str:
+        return str(client.get("id") or client.get("token_sha256") or "")
+
+    async def _acquire_speed_slot(self, client: dict) -> bool:
+        """Take one of the token's speed-test leases, or report that none is free."""
+        key = self._speed_key(client)
+        async with self._speed_lock:
+            if sum(self._speed_active.values()) >= self.SPEED_MAX_CONCURRENT_TOTAL:
+                return False
+            used = self._speed_active.get(key, 0)
+            if used >= self.SPEED_MAX_CONCURRENT_PER_TOKEN:
+                return False
+            self._speed_active[key] = used + 1
+            return True
+
+    async def _release_speed_slot(self, client: dict) -> None:
+        key = self._speed_key(client)
+        async with self._speed_lock:
+            remaining = self._speed_active.get(key, 0) - 1
+            if remaining > 0:
+                self._speed_active[key] = remaining
+            else:
+                self._speed_active.pop(key, None)
+
     async def _handle_speed_ping(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """GET /api/speed/ping -> the smallest possible round trip.
 
@@ -721,7 +860,7 @@ class RemoteServer:
 
     async def _handle_speed_down(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """GET /api/speed/down?bytes=N -> a fixed-size body, for measuring download speed."""
-        await self._check_auth(request)
+        client = await self._check_auth(request)
         try:
             try:
                 wanted = int(request.query.get("bytes", 4_000_000))
@@ -731,23 +870,40 @@ class RemoteServer:
             wanted = 4_000_000
         wanted = max(1024, min(wanted, SPEED_MAX_BYTES))
 
+        if not await self._acquire_speed_slot(client):
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "a speed test is already running"}, status=429)
+        try:
+            return await self._stream_speed_down(request, wanted)  # type: ignore[return-value]
+        finally:
+            await self._release_speed_slot(client)
+
+    async def _stream_speed_down(self, request: aiohttp.web.Request,
+                                 wanted: int) -> aiohttp.web.StreamResponse:
+        peer = peer_address(request)
         response = aiohttp.web.StreamResponse(
             status=200,
             headers={"Content-Type": "application/octet-stream",
                      "Cache-Control": "no-store",
                      # Which address the measurement actually came from, so the client can
                      # show whether it ran over the cable or over the network.
-                     "X-Client-Address": request.remote or "",
-                     "X-Client-Link": self._describe_peer(request.remote)},
+                     "X-Client-Address": peer,
+                     "X-Client-Link": self._describe_peer(peer)},
         )
         response.content_length = wanted
         await response.prepare(request)
+        deadline = time.monotonic() + self.SPEED_MAX_SECONDS
         sent = 0
         try:
             while sent < wanted:
                 # A cancelled speed test drops the connection mid-body. Stop generating
                 # instead of filling the socket buffer until aiohttp complains.
                 if request.transport is None or request.transport.is_closing():
+                    return response
+                if time.monotonic() >= deadline:
+                    # Wall-clock cap: truncate rather than let one client hold a lease
+                    # (and the link) for as long as it keeps asking for bytes.
+                    request.transport.close()
                     return response
                 size = min(SPEED_CHUNK, wanted - sent)
                 await response.write(SPEED_BUFFER[:size])
@@ -761,19 +917,29 @@ class RemoteServer:
     async def _handle_link(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """GET /api/link -> which interface this client is actually measured over."""
         await self._check_auth(request)
-        return aiohttp.web.json_response(self.service.link_for(request.remote or ""))
+        return aiohttp.web.json_response(self.service.link_for(peer_address(request)))
 
     async def _handle_speed_up(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """POST /api/speed/up -> swallow a body, for measuring upload speed."""
-        await self._check_auth(request)
+        client = await self._check_auth(request)
+        if not await self._acquire_speed_slot(client):
+            return aiohttp.web.json_response(
+                {"ok": False, "error": "a speed test is already running"}, status=429)
+        deadline = time.monotonic() + self.SPEED_MAX_SECONDS
         received = 0
-        async for chunk in request.content.iter_chunked(SPEED_CHUNK):
-            received += len(chunk)
-            if received > SPEED_MAX_BYTES:
-                raise aiohttp.web.HTTPRequestEntityTooLarge(
-                    max_size=SPEED_MAX_BYTES, actual_size=received)
+        try:
+            async for chunk in request.content.iter_chunked(SPEED_CHUNK):
+                if time.monotonic() >= deadline:
+                    raise aiohttp.web.HTTPRequestTimeout(
+                        text=json.dumps({"error": "speed test exceeded its time limit"}))
+                received += len(chunk)
+                if received > SPEED_MAX_BYTES:
+                    raise aiohttp.web.HTTPRequestEntityTooLarge(
+                        max_size=SPEED_MAX_BYTES, actual_size=received)
+        finally:
+            await self._release_speed_slot(client)
         return aiohttp.web.json_response(
-            {"ok": True, "bytes": received, "link": self._describe_peer(request.remote)})
+            {"ok": True, "bytes": received, "link": self._describe_peer(peer_address(request))})
 
     async def _handle_pair_code_post(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """POST /api/pair/code -> rotate pairing code (loopback or authenticated)."""
@@ -823,12 +989,14 @@ class RemoteServer:
 
         token = secrets.token_hex(32)
         client_id = secrets.token_hex(8)
+        now = time.time()
         client = {
             "id": client_id,
             "name": name[:40],
             "token_sha256": self._hash_token(token),
-            "created_at": time.time(),
-            "last_seen": time.time(),
+            "created_at": now,
+            "last_seen": now,
+            "expires_at": now + SESSION_MAX_AGE,
             "auto_pair": True,
             "link": link,
         }
@@ -839,7 +1007,7 @@ class RemoteServer:
             {"ok": True, "token": token, "link": link,
              "client": {"id": client_id, "name": client["name"]}}
         )
-        response.set_cookie("ib_session", token, httponly=True, samesite="Strict", max_age=31536000)
+        self._set_session_cookie(response, token)
         return response
 
     # A panel left open for days on a phone will go to sleep without closing its
@@ -851,6 +1019,11 @@ class RemoteServer:
 
     PAIR_MAX_FAILURES = 5
     PAIR_WINDOW_SECONDS = 60.0
+
+    # Defaults live at module scope; the class copies make them overridable per server.
+    SPEED_MAX_SECONDS = SPEED_MAX_SECONDS
+    SPEED_MAX_CONCURRENT_PER_TOKEN = SPEED_MAX_CONCURRENT_PER_TOKEN
+    SPEED_MAX_CONCURRENT_TOTAL = SPEED_MAX_CONCURRENT_TOTAL
 
     def _pair_failures_for(self, peer: str) -> list:
         now = time.time()
@@ -864,22 +1037,32 @@ class RemoteServer:
         self._pair_failures[peer] = recent
         return recent
 
-    PAIR_GLOBAL_MAX_FAILURES = 15
+    # A ceiling on total guessing across every peer. Reaching it refuses further
+    # attempts for the rest of the window; it never rotates the code, because doing so
+    # would let one attacker invalidate the code a legitimate device is about to type.
+    PAIR_GLOBAL_MAX_FAILURES = 30
 
-    _pair_global_failures = 0
+    def _pair_global_recent(self) -> list:
+        now = time.time()
+        self._pair_global_failures = [
+            stamp for stamp in self._pair_global_failures
+            if now - stamp < self.PAIR_WINDOW_SECONDS
+        ]
+        return self._pair_global_failures
 
     def _note_pair_failure(self, peer: str) -> None:
-        self._pair_failures.setdefault(peer, []).append(time.time())
-        # Many addresses guessing together: retire the code so brute force restarts.
-        self._pair_global_failures += 1
-        if self._pair_global_failures >= self.PAIR_GLOBAL_MAX_FAILURES:
-            self._pair_global_failures = 0
-            self._rotate_pairing_code()
+        now = time.time()
+        self._pair_failures.setdefault(peer, []).append(now)
+        self._pair_global_recent().append(now)
+
+    def _pair_blocked(self, peer: str) -> bool:
+        return (len(self._pair_failures_for(peer)) >= self.PAIR_MAX_FAILURES
+                or len(self._pair_global_recent()) >= self.PAIR_GLOBAL_MAX_FAILURES)
 
     async def _handle_pair(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """POST /api/pair -> authenticate with pairing code."""
-        peer = request.remote or ""
-        if len(self._pair_failures_for(peer)) >= self.PAIR_MAX_FAILURES:
+        peer = peer_address(request)
+        if self._pair_blocked(peer):
             return aiohttp.web.json_response(
                 {"ok": False, "error": "too many attempts, wait a minute"}, status=429
             )
@@ -907,12 +1090,14 @@ class RemoteServer:
 
         # Create client record
         client_id = secrets.token_hex(8)  # 16 hex chars
+        now = time.time()
         client = {
             "id": client_id,
             "name": name,
             "token_sha256": token_hash,
-            "created_at": time.time(),
-            "last_seen": time.time(),
+            "created_at": now,
+            "last_seen": now,
+            "expires_at": now + SESSION_MAX_AGE,
         }
         self._clients.append(client)
         self._save_clients()
@@ -932,14 +1117,7 @@ class RemoteServer:
                 },
             }
         )
-        response.set_cookie(
-            "ib_session",
-            token,
-            max_age=86400 * 30,  # 30 days
-            httponly=True,
-            secure=False,  # TODO: set to True in production with HTTPS
-            samesite="Lax",
-        )
+        self._set_session_cookie(response, token)
         return response
 
     async def _handle_ws(self, request: aiohttp.web.Request) -> aiohttp.web.WebSocketResponse:
@@ -947,12 +1125,7 @@ class RemoteServer:
         # Auth via token query param or cookie
         token = request.query.get("token", "")
         if not token:
-            cookies = request.headers.get("Cookie", "")
-            # Simple cookie parsing for ib_session
-            for part in cookies.split(";"):
-                if "ib_session=" in part:
-                    token = part.split("ib_session=")[1].strip()
-                    break
+            token = session_token(request)
 
         if not token:
             raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
@@ -1103,13 +1276,14 @@ class RemoteServer:
             raise aiohttp.web.HTTPNotFound() from None
 
     def _asset_stamp(self) -> str:
-        """Fingerprint of the client bundle, used to version its URLs."""
-        cached = getattr(self, "_stamp_cache", None)
-        if cached:
-            return cached
+        """Fingerprint of the client bundle, used to version its URLs.
+
+        SHA-256 rather than MD5 (FIPS builds refuse MD5), and the cache is keyed by
+        the files' mtimes: a redeploy that replaces a bundle changes the stamp even if
+        the service is not restarted. A new or removed file changes the key too.
+        """
         import hashlib
 
-        digest = hashlib.md5()
         names = ["app.js", "styles.css"]
         js_root = Path(self.web_root) / "js"
         if js_root.is_dir():
@@ -1118,13 +1292,30 @@ class RemoteServer:
             names.extend(
                 str(p.relative_to(self.web_root)) for p in sorted(js_root.rglob("*.js"))
             )
+        files = []
+        key_parts = []
         for name in names:
+            path = Path(self.web_root) / name
             try:
-                digest.update((Path(self.web_root) / name).read_bytes())
+                mtime = path.stat().st_mtime_ns
+            except OSError:
+                continue
+            files.append(path)
+            key_parts.append((name, mtime))
+
+        key = tuple(key_parts)
+        cached = getattr(self, "_stamp_cache", None)
+        if cached and cached[0] == key:
+            return cached[1]
+
+        digest = hashlib.sha256()
+        for path in files:
+            try:
+                digest.update(path.read_bytes())
             except OSError:
                 pass
         stamp = digest.hexdigest()[:8]
-        self._stamp_cache = stamp
+        self._stamp_cache = (key, stamp)
         return stamp
 
     # -- authentication helper ---------------------------------------------------
@@ -1138,19 +1329,16 @@ class RemoteServer:
         Raises:
             HTTPUnauthorized: If auth is invalid or missing.
         """
-        # Try Bearer token
+        # Try Bearer token (the auth scheme is case-insensitive, RFC 7235)
         auth_header = request.headers.get("Authorization", "")
         token = None
-        if auth_header.startswith("Bearer "):
-            token = auth_header[7:]
+        scheme, _, credential = auth_header.partition(" ")
+        if scheme.lower() == "bearer":
+            token = credential.strip()
 
         # Try session cookie
         if not token:
-            cookies = request.headers.get("Cookie", "")
-            for part in cookies.split(";"):
-                if "ib_session=" in part:
-                    token = part.split("ib_session=")[1].strip()
-                    break
+            token = session_token(request)
 
         if not token:
             raise aiohttp.web.HTTPUnauthorized(text=json.dumps({"error": "unauthorized"}))
@@ -1165,9 +1353,21 @@ class RemoteServer:
         return client
 
     def _is_loopback(self, request: aiohttp.web.Request) -> bool:
-        """Check if request is from loopback."""
-        peer = request.remote
-        return peer in ("127.0.0.1", "localhost", "::1")
+        """True only when the TCP peer itself is a loopback address.
+
+        `request.remote` (and any forwarding header) is not evidence: a local process,
+        another user, or a proxy can claim anything there. The transport's peername is
+        the address the kernel accepted the connection from.
+        """
+        transport = getattr(request, "transport", None)
+        peer = transport.get_extra_info("peername") if transport is not None else None
+        if not peer:
+            return False
+        try:
+            address = str(peer[0]).split("%", 1)[0]
+            return ipaddress.ip_address(address).is_loopback
+        except (IndexError, TypeError, ValueError):
+            return False
 
     # -- service event handling --------------------------------------------------
 
@@ -1350,6 +1550,11 @@ class RemoteServer:
                 logging.getLogger("sunbeam.remote").debug("bind %s: %s", host, exc)
                 continue
             added.append(host)
+        if added and self._app is not None:
+            # A newly bound client-link address is now a legitimate Host value. Mutate
+            # the set the app already holds; assigning to a started app is deprecated.
+            self._host_addresses.clear()
+            self._host_addresses.update(allowed_host_addresses(self.host))
         return added
 
     async def _bind_watch_loop(self) -> None:
@@ -1376,6 +1581,10 @@ class RemoteServer:
             middlewares=[host_origin_middleware, body_limit_middleware],
             client_max_size=SPEED_MAX_BYTES + 1024,
         )
+        # Which IP literals a Host header may name, kept as one mutable set so a link
+        # that appears later can extend it without mutating a started application.
+        self._host_addresses = set(allowed_host_addresses(self.host))
+        self._app[ALLOWED_HOSTS_KEY] = self._host_addresses
 
         # Routes
         self._app.router.add_post("/api/pair", self._handle_pair)

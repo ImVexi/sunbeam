@@ -543,6 +543,24 @@ def test_submitted_pairing_pin_is_not_kept_in_state():
     assert "pin" not in service.pairing_state()["last"]
 
 
+def test_pairing_state_never_echoes_the_sunshine_password(tmp_path):
+    """The stored Sunshine admin password must not appear in any API-visible state."""
+    import json
+
+    from app.core.sunshine_pair import SunshinePairing
+
+    service, _ = _mode_service()
+    pairer = SunshinePairing(config_dir=tmp_path)
+    pairer.set_credentials("admin", "hunter2-not-returned")
+    pairer.pairings = lambda: []
+    service.pairing = lambda: pairer
+
+    state = service.pairing_state()
+
+    assert state["has_credentials"] is True
+    assert "hunter2-not-returned" not in json.dumps(state)
+
+
 def test_oversized_command_payload_is_truncated_in_the_audit_log():
     """The log is append-only with no rotation; a huge payload should not land in it."""
     import json

@@ -87,12 +87,83 @@ async def test_foreign_host_header_is_rejected(srv, host):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("host", ["127.0.0.1:1", "localhost", "[::1]:8787", "10.42.0.1",
-                                  "fe80::1", socket.gethostname(), socket.gethostname() + ".local"])
+@pytest.mark.parametrize("host", ["127.0.0.1:1", "localhost", "localhost.localdomain", "[::1]:8787",
+                                  "127.0.0.1"])
 async def test_legit_host_headers_are_accepted(srv, host):
     async with aiohttp.ClientSession() as s:
         async with s.get(_url(srv, "/"), headers={"Host": host}) as r:
             assert r.status == 200
+
+
+@pytest.mark.asyncio
+async def test_mdns_host_header_is_accepted(srv):
+    from app.core.remote_runtime import mdns_name
+
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/"), headers={"Host": mdns_name()}) as r:
+            assert r.status == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host", ["203.0.113.7", "8.8.8.8", "203.0.113.7:8787", "fe80::1"])
+async def test_unassigned_ip_literal_host_is_rejected(srv, host):
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/"), headers={"Host": host}) as r:
+            assert r.status == 403
+
+
+def test_host_addresses_follow_sunbeam_owned_interfaces(monkeypatch):
+    from app.core import remote as remote_mod
+
+    monkeypatch.setattr(remote_mod, "local_ipv4_addresses",
+                        lambda: ["10.42.0.1", "192.168.1.5"])
+    allowed = remote_mod.allowed_host_addresses("auto")
+    assert {"127.0.0.1", "::1", "10.42.0.1"} <= allowed
+    assert "192.168.1.5" not in allowed
+    assert remote_mod._host_allowed("10.42.0.1:8787", allowed)
+    assert not remote_mod._host_allowed("192.168.1.5", allowed)
+    assert not remote_mod._host_allowed("8.8.8.8", allowed)
+
+
+def test_bare_hostname_is_not_a_trusted_name(monkeypatch):
+    from app.core import remote as remote_mod
+
+    monkeypatch.delenv("SUNBEAM_ALLOWED_HOSTS", raising=False)
+    monkeypatch.setenv("SUNBEAM_MDNS_NAME", "sunbeam.local")
+    assert remote_mod._host_allowed("sunbeam.local", {"127.0.0.1"})
+    assert not remote_mod._host_allowed(socket.gethostname(), {"127.0.0.1"})
+
+
+# -- loopback detection -------------------------------------------------------
+
+
+class _PeerTransport:
+    def __init__(self, peer):
+        self.peer = peer
+
+    def get_extra_info(self, name):
+        return self.peer if name == "peername" else None
+
+
+def _fake_request(remote, peer=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(remote=remote,
+                           transport=_PeerTransport(peer) if peer is not None else None,
+                           headers={})
+
+
+def test_is_loopback_uses_the_socket_peer_not_the_claimed_address(srv):
+    assert srv._is_loopback(_fake_request("10.42.0.5", ("127.0.0.1", 5000)))
+    assert not srv._is_loopback(_fake_request("127.0.0.1", ("10.42.0.5", 5000)))
+    assert srv._is_loopback(_fake_request("10.0.0.9", ("::1", 5000, 0, 0)))
+    assert not srv._is_loopback(_fake_request("127.0.0.1", None))
+
+
+def test_pair_rate_limit_key_is_the_socket_peer():
+    from app.core.remote import peer_address
+
+    assert peer_address(_fake_request("127.0.0.1", ("10.42.0.5", 5000))) == "10.42.0.5"
 
 
 @pytest.mark.asyncio
@@ -269,12 +340,32 @@ async def test_pair_name_is_capped(srv):
 
 
 @pytest.mark.asyncio
-async def test_many_failures_rotate_the_code_globally(srv):
+async def test_global_failures_do_not_rotate_the_code(srv):
     code = srv.pairing_code
-    wrong = "000000" if code != "000000" else "111111"
     for i in range(srv.PAIR_GLOBAL_MAX_FAILURES):
-        srv._note_pair_failure(f"10.42.0.{i}")
-    assert srv.pairing_code != code or srv._pair_global_failures == 0
+        srv._note_pair_failure(f"10.42.1.{i % 250}")
+    assert srv.pairing_code == code
+    assert len(srv._pair_global_recent()) >= srv.PAIR_GLOBAL_MAX_FAILURES
+
+
+@pytest.mark.asyncio
+async def test_global_ceiling_refuses_pairing_instead_of_invalidating_the_code(srv):
+    code = srv.pairing_code
+    srv._pair_global_failures = [time.time()] * srv.PAIR_GLOBAL_MAX_FAILURES
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": code, "name": "iPad"}) as r:
+            assert r.status == 429
+    assert srv.pairing_code == code
+
+
+@pytest.mark.asyncio
+async def test_per_peer_limit_is_independent_of_other_peers(srv):
+    srv._pair_failures["10.42.0.9"] = [time.time()] * srv.PAIR_MAX_FAILURES
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": srv.pairing_code, "name": "iPad"}) as r:
+            assert r.status == 200
 
 
 @pytest.mark.asyncio
@@ -340,3 +431,159 @@ async def test_configured_mdns_name_is_an_allowed_host(srv, monkeypatch):
     async with aiohttp.ClientSession() as s:
         async with s.get(_url(srv, "/"), headers={"Host": "panel.example.local:8787"}) as r:
             assert r.status == 200
+
+
+# -- cookie parsing -----------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_session_cookie_is_matched_by_name_not_substring(srv):
+    token = await _pair(srv)
+    url = _url(srv, "/api/commands")
+    async with aiohttp.ClientSession() as s:
+        # A different cookie whose name merely ends in the session name is not auth.
+        async with s.get(url, headers={"Cookie": f"not_ib_session={token}"}) as r:
+            assert r.status == 401
+        async with s.get(url, headers={"Cookie": f"xib_session={token}"}) as r:
+            assert r.status == 401
+        # The real cookie is still found alongside decoys, whatever the order.
+        async with s.get(url, headers={"Cookie": f"not_ib_session=bogus; ib_session={token}"}) as r:
+            assert r.status == 200
+
+
+@pytest.mark.asyncio
+async def test_bearer_scheme_is_case_insensitive(srv):
+    token = await _pair(srv)
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/commands"),
+                         headers={"Authorization": "bearer " + token}) as r:
+            assert r.status == 200
+
+
+# -- speed-test limits --------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_speed_test_lease_is_per_token_and_released(srv):
+    token = await _pair(srv)
+    client = srv._find_client_by_token(token)
+    assert await srv._acquire_speed_slot(client)
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/speed/down?bytes=2048"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 429
+    await srv._release_speed_slot(client)
+    assert srv._speed_active == {}
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/speed/down?bytes=2048"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 200
+            assert len(await r.read()) == 2048
+    assert srv._speed_active == {}
+
+
+@pytest.mark.asyncio
+async def test_speed_test_global_ceiling_is_enforced_and_released(srv):
+    from app.core.remote import SPEED_MAX_CONCURRENT_TOTAL
+
+    clients = [{"id": f"c{i}"} for i in range(SPEED_MAX_CONCURRENT_TOTAL)]
+    for client in clients:
+        assert await srv._acquire_speed_slot(client)
+    assert not await srv._acquire_speed_slot({"id": "one-too-many"})
+    for client in clients:
+        await srv._release_speed_slot(client)
+    assert srv._speed_active == {}
+    assert await srv._acquire_speed_slot({"id": "after"})
+
+
+@pytest.mark.asyncio
+async def test_speed_down_stops_at_the_wall_clock_limit(srv):
+    token = await _pair(srv)
+    srv.SPEED_MAX_SECONDS = 0.0
+    received = 0
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/speed/down?bytes=4000000"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 200
+            try:
+                received = len(await r.read())
+            except (aiohttp.ClientPayloadError, ConnectionResetError,
+                    aiohttp.ServerDisconnectedError):
+                received = 0
+    assert received < 4_000_000
+    assert srv._speed_active == {}
+
+
+def _session_cookie_header(response) -> str:
+    headers = [h for h in response.headers.getall("Set-Cookie", [])
+               if h.startswith("ib_session=")]
+    assert headers, "no session cookie was set"
+    return headers[0].lower()
+
+
+@pytest.mark.asyncio
+async def test_code_pair_cookie_attributes_and_lifetime(srv):
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": srv.pairing_code, "name": "t"}) as r:
+            assert r.status == 200
+            cookie = _session_cookie_header(r)
+    assert "httponly" in cookie
+    assert "samesite=strict" in cookie
+    assert "path=/" in cookie
+    assert "max-age=2592000" in cookie
+    client = srv._clients[-1]
+    assert client["expires_at"] == pytest.approx(time.time() + 30 * 86400, abs=60)
+
+
+@pytest.mark.asyncio
+async def test_auto_pair_cookie_has_the_same_attributes_and_30_day_cap(srv, monkeypatch):
+    monkeypatch.setattr(srv.service, "trusted_link", lambda _address: "USB")
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair/auto"), json={"name": "cable"}) as r:
+            assert r.status == 200
+            cookie = _session_cookie_header(r)
+            body = await r.json()
+    assert "httponly" in cookie
+    assert "samesite=strict" in cookie
+    assert "path=/" in cookie
+    assert "max-age=2592000" in cookie
+    assert srv._find_client_by_token(body["token"]) is not None
+
+
+@pytest.mark.asyncio
+async def test_session_cookie_does_not_claim_secure_over_plain_http(srv):
+    token = await _pair(srv)
+    async with aiohttp.ClientSession() as s:
+        async with s.post(_url(srv, "/api/pair"),
+                          json={"code": srv.pairing_code, "name": "t2"}) as r:
+            cookie = _session_cookie_header(r)
+    assert "secure" not in cookie
+    assert token
+
+
+@pytest.mark.asyncio
+async def test_expired_token_is_refused_even_if_the_cookie_is_still_sent(srv):
+    token = await _pair(srv)
+    client = srv._find_client_by_token(token)
+    client["expires_at"] = time.time() - 1
+    async with aiohttp.ClientSession() as s:
+        async with s.get(_url(srv, "/api/commands"),
+                         headers={"Authorization": "Bearer " + token}) as r:
+            assert r.status == 401
+
+
+@pytest.mark.asyncio
+async def test_expired_records_are_pruned_when_the_registry_loads(srv):
+    now = time.time()
+    srv._clients = [
+        {"id": "old", "name": "old", "token_sha256": "x",
+         "created_at": now - 40 * 86400, "last_seen": now, "expires_at": now - 86400},
+        {"id": "live", "name": "live", "token_sha256": "y",
+         "created_at": now, "last_seen": now, "expires_at": now + 86400},
+    ]
+    srv._save_clients()
+    srv._load_clients()
+    assert [c["id"] for c in srv._clients] == ["live"]
+
+

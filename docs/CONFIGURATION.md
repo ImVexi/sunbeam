@@ -163,8 +163,16 @@ holds user themes. The app creates the directory on request.
 
 ### `sunshine-web.json`
 
-Sunshine web username and password used by the pairing helper, stored in plain text
-with mode `0600`. Managed by the app when you enter Sunshine credentials.
+Sunshine web username and password used by the pairing helper. Sunshine's API takes
+HTTP Basic, so the password is stored in plain text, but the file is written
+atomically with mode `0600` (an existing file with wider permissions is repaired when
+it is read). Sunbeam never returns the password: state and commands expose only
+`has_credentials`.
+
+The same credentials protect Sunshine's own web UI/API on port 47990. If Sunshine's
+`origin_web_ui_allowed` is `lan`, every host that can reach that port can try the
+same admin password. Sunbeam does not change Sunshine's configuration; set
+`origin_web_ui_allowed = pc` in `sunshine.conf` to keep that UI on this machine.
 
 ## `~/.config/sunshine/`
 
@@ -304,15 +312,23 @@ interface instead (see [`remote.json`](#remotejson)). There is no TLS. Open
 Authentication:
 
 - Pair with the six-digit code shown in the desktop app. Codes are valid for
-  10 minutes and are rotated on use and after repeated failures.
+  10 minutes and are rotated on use. Failed attempts are limited to five per minute
+  per peer, with a global ceiling of 30 per minute that refuses further attempts
+  (without invalidating the current code) until the window passes.
 - On a link Sunbeam owns — USB tether, direct Ethernet, or its own hotspot — the panel
   may pair automatically (`auto_pair` in `settings.json`, default on).
 - The browser receives a token and stores it as the `ib_session` cookie; the server
-  stores only `sha256(token)`.
+  stores only `sha256(token)`. The cookie is `HttpOnly; SameSite=Strict; Path=/` and
+  expires after 30 days, and the server enforces the same 30-day absolute lifetime on
+  the stored record (code pairing and auto-pairing alike), so a copied token cannot
+  outlive its window. The panel is HTTP-only, so the cookie is not marked `Secure`;
+  use `SUNBEAM_ALLOWED_HOSTS`/an SSH tunnel rather than expecting TLS.
 
-Requests are rejected with 403 when the `Host` header is not an IP literal,
-`localhost`, the machine's hostname, the mDNS name, or an entry in
-`SUNBEAM_ALLOWED_HOSTS`. State-changing requests and the websocket upgrade must also
+Requests are rejected with 403 when the `Host` header is not one of: `localhost`,
+`localhost.localdomain`, the configured mDNS (`*.local`) name, or an IP address that is
+actually assigned to this machine on a Sunbeam-owned client link (loopback included).
+An arbitrary IP literal is not enough — only addresses the panel is served on count.
+State-changing requests and the websocket upgrade must also
 have a matching `Origin` when the browser sends one. If you reach the panel through
 another name, add it:
 
@@ -325,6 +341,9 @@ Set it in the systemd unit or desktop launcher to make it persistent.
 ### API
 
 All routes except pairing require `Authorization: Bearer <token>` or the cookie.
+Speed tests are rate-limited: `/api/speed/down` and `/api/speed/up` carry at most
+32 MiB, stop after 10 seconds, allow one transfer at a time per paired token, and at
+most four across the server (`429` when busy).
 
 | Method | Path | Purpose |
 |---|---|---|
