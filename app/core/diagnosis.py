@@ -131,10 +131,6 @@ def _fps(sample: Mapping[str, Any], state: Mapping[str, Any]) -> Optional[float]
     return _number(session.get("fps"))
 
 
-def _findings() -> List[Dict[str, Any]]:
-    return []
-
-
 def _finding(code: str, severity: str, message: str, evidence: Dict[str, Any],
              suggestion: str) -> Dict[str, Any]:
     return {
@@ -323,7 +319,7 @@ def diagnose(samples: Any, state: Optional[Mapping[str, Any]] = None) -> List[Di
     """
     sample = _latest(samples)
     snapshot: Dict[str, Any] = dict(state) if isinstance(state, Mapping) else {}
-    findings: List[Dict[str, Any]] = _findings()
+    findings: List[Dict[str, Any]] = []
     seen = set()
     for rule in _RULES:
         produced: List[Dict[str, Any]] = []
