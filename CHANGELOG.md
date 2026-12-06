@@ -47,6 +47,11 @@ UI, performance, and documentation.
 
 ### Security
 
+- The web panel no longer binds `0.0.0.0` by default. `remote.json` defaults to
+  `"host": "auto"`, which listens on loopback and on Sunbeam's own client links
+  (`10.42.0.0/24`, `10.42.1.0/24`) and follows links that appear after start; the home
+  LAN can no longer reach the unauthenticated pairing route. `"host": "all"` restores
+  the old all-interfaces bind explicitly, and a legacy `"0.0.0.0"` is read as `auto`.
 - **Trusted link no longer keys on USB driver alone.** A USB Ethernet dongle using
   `cdc_ncm` that carries the home LAN used to get code-less `/api/pair/auto`. Trust now
   needs a direct route inside the Sunbeam client subnets on an interface without a default route.
@@ -97,6 +102,20 @@ UI, performance, and documentation.
 
 ### Fixed
 
+- Stream telemetry now parses the lines this Sunshine build actually writes
+  (`Creating encoder [...]`, `[wayland] Resolution:`, `Streaming bitrate is <bps>`,
+  `Requested frame rate: 60fps`). The old patterns matched nothing, so the card showed
+  no data. Metrics this build does not log (dropped frames, capture/encode times) stay
+  explicitly unavailable instead of inventing numbers. A scrubbed real-log fixture
+  covers the parser, and the dead `get_pairing_pin` stub is gone.
+- `parse_log` returned the oldest encoder in the log instead of the newest: the
+  newest-first scan let every older `Creating encoder [...]` line overwrite the
+  current one. Client connection flags now also follow the most recent event rather
+  than reporting both connected and disconnected.
+- The Streaming settings no longer offer `fps` or `min_fps_factor`; this Sunshine
+  build rejects both keys (`Unrecognized configurable option`). `minimum_fps_target`
+  is offered instead, and the frame rate now comes from the client as Sunshine
+  intends.
 - A failed or crashed solo session could leave the panel dark with no way back; the
   panel record is written first and the guard retries until the panel reads back on.
 - `Virtual-Monitor` was not recognised as the streamed output, so no layout was

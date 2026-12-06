@@ -285,6 +285,33 @@ Client disconnected
         # Last relevant event is disconnected (scanned from end)
         assert entry.client_disconnected is True
 
+    def test_parse_log_returns_the_newest_encoder(self, tmp_path):
+        """The scan is newest-first; an older session must not overwrite the encoder."""
+        log_file = tmp_path / "sunshine.log"
+        log_file.write_text(
+            "Info: Creating encoder [hevc_vaapi]\n"
+            "Info: CLIENT DISCONNECTED\n"
+            "Info: Creating encoder [av1_vaapi]\n"
+        )
+
+        entry = SunshineManager(log_path=str(log_file)).parse_log()
+
+        assert entry.encoder == "av1_vaapi"
+
+    def test_parse_log_client_state_follows_the_newest_event(self, tmp_path):
+        """A disconnect followed by a connect means connected, not both."""
+        log_file = tmp_path / "sunshine.log"
+        log_file.write_text(
+            "Info: CLIENT CONNECTED\n"
+            "Info: CLIENT DISCONNECTED\n"
+            "Info: CLIENT CONNECTED\n"
+        )
+
+        entry = SunshineManager(log_path=str(log_file)).parse_log()
+
+        assert entry.client_connected is True
+        assert entry.client_disconnected is False
+
 
 class TestSunshineStatus:
     """Tests for SunshineStatus dataclass."""

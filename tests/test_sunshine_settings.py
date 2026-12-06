@@ -17,7 +17,7 @@ def settings(tmp_path):
         "# Sunshine config\n"
         "capture = kwin\n"
         "encoder = vaapi\n"
-        "fps = 60\n"
+        "qp = 22\n"
         "\n"
         "# keep me\n"
         "gamepad = auto\n"
@@ -28,7 +28,7 @@ def settings(tmp_path):
 def test_read_all_parses_key_values(settings):
     values = settings.read_all()
     assert values["encoder"] == "vaapi"
-    assert values["fps"] == "60"
+    assert values["qp"] == "22"
     assert "keep me" not in values
 
 
@@ -36,11 +36,11 @@ def test_set_rewrites_existing_line_in_place(settings):
     settings.set("encoder", "nvenc")
     text = open(settings.config_path).read()
     assert "encoder = nvenc" in text
-    assert text.index("capture = kwin") < text.index("encoder = nvenc") < text.index("fps = 60")
+    assert text.index("capture = kwin") < text.index("encoder = nvenc") < text.index("qp = 22")
 
 
 def test_set_preserves_comments_and_unrelated_keys(settings):
-    settings.set("fps", "90")
+    settings.set("qp", "30")
     text = open(settings.config_path).read()
     assert "# Sunshine config" in text
     assert "# keep me" in text
@@ -71,15 +71,15 @@ def test_set_rejects_bad_choice(settings):
 
 def test_set_rejects_out_of_range_number(settings):
     with pytest.raises(SunshineSettingsError):
-        settings.set("fps", "5")
+        settings.set("minimum_fps_target", "-1")
     with pytest.raises(SunshineSettingsError):
         settings.set("qp", "99")
 
 
 def test_number_validation_bounds():
-    assert validate(BY_KEY["fps"], "60") == "60"
+    assert validate(BY_KEY["minimum_fps_target"], "60") == "60"
     with pytest.raises(SunshineSettingsError):
-        validate(BY_KEY["fps"], "thirty")
+        validate(BY_KEY["minimum_fps_target"], "thirty")
 
 
 def test_reset_removes_key(settings):
@@ -93,7 +93,7 @@ def test_snapshot_reports_value_and_group(settings):
     assert rows["encoder"]["value"] == "vaapi"
     assert rows["encoder"]["group"] == "encoder"
     assert rows["gamepad"]["options"] == ["auto", "x360", "ds4", "switch", "disabled"]
-    assert rows["fps"]["min"] == 30
+    assert rows["minimum_fps_target"]["min"] == 0
 
 
 def test_snapshot_marks_missing_keys(settings):
@@ -129,8 +129,8 @@ def test_missing_config_reads_empty(tmp_path):
 def test_write_creates_file_when_missing(tmp_path):
     target = tmp_path / "new" / "sunshine.conf"
     empty = SunshineSettings(config_path=str(target), log_path=str(tmp_path / "l.log"))
-    empty.set("fps", "120")
-    assert "fps = 120" in target.read_text()
+    empty.set("minimum_fps_target", "60")
+    assert "minimum_fps_target = 60" in target.read_text()
 
 
 # --- B04: config-file injection -------------------------------------------------
@@ -163,3 +163,26 @@ def test_set_still_accepts_normal_names(tmp_path):
     s = SunshineSettings(str(tmp_path / "sunshine.conf"), str(tmp_path / "log"))
     assert s.set("output_name", "Virtual-Monitor") == "Virtual-Monitor"
     assert s.set("adapter_name", "/dev/dri/renderD128") == "/dev/dri/renderD128"
+
+
+# --- B07: keys this Sunshine build rejects -------------------------------------
+
+
+def test_unsupported_framerate_keys_are_not_offered():
+    """This build accepts minimum_fps_target, not fps/min_fps_factor."""
+    from app.core.sunshine_settings import BY_KEY, FIELDS
+
+    keys = {field.key for field in FIELDS}
+    assert "fps" not in keys
+    assert "min_fps_factor" not in keys
+    assert "minimum_fps_target" in BY_KEY
+
+
+@pytest.mark.parametrize("key", ["fps", "min_fps_factor"])
+def test_unsupported_framerate_keys_cannot_be_written(tmp_path, key):
+    from app.core.sunshine_settings import SunshineSettings, SunshineSettingsError
+
+    s = SunshineSettings(str(tmp_path / "sunshine.conf"), str(tmp_path / "log"))
+    with pytest.raises(SunshineSettingsError):
+        s.set(key, "60")
+

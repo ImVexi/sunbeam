@@ -243,59 +243,77 @@ class TestStreamCollector:
     """Tests for stream metric collection."""
     
     def test_parse_sunshine_log_encoder(self):
-        """Parse encoder from Sunshine log."""
-        line = "[ENCODER] VAAPI encoder H264 initialized."
-        result = parse_sunshine_log_line(line)
-        
-        assert result["encoder"] == "H264"
-    
+        """Parse encoder from a real session-start line."""
+        result = parse_sunshine_log_line("Info: Creating encoder [hevc_vaapi]")
+
+        assert result["encoder"] == "hevc_vaapi"
+
+    def test_parse_sunshine_log_probe_encoder(self):
+        result = parse_sunshine_log_line("Info: Found HEVC encoder: hevc_vaapi [vaapi]")
+
+        assert result["encoder"] == "hevc_vaapi"
+
     def test_parse_sunshine_log_resolution(self):
-        """Parse resolution from Sunshine log."""
-        line = "Resolution: 1920x1080@60"
-        result = parse_sunshine_log_line(line)
-        
-        assert result["resolution"] == "1920x1080"
-        assert result["fps_target"] == 60
-    
-    def test_parse_sunshine_log_bitrate(self):
-        """Parse bitrate from Sunshine log."""
-        line = "Bitrate: 15000 kbps"
-        result = parse_sunshine_log_line(line)
-        
-        assert result["bitrate_kbps"] == 15000
-    
-    def test_parse_sunshine_log_bitrate_mbps(self):
-        """Parse bitrate in Mbps from Sunshine log."""
-        line = "Bitrate: 15.0 Mbps"
-        result = parse_sunshine_log_line(line)
-        
-        assert result["bitrate_kbps"] == 15000
-    
-    def test_parse_sunshine_log_dropped_frames(self):
-        """Parse dropped frames from Sunshine log."""
-        line = "Dropped frames: 5"
-        result = parse_sunshine_log_line(line)
-        
-        assert result["dropped_frames"] == 5
-    
-    def test_parse_sunshine_log_timing(self):
-        """Parse capture and encode times from Sunshine log."""
-        output = """Capture time: 2.5 ms
-Encode time: 8.3 ms
-"""
-        for line in output.split("\n"):
+        """Resolution is logged without an @fps suffix on this build."""
+        result = parse_sunshine_log_line("[2026-12-06 04:15:53.786]: Info: [wayland] Resolution: 2360x1640")
+
+        assert result["resolution"] == "2360x1640"
+        assert result["fps_target"] is None
+
+    def test_parse_pipewire_negotiated_resolution(self):
+        result = parse_sunshine_log_line("Info: [pipewire] Using negotiated Resolution: 1920x1200")
+
+        assert result["resolution"] == "1920x1200"
+
+    def test_parse_sunshine_log_streaming_bitrate_is_bits_per_second(self):
+        result = parse_sunshine_log_line("Info: Streaming bitrate is 1000000")
+
+        assert result["bitrate_kbps"] == 1000
+
+    def test_parse_client_configured_bitrate(self):
+        result = parse_sunshine_log_line("Debug: Client configured bitrate is 20000 Kbps")
+
+        assert result["bitrate_kbps"] == 20000
+
+    def test_parse_requested_frame_rate(self):
+        assert parse_sunshine_log_line(
+            "Info: [pipewire] Requested frame rate: 60fps")["fps_target"] == 60
+        assert parse_sunshine_log_line(
+            "Info: [pipewire] Requested frame rate: 60/1, approx. 60 fps")["fps_target"] == 60
+        assert parse_sunshine_log_line(
+            "Info: [wlgrab] Requested frame rate [60/1, approx. 59.94 fps]")["fps_target"] == 59.94
+
+    def test_variable_negotiated_rate_reports_no_actual_fps(self):
+        result = parse_sunshine_log_line(
+            "Info: [pipewire] Compositor negotiated frame rate: 0/1, max: 60/1")
+
+        assert result["fps_actual"] is None
+
+    def test_unimplemented_stats_stay_unavailable(self):
+        """No line this build writes carries dropped frames or capture/encode times."""
+        for line in ("Dropped frames: 5", "Capture time: 2.5 ms", "Encode time: 8.3 ms"):
             result = parse_sunshine_log_line(line)
-            if result["capture_time_ms"]:
-                assert result["capture_time_ms"] == 2.5
-            if result["encode_time_ms"]:
-                assert result["encode_time_ms"] == 8.3
-    
-    def test_parse_sunshine_log_fps_actual(self):
-        """Parse actual FPS from Sunshine log."""
-        line = "fps: 59.8"
-        result = parse_sunshine_log_line(line)
-        
-        assert result["fps_actual"] == 59.8
+            assert result["dropped_frames"] is None
+            assert result["capture_time_ms"] is None
+            assert result["encode_time_ms"] is None
+
+    def test_collector_reads_the_committed_real_log(self):
+        """The fixture is a real Sunshine log tail; a missing fixture must fail, not skip."""
+        from pathlib import Path
+
+        fixture = Path(__file__).parent / "fixtures" / "sunshine-log-real.txt"
+        text = fixture.read_text(encoding="utf-8")
+        collector = StreamCollector(read_path=lambda _path: text)
+
+        metrics = {metric.name: metric for metric in collector.collect()}
+
+        assert metrics["stream_encoder"].value == "av1_vaapi"
+        assert metrics["stream_resolution"].value == "2360x1640"
+        assert metrics["stream_fps_target"].value == 60
+        assert metrics["stream_bitrate_kbps"].value == 1000
+        assert metrics["stream_dropped_frames"].status == MetricStatus.UNAVAILABLE
+        assert metrics["stream_capture_time_ms"].status == MetricStatus.UNAVAILABLE
+        assert metrics["stream_encode_time_ms"].status == MetricStatus.UNAVAILABLE
 
 
 class TestCollectorFirstSample:

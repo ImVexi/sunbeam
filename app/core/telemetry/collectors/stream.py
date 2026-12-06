@@ -5,15 +5,44 @@ from typing import List, Optional, Callable, Dict, Any
 from ..metrics import Metric, MetricStatus
 
 
+# Patterns below are written against lines this Sunshine build actually logs. The
+# previous ones ([ENCODER]/"Bitrate:"/"Dropped frames:") matched nothing in a real log,
+# so the card silently reported nothing. Examples come from
+# tests/fixtures/sunshine-log-real.txt.
+_ENCODER_RES = (
+    re.compile(r"Creating encoder \[([A-Za-z0-9_]+)\]"),
+    re.compile(r"Found (?:H\.264|HEVC|AV1|legacy) encoder:\s*([A-Za-z0-9_]+)"),
+)
+_RESOLUTION_RE = re.compile(
+    r"(?:\[[A-Za-z]+\]\s+)?(?:Using negotiated\s+)?Resolution:\s*(\d{2,5})x(\d{2,5})\b"
+)
+_PIPEWIRE_FPS_FRACTION_RE = re.compile(
+    r"\[pipewire\] Requested frame rate:\s*(\d+)/(\d+), approx\.\s*([\d.]+) fps"
+)
+_PIPEWIRE_FPS_RE = re.compile(r"\[pipewire\] Requested frame rate:\s*([\d.]+)\s*fps")
+_WLGRAB_FPS_RE = re.compile(
+    r"\[wlgrab\] Requested frame rate \[\s*(\d+)/(\d+), approx\.\s*([\d.]+) fps\]"
+)
+_NEGOTIATED_FPS_RE = re.compile(
+    r"\[pipewire\] Compositor negotiated frame rate:\s*(\d+)/(\d+)"
+)
+_WLGRAB_ACTUAL_FPS_RE = re.compile(r"\[wlgrab\] Frame capture:.*\bstream\s+([\d.]+)\s*fps")
+_STREAM_BITRATE_RE = re.compile(r"Streaming bitrate is\s+(\d+)")
+_CLIENT_BITRATE_RE = re.compile(
+    r"(?:Client configured|Final adjusted video encoding) bitrate is\s+(\d+)\s*Kbps",
+    re.IGNORECASE,
+)
+
+
 def parse_sunshine_log_line(line: str) -> Dict[str, Optional[Any]]:
     """
-    Parse a line from sunshine.log to extract stream metrics.
-    
+    Parse one line from sunshine.log and extract stream metrics.
+
     Returns:
         Dict with 'encoder', 'resolution', 'fps_target', 'fps_actual', 'bitrate_kbps',
         'dropped_frames', 'capture_time_ms', 'encode_time_ms'
     """
-    result = {
+    result: Dict[str, Optional[Any]] = {
         "encoder": None,
         "resolution": None,
         "fps_target": None,
@@ -23,54 +52,54 @@ def parse_sunshine_log_line(line: str) -> Dict[str, Optional[Any]]:
         "capture_time_ms": None,
         "encode_time_ms": None,
     }
-    
-    # Encoder info lines
-    # e.g., "[ENCODER] VAAPI encoder H264 initialized."
-    encoder_match = re.search(r"\[ENCODER\].*encoder\s+(\w+)", line, re.IGNORECASE)
-    if encoder_match:
-        result["encoder"] = encoder_match.group(1)
-    
-    # Resolution and FPS config
-    # e.g., "Resolution: 1920x1080@60"
-    res_match = re.search(r"Resolution:\s+(\d+)x(\d+)@(\d+)", line)
+
+    # Encoder: "Info: Creating encoder [av1_vaapi]" at session start, and the probe's
+    # "Info: Found HEVC encoder: hevc_vaapi [vaapi]".
+    for pattern in _ENCODER_RES:
+        match = pattern.search(line)
+        if match:
+            result["encoder"] = match.group(1)
+            break
+
+    # Resolution: "[wayland] Resolution: 2360x1640" or
+    # "[pipewire] Using negotiated Resolution: 2360x1640". No "@fps" suffix is logged;
+    # the frame rate arrives on a separate line.
+    res_match = _RESOLUTION_RE.search(line)
     if res_match:
         result["resolution"] = f"{res_match.group(1)}x{res_match.group(2)}"
-        result["fps_target"] = int(res_match.group(3))
-    
-    # Stream stats
-    # e.g., "Bitrate: 15000 kbps" or "Bitrate: 15.0 Mbps"
-    bitrate_match = re.search(r"Bitrate:\s+([\d.]+)\s*(kbps|Mbps|kbit/s)", line, re.IGNORECASE)
-    if bitrate_match:
-        value = float(bitrate_match.group(1))
-        unit = bitrate_match.group(2).lower()
-        if unit == "mbps":
-            result["bitrate_kbps"] = int(value * 1000)
-        else:
-            result["bitrate_kbps"] = int(value)
-    
-    # Dropped frames
-    # e.g., "Dropped frames: 5"
-    dropped_match = re.search(r"[Dd]ropped\s+frames:\s+(\d+)", line)
-    if dropped_match:
-        result["dropped_frames"] = int(dropped_match.group(1))
-    
-    # Capture time
-    # e.g., "Capture time: 2.5 ms"
-    capture_match = re.search(r"[Cc]apture\s+time:\s+([\d.]+)\s*m?s", line)
-    if capture_match:
-        result["capture_time_ms"] = float(capture_match.group(1))
-    
-    # Encode time
-    # e.g., "Encode time: 8.3 ms"
-    encode_match = re.search(r"[Ee]ncode\s+time:\s+([\d.]+)\s*m?s", line)
-    if encode_match:
-        result["encode_time_ms"] = float(encode_match.group(1))
-    
-    # FPS actual (sometimes reported as "FPS: 60" or "fps: 59.8")
-    fps_match = re.search(r"[Ff]ps:\s+([\d.]+)", line)
+
+    # Requested (target) frame rate from the capture backend.
+    fps_match = _PIPEWIRE_FPS_FRACTION_RE.search(line) or _WLGRAB_FPS_RE.search(line)
     if fps_match:
-        result["fps_actual"] = float(fps_match.group(1))
-    
+        result["fps_target"] = float(fps_match.group(3))
+    else:
+        fps_match = _PIPEWIRE_FPS_RE.search(line)
+        if fps_match:
+            result["fps_target"] = float(fps_match.group(1))
+
+    # Negotiated fixed rate is the closest thing to an actual value the host knows.
+    negotiated = _NEGOTIATED_FPS_RE.search(line)
+    if negotiated and int(negotiated.group(1)) > 0:
+        result["fps_actual"] = round(
+            int(negotiated.group(1)) / int(negotiated.group(2)), 2
+        )
+    actual = _WLGRAB_ACTUAL_FPS_RE.search(line)
+    if actual:
+        result["fps_actual"] = float(actual.group(1))
+
+    # "Streaming bitrate is 1000000" is bits per second; the metric is kbps.
+    bitrate_match = _STREAM_BITRATE_RE.search(line)
+    if bitrate_match:
+        result["bitrate_kbps"] = int(bitrate_match.group(1)) // 1000
+    else:
+        bitrate_match = _CLIENT_BITRATE_RE.search(line)
+        if bitrate_match:
+            result["bitrate_kbps"] = int(bitrate_match.group(1))
+
+    # dropped_frames, capture_time_ms and encode_time_ms stay None: this build does
+    # not log them (there is no per-frame stats line), so reporting a number would be
+    # an invention. The collector marks those metrics unavailable.
+
     return result
 
 
