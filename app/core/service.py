@@ -192,6 +192,11 @@ class AppService:
             "uplink.set_connection": self._uplink_set_connection,
             "uplink.plan": self._uplink_plan,
             "uplink.apply": self._uplink_apply,
+            "instances.list": self._instances_list,
+            "instances.add": self._instances_add,
+            "instances.remove": self._instances_remove,
+            "instances.layout.set": self._instances_layout_set,
+            "layout.set": self._instances_layout_set,
         }
 
     # -- subscription --------------------------------------------------------
@@ -500,6 +505,64 @@ class AppService:
         state = self.pairing_state()
         state["probe"] = probe
         return state
+
+    # -- extra Sunshine instances (multi-client; inert until one is added) ----------------
+    def instance_manager(self):
+        mgr = getattr(self, "_instances", None)
+        if mgr is None:
+            from app.core.instances import InstanceManager
+            from app.core.sunshine_events import SunshineEvents
+
+            def factory(path):
+                ev = SunshineEvents(path=path, mode="auto")
+                ev.start()
+                return ev
+
+            mgr = self._instances = InstanceManager(
+                max_instances=self._settings.get("instances_max"), events_factory=factory)
+        return mgr
+
+    def _instances_snapshot(self) -> list:
+        return self.instance_manager().list()
+
+    def _instances_call(self, fn):
+        from app.core.instances import InstanceError
+        try:
+            return fn(self.instance_manager())
+        except InstanceError as error:
+            raise ServiceError(str(error))
+
+    def _instances_list(self, payload: dict) -> dict:
+        return {"instances": self._instances_call(lambda m: m.list()),
+                "max": self.instance_manager().max_instances}
+
+    def _instances_add(self, payload: dict) -> dict:
+        slot = payload.get("slot")
+        row = self._instances_call(lambda m: m.add(
+            slot=int(slot) if slot not in (None, "") else None,
+            position=str(payload.get("position") or "right"),
+            copy_pairing=bool(payload.get("copy_pairing", False)),
+            start=bool(payload.get("start", True))))
+        self._notify("instances.add", slot=row["slot"])
+        return row
+
+    def _instances_remove(self, payload: dict) -> dict:
+        if payload.get("slot") in (None, ""):
+            raise ServiceError("slot required")
+        res = self._instances_call(lambda m: m.remove(int(payload["slot"]),
+                                                      purge=bool(payload.get("purge", False))))
+        self._notify("instances.remove", slot=res["slot"])
+        return res
+
+    def _instances_layout_set(self, payload: dict) -> dict:
+        raw = payload.get("positions")
+        if not isinstance(raw, dict) or not raw:
+            raise ServiceError("positions {slot: right|left|above} required")
+        try:
+            positions = {int(k): str(v) for k, v in raw.items()}
+        except (TypeError, ValueError):
+            raise ServiceError("positions keys must be slot numbers")
+        return self._instances_call(lambda m: m.set_layout(positions, apply=bool(payload.get("apply", True))))
 
     def _pairing_clear(self, payload: dict) -> dict:
         result = self.pairing().clear_sessions()
@@ -1162,6 +1225,7 @@ class AppService:
             "apple": self._section("apple", self.apple_state, {}),
             "touch": self._section("touch", self.touch_state, {}),
             "pairing": self._section("pairing", self.pairing_state, {}),
+            "instances": self._section("instances", self._instances_snapshot, []),
             "telemetry": {
                 "rows": self._section("telemetry", self._telemetry_rows, []),
                 "target": getattr(c, "telemetry_target", "laptop"),
