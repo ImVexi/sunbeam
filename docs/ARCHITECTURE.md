@@ -126,6 +126,20 @@ web panel ──┘                 │
                               └─► subscribers ─► /ws state push
 ```
 
+## Sunshine event socket (optional)
+
+`app/core/sunshine_events.py` is a daemon-thread reader for the Sunshine fork's
+`sunbeam_events_socket` (newline-delimited JSON, `v` must be 1, unknown types and
+malformed lines are ignored). It reconnects with exponential backoff and tracks the
+current session (client, size, fps, codec, `started_at`), the last event time and a
+`connected` flag. Setting `sunshine_events` is `auto` (default: connect only if the socket
+file exists) or `off`; `sunshine_events_socket` overrides the path (default
+`$XDG_RUNTIME_DIR/sunbeam-events.sock`). Sunbeam does not write the key into
+`sunshine.conf`; stock Sunshine only warns about the unknown key. While connected,
+`AppService.stream_running()` answers from events and skips `ss`/`pw-dump`, and
+`state()["stream"]["source"]` is `"events"`; otherwise it is `"inferred"` and behaviour is
+unchanged. Disconnecting drops event-derived session state.
+
 ## Privilege boundaries
 
 Unprivileged, as the desktop user:

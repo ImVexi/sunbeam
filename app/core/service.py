@@ -130,6 +130,7 @@ class AppService:
         self._pair_state: dict = {}
         # Throughput collectors for each interface (created on demand in connections())
         self._throughput_collectors: Dict[str, ThroughputCollector] = {}
+        self._events = self._start_events()
         self._install_touch_hooks()
         self._install_pairing_watch()
         self._listeners: List[Callable[[dict], None]] = []
@@ -601,6 +602,35 @@ class AppService:
             state["note"] = "Ready; applying on the next check."
         return state
 
+    def _start_events(self):
+        """Optional reader for the Sunshine fork's event socket.
+
+        `sunshine_events` = auto|off. Sunbeam never writes `sunbeam_events_socket` into
+        sunshine.conf itself; in auto mode the reader only connects once that socket file
+        exists, so stock Sunshine is simply never contacted.
+        """
+        from app.core.sunshine_events import SunshineEvents
+
+        try:
+            mode = str(self._settings.get("sunshine_events", "auto") or "auto").lower()
+            path = str(self._settings.get("sunshine_events_socket", "") or "")
+            events = SunshineEvents(path=path, mode=mode)
+            events.add_callback(lambda _event: setattr(self, "_live_cache", (0.0, None)))
+            events.start()
+            return events
+        except Exception:
+            return None
+
+    def stream_state(self) -> dict:
+        """Where the session truth comes from: the event socket, else inference."""
+        events = getattr(self, "_events", None)
+        if events is not None and events.connected:
+            snap = events.snapshot()
+            return {"source": "events", "active": snap["active"],
+                    "session": snap["session"], "last_event_at": snap["last_event_at"]}
+        return {"source": "inferred", "active": self.stream_running(),
+                "session": None, "last_event_at": 0.0}
+
     def stream_running(self) -> Optional[bool]:
         """Is anything capturing the desktop right now?
 
@@ -612,6 +642,9 @@ class AppService:
         Returns None when no source can answer. Callers that destroy something must
         treat None as "do not act" - an unknown state is not permission.
         """
+        events = getattr(self, "_events", None)
+        if events is not None and events.connected:
+            return events.session() is not None
         # First ask the sockets: an established connection to a Moonlight port is proof of
         # a session, and its absence is proof of none. `status().running` only means the
         # daemon is up, which is always, so the leftover-output cleaner never fired and a
@@ -1089,6 +1122,9 @@ class AppService:
                 "warnings": list(getattr(c, "warnings", []) or []),
                 "connections": self.connections(),
             },
+            "stream": self._section("stream", self.stream_state,
+                                    {"source": "inferred", "active": None, "session": None,
+                                     "last_event_at": 0.0}),
             "display": self._section("display", self._display_state, {}),
             "usb": self._section("usb", usb_collector.as_payload, {}),
             "client_links": self._section("client_links", self._client_link_payload, {}),
