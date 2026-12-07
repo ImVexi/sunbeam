@@ -1374,6 +1374,41 @@ def build_engine(runner=None, controller=None):
                     self._service.execute("hotspot.disable", {}, "desktop")
                     self.telemetryChanged.emit()
 
+                # Second device (extra Sunshine instance, slot 1): see app/core/second_device.py.
+                secondDevice = Property("QVariantMap", lambda self: self._second_device(),
+                                        notify=telemetryChanged)
+
+                def _second_device(self):
+                    from app.core import second_device
+                    return second_device.summarize(
+                        self._state(), getattr(self, "_second_busy", None),
+                        getattr(self, "_second_error", ""))
+
+                @Slot(bool)
+                def setSecondDevice(self, enabled):
+                    self._second_error = ""
+                    if enabled:
+                        res = self._service.execute(
+                            "instances.add", {"slot": 1, "position": "right", "copy_pairing": True}, "desktop")
+                    else:
+                        res = self._service.execute("instances.remove", {"slot": 1}, "desktop")
+                    if not res.get("ok"):
+                        self._second_error = str(res.get("error") or "it did not work")
+                    self.telemetryChanged.emit()
+
+                @Slot(str)
+                def setSecondDevicePosition(self, side):
+                    res = self._service.execute(
+                        "instances.layout.set", {"positions": {"1": side}, "apply": True}, "desktop")
+                    self._second_error = "" if res.get("ok") else str(res.get("error") or "")
+                    self.telemetryChanged.emit()
+
+                @Slot(str)
+                def approveSecondDevice(self, pin):
+                    res = self._service.execute("pairing.pin", {"slot": 1, "pin": pin}, "desktop")
+                    self._second_error = "" if res.get("ok") else str(res.get("error") or "")
+                    self.telemetryChanged.emit()
+
                 @Slot(str, bool)
                 def setAutomationEnabled(self, rule_id, enabled):
                     rules = self._state().get("automation", [])

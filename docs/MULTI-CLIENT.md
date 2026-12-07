@@ -128,3 +128,27 @@ ufw allow from 10.42.0.0/24 to any port 48310 proto tcp comment 'sunbeam slot 3'
 Also: `instances.*` never reached the command endpoint because `describe_commands()` is a separate
 hardcoded list from `_handlers`; fixed 2026-12-06.
 
+
+## Second device (UI, pairing, persistence)
+
+Web panel and desktop app: **Display → Second device → "Separate screen for a second device"**.
+
+* On = `instances.add {slot:1, position:"right", copy_pairing:true}`; off = `instances.remove {slot:1}`.
+  `add` enables `sunshine-sunbeam@1.service` (starts with the graphical session after a reboot) and
+  writes `~/.config/sunshine-sunbeam/instances.json`; Sunbeam's start-up re-adopts the slot
+  (`InstanceManager.reconcile()`: unit template, config, web login, `enable --now` if not running).
+* The card shows the host name to pick in Moonlight (`<hostname>-1`), address:port per link
+  (USB / hotspot / home network, port 48089), the connected device, a position picker
+  (`instances.layout.set`) and state: off / starting / waiting / connected / error + reason.
+* Web login: `add` gives the slot a Sunshine web login Sunbeam holds (`~/.config/sunbeam/sunshine-web-slot1.json`,
+  0600; same user/password as the main one when `sunshine-web.json` exists, else random). Written as
+  `username/salt/password` (uppercase sha256(password+salt)) into the slot's `sunshine_state.json` before start.
+* Pairing: stock Moonlight generates its PIN on the client, and Sunshine never prints it, so Sunbeam
+  cannot read it. Sunbeam polls the slot's web API (`:48090/api/pin`), lists the pending request
+  ("roth (10.0.0.222) is asking to pair") on Display and Pairing, and the owner types the digits the
+  device shows and taps **Approve** (`pairing.pin {slot:1, pin}`); no Sunshine page, no password.
+  Trusted links (USB/hotspot) use the same auto-approve path as the main host when the log has a PIN.
+* Layout: `plan_layout()` now reads the real outputs, keeps the first device's `Virtual-Monitor`
+  next to the panel, and puts slot outputs after it; a 6 s guard in the pairing loop re-applies the
+  layout when two enabled outputs overlap; `vdisplay` also moves a named output that the main
+  output landed on (`named_reflow`).

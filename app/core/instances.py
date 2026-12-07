@@ -17,13 +17,16 @@ the new instance accepts already-paired devices; see docs/MULTI-CLIENT.md for th
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -77,6 +80,24 @@ def parse_ss_ports(text: str) -> set:
         if m:
             ports.add(int(m.group(1)))
     return ports
+
+
+def find_overlaps(outputs) -> List[Tuple[str, str]]:
+    """Pairs of enabled outputs whose logical rectangles overlap (touching is fine)."""
+    boxes = []
+    for o in outputs or []:
+        if not o.get("enabled", True) or not o.get("connected", True):
+            continue
+        try:
+            boxes.append((str(o["name"]), int(o["x"]), int(o["y"]), int(o["width"]), int(o["height"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    bad = []
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1:]:
+            if a[1] < b[1] + b[3] and b[1] < a[1] + a[3] and a[2] < b[2] + b[4] and b[2] < a[2] + a[4]:
+                bad.append((a[0], b[0]))
+    return bad
 
 
 def _default_run(argv: List[str]) -> Tuple[int, str]:
@@ -143,7 +164,8 @@ class InstanceManager:
                  hostname: str = "", runtime_dir: str = "", vdisplay: str = "",
                  sunshine_bin: str = "", events_factory: Optional[Callable[[str], object]] = None,
                  panel_size: Optional[Callable[[], Tuple[int, int]]] = None,
-                 panel_enabled: Optional[Callable[[], bool]] = None) -> None:
+                 panel_enabled: Optional[Callable[[], bool]] = None,
+                 creds_dir: str = "") -> None:
         home = os.path.expanduser("~")
         cfg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
         self.base_dir = Path(base_dir or os.path.join(cfg, "sunshine-sunbeam"))
@@ -164,6 +186,9 @@ class InstanceManager:
         self._events: Dict[int, object] = {}
         self._panel_size = panel_size
         self.registry_path = self.base_dir / "instances.json"
+        self.creds_dir = Path(creds_dir or os.path.join(cfg, "sunbeam"))
+        self._addr_cache: Tuple[float, List[dict]] = (0.0, [])
+        self._why_cache: Dict[int, Tuple[float, str]] = {}
 
     # -- registry --------------------------------------------------------------
     def _load(self) -> dict:
@@ -232,6 +257,21 @@ class InstanceManager:
     def conf_path(self, slot: int) -> Path:
         return self.base_dir / str(int(slot)) / "sunshine.conf"
 
+    def state_path(self, slot: int) -> Path:
+        return self.base_dir / str(int(slot)) / "appdata" / "sunshine_state.json"
+
+    def log_path(self, slot: int) -> Path:
+        return self.base_dir / str(int(slot)) / "appdata" / "sunshine" / "sunshine.log"
+
+    def creds_path(self, slot: int) -> Path:
+        return self.creds_dir / f"sunshine-web-slot{int(slot)}.json"
+
+    def web_url(self, slot: int) -> str:
+        return f"https://127.0.0.1:{slot_ports(slot)['web']}"
+
+    def sunshine_name(self, slot: int) -> str:
+        return f"{self.hostname}-{int(slot)}"
+
     def event_socket(self, slot: int) -> str:
         return f"{self.runtime_dir}/sunshine-sunbeam-{int(slot)}.sock"
 
@@ -286,6 +326,46 @@ class InstanceManager:
         _atomic_write(dst_path, json.dumps(dst, indent=2))
         return len(dst["root"]["named_devices"])
 
+    # -- web login -----------------------------------------------------------------------
+    def ensure_web_credentials(self, slot: int) -> dict:
+        """Give the slot's Sunshine a web login Sunbeam knows, before the slot starts.
+
+        A fresh Sunshine has no web login, and its pairing API answers nothing without
+        one. Sunshine keeps the login at the top level of ``sunshine_state.json``
+        (``username``, ``salt``, ``password`` = uppercase sha256 of password+salt). If the
+        main instance's login is known to Sunbeam (``sunshine-web.json``) the slot gets the
+        same user and password; otherwise a random password is generated. Either way the
+        pair is saved 0600 in ``sunshine-web-slot<n>.json`` for the pairing watcher.
+        """
+        n = int(slot)
+        user, password = "admin", ""
+        try:
+            main = json.loads((self.creds_dir / "sunshine-web.json").read_text())
+            user = str(main.get("username") or "admin")
+            password = str(main.get("password") or "")
+        except (OSError, ValueError):
+            pass
+        if not password:
+            try:
+                mine = json.loads(self.creds_path(n).read_text())
+                user, password = str(mine.get("username") or "admin"), str(mine.get("password") or "")
+            except (OSError, ValueError):
+                pass
+        generated = not password
+        if generated:
+            password = secrets.token_urlsafe(15)
+        salt = secrets.token_hex(8).upper()
+        digest = hashlib.sha256((password + salt).encode()).hexdigest().upper()
+        path = self.state_path(n)
+        try:
+            state = json.loads(path.read_text())
+        except (OSError, ValueError):
+            state = {}
+        state.update({"username": user, "salt": salt, "password": digest})
+        _atomic_write(path, json.dumps(state, indent=2))
+        _atomic_write(self.creds_path(n), json.dumps({"username": user, "password": password}))
+        return {"username": user, "generated": generated}
+
     # -- lifecycle -----------------------------------------------------------------------
     def add(self, slot: Optional[int] = None, position: str = "right",
             copy_pairing: bool = False, start: bool = True) -> dict:
@@ -295,6 +375,7 @@ class InstanceManager:
         self._install_unit()
         self.write_conf(n, position)
         paired = self.copy_pairing(n) if copy_pairing else 0
+        self.ensure_web_credentials(n)
         data = self._load()
         data["slots"][str(n)] = {"position": position, "paired_copied": paired}
         self._save(data)
@@ -319,7 +400,45 @@ class InstanceManager:
             ev.stop()
         if purge:
             shutil.rmtree(self.base_dir / str(n), ignore_errors=True)
+            try:
+                self.creds_path(n).unlink()
+            except OSError:
+                pass
         return {"slot": n, "removed": True, "purged": bool(purge)}
+
+    def reconcile(self) -> List[dict]:
+        """Bring every registered slot back after a reboot or a Sunbeam restart.
+
+        The unit is enabled by `add`, so systemd normally starts it with the graphical
+        session; this covers the cases where it did not (failed, stopped, template or
+        config missing after an update). Never restarts a slot that is already running.
+        """
+        slots = self._load()["slots"]
+        if not slots:
+            return []
+        out = []
+        try:
+            installed = (self.unit_dir / UNIT_TEMPLATE).read_text()
+        except OSError:
+            installed = ""
+        wanted = ""
+        try:
+            wanted = self.template.read_text().replace("@SUNSHINE_BIN@", self.sunshine_bin)
+        except OSError:
+            pass
+        if wanted and installed != wanted:
+            self._install_unit()
+        for key, meta in sorted(slots.items(), key=lambda kv: int(kv[0])):
+            n = int(key)
+            if not self.conf_path(n).exists():
+                self.write_conf(n, meta.get("position", "right"))
+            if not self.creds_path(n).exists():
+                self.ensure_web_credentials(n)
+            rc, _ = self._systemctl("is-active", "--quiet", self.unit(n))
+            if rc != 0:
+                self._systemctl("enable", "--now", self.unit(n))
+            out.append({"slot": n, "was_active": rc == 0})
+        return out
 
     # -- views ------------------------------------------------------------------------------
     def _events_for(self, n: int):
@@ -329,8 +448,50 @@ class InstanceManager:
             self._events[n] = self._events_factory(self.event_socket(n))
         return self._events[n]
 
+    def _addresses(self) -> List[dict]:
+        """This machine's IPv4 addresses with a plain label (cached 10 s)."""
+        if time.time() - self._addr_cache[0] < 10:
+            return self._addr_cache[1]
+        rows: List[dict] = []
+        try:
+            _, out = self._run(["ip", "-4", "-o", "addr", "show"])
+        except Exception:
+            out = ""
+        for line in (out or "").splitlines():
+            parts = line.split()
+            if len(parts) < 4 or parts[2] != "inet":
+                continue
+            dev, ip = parts[1], parts[3].split("/")[0]
+            if ip.startswith("127.") or dev.startswith(("docker", "br-", "veth", "virbr", "tailscale")):
+                continue
+            label = ("USB cable" if dev.startswith("usb")
+                     else "Hotspot" if dev.startswith(("wlan", "wlp")) and ip.startswith("10.42.")
+                     else "Home network")
+            rows.append({"label": label, "interface": dev, "ip": ip})
+        self._addr_cache = (time.time(), rows)
+        return rows
+
+    def _why(self, n: int) -> str:
+        """Why a slot is not running: the last error line from its own journal."""
+        cached = self._why_cache.get(n)
+        if cached and time.time() - cached[0] < 8:
+            return cached[1]
+        try:
+            _, out = self._run(["journalctl", "--user", "-u", self.unit(n), "-n", "12",
+                                "-o", "cat", "--no-pager"])
+        except Exception:
+            out = ""
+        lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+        pick = next((ln for ln in reversed(lines)
+                     if re.search(r"fatal|error|fail|cannot|unable", ln, re.I)), lines[-1] if lines else "")
+        pick = re.sub(r"^\[[^\]]*\]:?\s*", "", pick)[:160]
+        self._why_cache[n] = (time.time(), pick)
+        return pick
+
     def _row(self, n: int, meta: dict) -> dict:
-        rc, _ = self._systemctl("is-active", "--quiet", self.unit(n))
+        rc, state_out = self._systemctl("is-active", self.unit(n))
+        unit_state = (state_out or "").strip().splitlines()[0] if (state_out or "").strip() else (
+            "active" if rc == 0 else "inactive")
         client, mode = "", ""
         ev = self._events_for(n)
         if ev is not None:
@@ -339,10 +500,25 @@ class InstanceManager:
                 client = str(sess.get("client") or "")
                 if sess.get("width") and sess.get("height"):
                     mode = f"{sess['width']}x{sess['height']}" + (f"@{sess['fps']}" if sess.get("fps") else "")
+        ports = slot_ports(n)
+        reason = ""
+        if rc != 0:
+            state = "starting" if unit_state in ("activating", "reloading") else "error"
+            if state == "error":
+                reason = self._why(n) or ("the service is not running" if unit_state != "failed"
+                                           else "the service failed to start")
+        elif ports["web"] not in self.busy_ports():
+            state = "starting"
+        else:
+            state = "connected" if client else "waiting"
         xy = meta.get("xy")
-        return {"slot": n, "unit": self.unit(n), "ports": slot_ports(n), "active": rc == 0,
+        return {"slot": n, "unit": self.unit(n), "ports": ports, "active": rc == 0,
                 "client": client, "mode": mode or meta.get("mode", ""), "output": f"Sunbeam-{n}",
-                "position": meta.get("position", "right"), "xy": xy}
+                "position": meta.get("position", "right"), "xy": xy,
+                "name": self.sunshine_name(n), "state": state, "reason": reason,
+                "unit_state": unit_state, "addresses": [
+                    dict(a, port=ports["http"], text=f"{a['ip']}:{ports['http']}")
+                    for a in self._addresses()]}
 
     def list(self) -> List[dict]:
         slots = self._load()["slots"]
@@ -375,18 +551,49 @@ class InstanceManager:
                 return line.split()[2]
         return "eDP-1"
 
+    def _main_virtuals(self) -> List[dict]:
+        """Enabled virtual outputs with their real logical size (slot outputs included).
+
+        The ones that are not slot outputs (the first device's display) keep the side
+        closest to the panel, so a slot is never planned on top of them.
+        """
+        try:
+            _, out = self._run(["kscreen-doctor", "-o"])
+        except Exception:
+            return []
+        out = re.sub(r"\x1b\[[0-9;]*m", "", out or "")
+        rows, name, enabled = [], None, False
+        for line in out.splitlines():
+            m = re.match(r"Output: \d+ (\S+)", line)
+            if m:
+                name, enabled = m.group(1), True
+                continue
+            if name and line.strip() == "disabled":
+                enabled = False
+            g = re.search(r"Geometry: (-?\d+),(-?\d+) (\d+)x(\d+)", line)
+            if g and name and enabled and name.startswith("Virtual-"):
+                rows.append({"name": name, "width": int(g.group(3)), "height": int(g.group(4)),
+                             "position": "right"})
+        return rows
+
     def plan_layout(self) -> List[layout_mod.Placement]:
         outs = []
-        for row in self.list():
+        slot_rows = self.list()
+        every = self._main_virtuals()
+        real = {o["name"]: (o["width"], o["height"]) for o in every}
+        main_outs = [o for o in every if not o["name"].startswith("Virtual-Sunbeam-")]
+        for row in slot_rows:
             w, h = 1920, 1080
             m = re.match(r"(\d+)x(\d+)", row["mode"] or "")
             if m:
                 w, h = int(m.group(1)), int(m.group(2))
+            if f"Virtual-{row['output']}" in real:
+                w, h = real[f"Virtual-{row['output']}"]
             outs.append({"name": row["output"], "width": w, "height": h, "position": row["position"]})
-        pw, ph = self._panel()
+        panel_on = self._panel_enabled()
+        pw, ph = self._panel() if panel_on else (0, 0)
         name = self._panel_name()
-        self._panel_placement, plan = layout_mod.plan_with_panel(pw, ph, outs, panel_name=name)
-
+        self._panel_placement, plan = layout_mod.plan_with_panel(pw, ph, main_outs + outs, panel_name=name)
         return plan
 
     def _panel_enabled(self) -> bool:
@@ -418,8 +625,11 @@ class InstanceManager:
         plan = self.plan_layout()
         data = self._load()
         for p in plan:
+            if not p.name.startswith("Sunbeam-"):
+                continue
             slot = p.name.split("-", 1)[1]
-            data["slots"][slot]["xy"] = [p.x, p.y]
+            if slot in data["slots"]:
+                data["slots"][slot]["xy"] = [p.x, p.y]
         self._save(data)
         panel = getattr(self, "_panel_placement", None)
         translated = bool(panel and (panel.x or panel.y))

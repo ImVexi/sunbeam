@@ -151,6 +151,7 @@ class AppService:
         self._install_touch_hooks()
         if self.owns_loops:
             self._install_pairing_watch()
+            self._readopt_slots()
         self._listeners: List[Callable[[dict], None]] = []
         self._restart_pending = False
         self._revision = 0
@@ -410,6 +411,23 @@ class AppService:
 
         threading.Thread(target=link_loop, name="client-links", daemon=True).start()
 
+    def _readopt_slots(self) -> None:
+        """After a restart or reboot, bring back the second-device instance(s) the owner
+        switched on: unit template, config, web login and the running unit."""
+        mgr = self.instance_manager()   # built here, not in the thread: no race with callers
+
+        def run() -> None:
+            try:
+                rows = mgr.reconcile()
+                if rows:
+                    self._audit_pairing({"event": "instances.readopt", "at": int(time.time()),
+                                         "slots": rows})
+            except Exception as error:  # never block start-up on this
+                self._audit_pairing({"event": "instances.readopt_failed", "at": int(time.time()),
+                                     "reason": str(error)[:200]})
+
+        threading.Thread(target=run, name="slots-readopt", daemon=True).start()
+
     def _pair_tick(self) -> None:
         auto = bool(self._settings.get("auto_pair", True))
         pairer = self.pairing()
@@ -419,6 +437,92 @@ class AppService:
             self._audit_pairing(row)
         self._expire_stale_session(pairer)
         self._adopt_trusted_clients(pairer, auto)
+        self._slot_pair_tick(auto)
+        self._slot_layout_guard()
+
+    # -- second-device (slot) pairing and layout upkeep -----------------------------------
+    def slot_pairing(self, slot: int):
+        """The pairing helper for one extra Sunshine instance (own web port, log, ports)."""
+        pairers = self.__dict__.setdefault("_slot_pairers", {})
+        n = int(slot)
+        if n not in pairers:
+            from app.core import instances as inst
+            from app.core.sunshine_pair import SunshinePairing
+
+            mgr = self.instance_manager()
+            ports = inst.slot_ports(n)
+            pairers[n] = SunshinePairing(
+                config_dir=mgr.creds_dir, log_path=mgr.log_path(n), base_url=mgr.web_url(n),
+                creds_path=mgr.creds_path(n), state_path=mgr.state_path(n),
+                control_ports=(str(ports["https"]), str(ports["http"])),
+                video_ports=tuple(str(ports[k]) for k in ("video", "control", "audio", "rtsp")),
+                unit=mgr.unit(n))
+        return pairers[n]
+
+    def _slot_pair_tick(self, auto: bool) -> None:
+        mgr = self.instance_manager()
+        try:
+            slots = [int(k) for k in mgr._load()["slots"]]
+        except Exception:
+            slots = []
+        pending = self.__dict__.setdefault("_slot_pending", {})
+        for gone in [k for k in pending if k not in slots]:
+            pending.pop(gone, None)
+            self.__dict__.setdefault("_slot_pairers", {}).pop(gone, None)
+        for n in slots:
+            pairer = self.slot_pairing(n)
+            if not pairer.has_credentials():
+                pending[n] = []
+                continue
+            for row in pairer.approve_if_trusted(self.trusted_link, auto=auto,
+                                                 name=f"auto-approved on {mgr.sunshine_name(n)}"):
+                self._pair_state = dict(row, slot=n, at=int(time.time()))
+                self._audit_pairing(self._pair_state)
+            rows = []
+            for row in pairer.pairings():
+                address = row.get("address", "")
+                rows.append({"name": row.get("name", ""), "address": address,
+                             "id": row.get("id", ""), "link": self.trusted_link(address)})
+            pending[n] = rows
+
+    def _slot_layout_guard(self) -> None:
+        """Keep every virtual display beside the panel with no overlap while slots exist."""
+        now = time.time()
+        if now - self.__dict__.get("_guard_at", 0.0) < 6.0:
+            return
+        self._guard_at = now
+        mgr = self.instance_manager()
+        slots = mgr._load()["slots"]
+        if not slots:
+            return
+        from app.core.instances import find_overlaps
+        outputs = (self.displays_state() or {}).get("outputs") or []
+        if not find_overlaps(outputs):
+            return
+        if now - self.__dict__.get("_guard_fixed_at", 0.0) < 12.0:
+            return
+        self._guard_fixed_at = now
+        positions = {int(k): v.get("position", "right") for k, v in slots.items()}
+        result = mgr.set_layout(positions, apply=True)
+        self.display_probe().invalidate()
+        self._audit_pairing({"event": "layout.guard", "at": int(now),
+                             "applied": result.get("applied"), "reason": result.get("reason", "")})
+
+    def _slot_pairing_rows(self) -> list:
+        mgr = self.instance_manager()
+        rows = []
+        try:
+            slots = [int(k) for k in mgr._load()["slots"]]
+        except Exception:
+            return rows
+        pending = self.__dict__.get("_slot_pending", {})
+        for n in sorted(slots):
+            pairer = self.slot_pairing(n)
+            rows.append({"slot": n, "name": mgr.sunshine_name(n),
+                         "has_credentials": pairer.has_credentials(),
+                         "pending": pending.get(n, []),
+                         "pin_known": bool(pairer.last_pin)})
+        return rows
 
     def _expire_stale_session(self, pairer) -> None:
         """Abandoned sessions block the next attempt, so retire them on a timer."""
@@ -505,6 +609,7 @@ class AppService:
             "has_credentials": pairer.has_credentials(),
             "last": self._pair_state,
             "pending": self._pending_cache[1],
+            "slots": self._slot_pairing_rows(),
         }
 
     def _refresh_pending(self, pairer, now: float, wait: float = 0.3) -> None:
@@ -648,9 +753,27 @@ class AppService:
 
     def _pairing_pin(self, payload: dict) -> dict:
         pin = str(payload.get("pin") or "").strip()
+        slot = payload.get("slot")
+        pairer = self.pairing()
+        if slot not in (None, ""):
+            try:
+                slot = int(slot)
+            except (TypeError, ValueError):
+                raise ServiceError("slot must be a number")
+            if str(slot) not in self.instance_manager()._load()["slots"]:
+                raise ServiceError(f"slot {slot} does not exist")
+            pairer = self.slot_pairing(slot)
+            # Approve with no digits uses the PIN Sunshine itself printed, when it did.
+            pin = pin or pairer.last_pin
+            if not pin:
+                raise ServiceError("type the 4 digits the device is showing")
         if not pin.isdigit():
             raise ServiceError("PIN must be digits")
-        result = self.pairing().submit(pin, str(payload.get("name") or ""))
+        result = pairer.submit(pin, str(payload.get("name") or ""))
+        if slot not in (None, ""):
+            result["slot"] = slot
+            pairer.last_pin = ""
+            self.__dict__.setdefault("_slot_pending", {}).pop(slot, None)
         # The PIN itself is not kept: it is a one-shot credential, and _pair_state is
         # served to every authenticated client in /api/state.
         self._pair_state = dict(result, at=int(time.time()))

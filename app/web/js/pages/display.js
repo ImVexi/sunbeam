@@ -89,6 +89,141 @@
 
       // Profile
       document.getElementById('display-profile-current').textContent = s.profiles?.current || '—';
+      this.renderSecondDevice();
+    },
+
+    /* ---- Second device (extra Sunshine instance, slot 1) -------------------------- */
+    secondDeviceModel() {
+      const s = this.state || {};
+      const row = (s.instances || []).find(r => Number(r.slot) === 1) || null;
+      const pairing = ((s.pairing || {}).slots || []).find(r => Number(r.slot) === 1) || null;
+      const busy = this._secondBusy || null;           // 'adding' | 'removing' | null
+      let state = 'off';
+      let reason = this._secondError || '';
+      if (row) {
+        state = row.state || (row.active ? 'waiting' : 'error');
+        if (state === 'error') reason = row.reason || reason || 'the service is not running';
+      }
+      if (busy === 'adding' && !row) state = 'starting';
+      if (busy === 'removing' && row) state = 'stopping';
+      if (!row && !busy && reason) state = 'error-off';
+      return { row, pairing, state, reason };
+    },
+
+    renderSecondDevice() {
+      const card = document.getElementById('second-device-card');
+      if (!card) return;
+      this.bindSecondDevice();
+      const { row, pairing, state, reason } = this.secondDeviceModel();
+      const on = Boolean(row) || state === 'starting';
+      const toggle = document.getElementById('second-device-toggle');
+      toggle.classList.toggle('active', on);
+      toggle.setAttribute('aria-checked', on ? 'true' : 'false');
+      toggle.setAttribute('aria-busy', state === 'starting' || state === 'stopping' ? 'true' : 'false');
+      toggle.disabled = state === 'starting' || state === 'stopping';
+
+      const words = {
+        off: 'Off: every device sees the same screen.',
+        'error-off': `Could not turn it on: ${reason}`,
+        starting: 'Starting the second screen…',
+        stopping: 'Turning it off…',
+        waiting: 'On: waiting for the second device to connect.',
+        connected: `On: ${row?.client || 'a device'} is connected${row?.mode ? ' (' + row.mode + ')' : ''}.`,
+        error: `Problem: ${reason}`,
+      };
+      const status = document.getElementById('second-device-status');
+      status.dataset.state = state === 'error-off' ? 'error' : (state === 'stopping' ? 'starting' : state);
+      document.getElementById('second-device-status-text').textContent = words[state] || words.off;
+
+      const details = document.getElementById('second-device-details');
+      details.hidden = !row;
+      document.getElementById('second-device-note').hidden = Boolean(row);
+      if (!row) return;
+
+      document.getElementById('second-device-name').textContent = row.name || '—';
+      const addrs = (row.addresses || []);
+      const addrBox = document.getElementById('second-device-addresses');
+      addrBox.textContent = addrs.length
+        ? addrs.map(a => `${a.text}${a.label ? ' (' + a.label + ')' : ''}`).join('\n')
+        : `port ${row.ports?.http || 48089} on this laptop`;
+      addrBox.style.whiteSpace = 'pre-line';
+      document.getElementById('second-device-client').textContent =
+        row.client ? `${row.client}${row.mode ? ' · ' + row.mode : ''}` : 'none yet';
+      const pos = document.getElementById('second-device-position');
+      if (document.activeElement !== pos) pos.value = row.position || 'right';
+      const displays = (this.state?.display || {}).mode;
+      document.getElementById('second-device-position-note').textContent =
+        displays === 'only' ? 'Left and above need the laptop panel on; switch to Both first.' : '';
+
+      const errBox = document.getElementById('second-device-error');
+      errBox.hidden = state !== 'error';
+      errBox.textContent = state === 'error' ? reason : '';
+
+      // A device is asking to pair with the second host.
+      const pendingRows = pairing?.pending || [];
+      const waiting = pendingRows[0];
+      const pairBox = document.getElementById('second-device-pair');
+      pairBox.hidden = !waiting;
+      if (waiting) {
+        const link = (waiting.link || '').split(' (')[0];
+        const known = Boolean(pairing?.pin_known);
+        document.getElementById('second-device-pair-note').textContent =
+          `${waiting.name || 'A device'} (${waiting.address || 'unknown address'}${link ? ', ' + link : ''}) ` +
+          (known ? 'is asking to pair.' : 'is asking to pair. Type the digits it is showing.');
+        document.getElementById('second-device-pin').hidden = known;
+      }
+    },
+
+    bindSecondDevice() {
+      if (this._secondBound) return;
+      this._secondBound = true;
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      document.getElementById('second-device-toggle').addEventListener('click', async () => {
+        const { row } = this.secondDeviceModel();
+        this._secondError = '';
+        if (!row) {
+          this._secondBusy = 'adding';
+          this.renderSecondDevice();
+          const result = await this.postCommand('instances.add',
+            { slot: 1, position: 'right', copy_pairing: true });
+          if (result && result.ok === false) this._secondError = result.error || 'it did not start';
+          this._secondBusy = null;
+        } else {
+          this._secondBusy = 'removing';
+          this.renderSecondDevice();
+          const result = await this.postCommand('instances.remove', { slot: 1 });
+          if (result && result.ok === false) this._secondError = result.error || 'it did not stop';
+          this._secondBusy = null;
+        }
+        this.renderSecondDevice();
+      });
+      document.getElementById('second-device-position').addEventListener('change', async e => {
+        const side = e.target.value;
+        const result = await this.postCommand('instances.layout.set',
+          { positions: { 1: side }, apply: true });
+        const note = document.getElementById('second-device-position-note');
+        if (result && result.ok === false) {
+          note.textContent = result.error || 'could not move it';
+        } else if (result && result.applied === false && result.reason) {
+          note.textContent = result.reason;
+        } else {
+          note.textContent = '';
+        }
+      });
+      document.getElementById('second-device-approve').addEventListener('click', async () => {
+        const field = document.getElementById('second-device-pin');
+        const pin = field.value.trim();
+        const slotRow = ((this.state?.pairing || {}).slots || []).find(r => Number(r.slot) === 1);
+        const waiting = (slotRow?.pending || [])[0];
+        if (!pin && !slotRow?.pin_known) { field.focus(); return; }
+        const result = await this.postCommand('pairing.pin',
+          { slot: 1, pin, name: waiting?.name || '' });
+        if (result && result.ok === false) {
+          document.getElementById('second-device-pair-note').textContent =
+            `Not approved: ${result.error || 'unknown'}`;
+        }
+        field.value = '';
+      });
     }
   });
 })(window);

@@ -214,7 +214,8 @@ class FakeService:
             {"name": name, "label": name, "args": {}}
             for name in ("stream.start", "stream.stop", "display.mode",
                          "sunshine.set", "sunshine.restart", "pairing.pin",
-                         "instances.layout.set", "displays.layout.set")
+                         "instances.layout.set", "displays.layout.set",
+                         "instances.add", "instances.remove")
         ]
 
     def execute(self, name, payload=None, actor=""):

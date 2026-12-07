@@ -14,6 +14,18 @@
 
       const remote = s.remote || {};
 
+      // A device asking to pair with the second (extra) host shows up here as well.
+      const slotRows = ((s.pairing || {}).slots || []).filter(r => (r.pending || []).length);
+      const secondCard = document.getElementById('pair-second-card');
+      if (secondCard) {
+        secondCard.hidden = !slotRows.length;
+        if (slotRows.length) {
+          const w = slotRows[0].pending[0];
+          document.getElementById('pair-second-note').textContent =
+            `${w.name || 'A device'} (${w.address || 'unknown address'}) is asking to pair with ${slotRows[0].name}.`;
+        }
+      }
+
       const address = document.getElementById('pair-address');
       if (address) {
         // A published name beats an address: it survives the interface changing.

@@ -508,6 +508,33 @@ kde_profile_off() {
     fi
 }
 
+# After the main output is placed, move any named (second-device) output that now sits on
+# top of another enabled output to the right edge of everything else. Without this the
+# first device's display lands on x=<panel width> and covers the second device's.
+named_reflow() {
+    [ -d "${NAMED_DIR:-/nonexistent}" ] || return 0
+    local f nm o res far
+    for f in "$NAMED_DIR"/*; do
+        [ -e "$f" ] || continue
+        nm="$(basename "$f")"; o="$(named_out "$nm")"; [ -n "$o" ] || continue
+        res="$(kdo -o | awk -v want="$o" '
+            /^Output: [0-9]+ /{n=$3; en=1}
+            /^\tdisabled/{en=0}
+            /^[[:space:]]*Geometry:/{
+                split($2,a,","); split($3,b,"x"); x[n]=a[1]; y[n]=a[2]; w[n]=b[1]; h[n]=b[2]; on[n]=en}
+            END{
+                ov=0; far=0
+                for (k in x) { if (k==want || !on[k]) continue
+                    if (x[k]+w[k]>far) far=x[k]+w[k]
+                    if (x[want]<x[k]+w[k] && x[k]<x[want]+w[want] && y[want]<y[k]+h[k] && y[k]<y[want]+h[want]) ov=1 }
+                print ov, far }')"
+        case "$res" in
+            "1 "*) far="${res#* }"; kdo "output.${o}.position.${far},0" >/dev/null 2>&1 || true; sleep 1
+                   vd_log "reflow[$nm]: moved to ${far},0 (was overlapping)" ;;
+        esac
+    done
+}
+
 apply_layout() {
     local v p mode pw vw
     v="$(vname)"; p="$(panel)"
@@ -557,6 +584,7 @@ apply_layout() {
             place() { kdo "output.${v}.position.$1" >/dev/null 2>&1 || true; sleep 1; }
             place "$want"
             case "$(pos_of "$v")" in "${want%%,*},"*) ;; *) place "$want" ;; esac
+            named_reflow
             ;;
         mirror)
             panel_on

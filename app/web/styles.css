@@ -1891,3 +1891,32 @@ table tbody tr:hover {
 .note-line.rejected {
   color: #ff6b6b;
 }
+
+/* Second device: status reads as status (no hover, no pointer), only the switch,
+   select and Approve are controls. */
+.second-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: default;
+  user-select: text;
+}
+.second-status .dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex-shrink: 0;
+}
+.second-status[data-state="starting"] .dot { background: var(--warn); }
+.second-status[data-state="waiting"] .dot { background: var(--accent); }
+.second-status[data-state="connected"] .dot { background: var(--good); }
+.second-status[data-state="error"] .dot { background: var(--bad); }
+.second-status[data-state="error"] { color: var(--bad); }
+#second-device-card .pair-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+#second-device-card .pair-row .text-input { min-height: 44px; max-width: 12rem; }
+#second-device-card .select-input { min-height: 44px; }
+#second-device-card .detail b { font-size: 0.95rem; }

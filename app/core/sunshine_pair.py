@@ -65,11 +65,26 @@ def atomic_write(path: Path, text: str, mode: Optional[int] = None) -> None:
 class SunshinePairing:
     def __init__(self, config_dir: Optional[Path] = None,
                  log_path: Optional[Path] = None,
-                 base_url: str = "https://127.0.0.1:47990"):
+                 base_url: str = "https://127.0.0.1:47990",
+                 creds_path: Optional[Path] = None, state_path: Optional[Path] = None,
+                 control_ports: Optional[tuple] = None, video_ports: Optional[tuple] = None,
+                 unit: str = "sunshine"):
         self._dir = Path(config_dir or os.path.expanduser("~/.config/sunbeam"))
-        self._creds_path = self._dir / "sunshine-web.json"
+        self._creds_path = Path(creds_path) if creds_path else self._dir / "sunshine-web.json"
         self._log_path = Path(log_path or os.path.expanduser("~/.config/sunshine/sunshine.log"))
-        self._state_path = Path(os.path.expanduser("~/.config/sunshine/sunshine_state.json"))
+        self._state_path = Path(state_path or os.path.expanduser("~/.config/sunshine/sunshine_state.json"))
+        # One pairer per Sunshine instance: the main one by default, or an extra slot
+        # (own web port, own log, own ports, own systemd unit).
+        self.unit = unit
+        if control_ports:
+            self.CONTROL_PORTS = tuple(control_ports)
+            self._peer_ports = tuple(control_ports)
+        else:
+            self._peer_ports = PORTS
+        if video_ports:
+            self.VIDEO_PORTS = tuple(video_ports)
+        # The last PIN the log showed, kept in memory only, for a one-tap Approve.
+        self.last_pin = ""
         self._base = base_url
         self._offset = 0
         self._ssl = ssl.create_default_context()
@@ -259,7 +274,7 @@ class SunshinePairing:
             if attached:
                 return {"ok": False, "error": "a client is connected; not restarting Sunshine",
                         "peers": peers}
-        subprocess.run(["systemctl", "--user", "restart", "sunshine"], timeout=40,
+        subprocess.run(["systemctl", "--user", "restart", self.unit], timeout=40,
                        capture_output=True)
         time.sleep(3)
         remaining = self.pairings()
@@ -294,17 +309,17 @@ class SunshinePairing:
         except Exception:
             pass
         # Stop first: Sunshine rewrites its state on the way out and would drop the entry.
-        subprocess.run(["systemctl", "--user", "stop", "sunshine"], timeout=25,
+        subprocess.run(["systemctl", "--user", "stop", self.unit], timeout=25,
                        capture_output=True)
         try:
             atomic_write(self._state_path, json.dumps(state, indent=4))
         except Exception as error:  # never leave Sunshine stopped, whatever failed
-            subprocess.run(["systemctl", "--user", "start", "sunshine"], timeout=25,
+            subprocess.run(["systemctl", "--user", "start", self.unit], timeout=25,
                            capture_output=True)
             return {"ok": False, "error": f"cannot write Sunshine state: {error}"}
-        subprocess.run(["systemctl", "--user", "reset-failed", "sunshine"], timeout=10,
+        subprocess.run(["systemctl", "--user", "reset-failed", self.unit], timeout=10,
                        capture_output=True)
-        subprocess.run(["systemctl", "--user", "start", "sunshine"], timeout=25,
+        subprocess.run(["systemctl", "--user", "start", self.unit], timeout=25,
                        capture_output=True)
         return {"ok": True, "added": added, "backup": str(backup)}
 
@@ -325,7 +340,10 @@ class SunshinePairing:
                 self._offset = handle.tell()
         except OSError:
             return []
-        return PIN_RE.findall(chunk)
+        pins = PIN_RE.findall(chunk)
+        if pins:
+            self.last_pin = pins[-1]
+        return pins
 
     def peers(self) -> List[str]:
         """Addresses currently holding a connection to Sunshine."""
@@ -340,7 +358,7 @@ class SunshinePairing:
             if len(parts) < 4:
                 continue
             local, remote = parts[2], parts[3]
-            if local_port(local) not in {int(p) for p in PORTS}:
+            if local_port(local) not in {int(p) for p in self._peer_ports}:
                 continue
             address = remote.rsplit(":", 1)[0].strip("[]")
             if address and address not in found:

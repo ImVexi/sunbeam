@@ -306,6 +306,45 @@
           <section id="page-display" class="page" data-page="display">
             <div class="page-content">
               <h2>Display</h2>
+              <div class="card" id="second-device-card">
+                <h3>Second device</h3>
+                <label class="toggle">
+                  <span class="toggle-label">Separate screen for a second device</span>
+                  <button type="button" class="toggle-switch" id="second-device-toggle"
+                          role="switch" aria-checked="false"
+                          aria-label="Separate screen for a second device"></button>
+                </label>
+                <p class="second-status" id="second-device-status" data-state="off"
+                   role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="second-device-status-text">Off: every device sees the same screen.</span></p>
+                <p class="note-line" id="second-device-note">Turn this on and a second device (a phone next to the iPad, say) gets its own extra screen beside the laptop instead of mirroring the first one.</p>
+                <div id="second-device-details" hidden>
+                  <div class="detail-grid">
+                    <div class="detail"><span>On the second device, pick this host in Moonlight</span><b id="second-device-name">—</b></div>
+                    <div class="detail"><span>Or add it by address</span><b id="second-device-addresses">—</b></div>
+                    <div class="detail"><span>Connected device</span><b id="second-device-client">none</b></div>
+                  </div>
+                  <div class="form-group">
+                    <label for="second-device-position">Where its screen sits</label>
+                    <select id="second-device-position" class="select-input">
+                      <option value="right">Right of the laptop</option>
+                      <option value="left">Left of the laptop</option>
+                      <option value="above">Above the laptop</option>
+                    </select>
+                    <p class="note-line" id="second-device-position-note"></p>
+                  </div>
+                  <div class="form-group" id="second-device-pair" hidden>
+                    <p class="note-line" id="second-device-pair-note"></p>
+                    <div class="pair-row">
+                      <input type="text" id="second-device-pin" class="text-input pin-input" inputmode="numeric"
+                             pattern="[0-9]*" maxlength="9" autocomplete="off" placeholder="PIN on the device"
+                             aria-label="PIN shown on the second device">
+                      <button type="button" id="second-device-approve" class="btn btn-primary btn-compact">Approve</button>
+                    </div>
+                  </div>
+                  <p class="note-line" id="second-device-error" hidden></p>
+                </div>
+              </div>
+
               <div class="card">
                 <h3>Display Mode</h3>
                 <div class="form-group">
@@ -403,6 +442,12 @@
               <div class="card">
                 <h3>Pair Another Device</h3>
                 <p class="text-dim">Open <b id="pair-address">—</b> on that device and enter the PIN above. Every device that pairs appears in the list below and can be revoked at any time.</p>
+              </div>
+
+              <div class="card" id="pair-second-card" hidden>
+                <h3>Second device</h3>
+                <p class="note-line" id="pair-second-note"></p>
+                <p class="note-line">Approve it on the Display page, under Second device.</p>
               </div>
 
               <div class="card">
