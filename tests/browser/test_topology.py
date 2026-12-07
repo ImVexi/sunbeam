@@ -110,8 +110,9 @@ def test_drag_moves_a_virtual_display_and_reports_success(browser, panel):
             page.mouse.up()
 
             page.locator("#dash-notice").wait_for(state="visible", timeout=5000)
-            notice = page.locator("#dash-notice").inner_text()
-            assert "KWin accepted" in notice
+            page.wait_for_function(
+                "() => document.getElementById('dash-notice').innerText.includes('KWin accepted')",
+                timeout=5000)
             commands = [name for name, _ in service.executed]
             assert "displays.layout.set" in commands
             sent = [payload for name, payload in service.executed
@@ -297,3 +298,25 @@ def test_topology_screenshots(browser, panel, viewport, scheme, fixture, stem):
             page.screenshot(path=str(SHOTS / f"{stem}.png"), full_page=True)
             assert_no_refresh_controls(page, stem)
             probe.assert_clean(stem)
+
+
+def test_touch_on_a_draggable_screen_does_not_scroll_the_page(browser, panel):
+    """iPad: a finger on a draggable screen must start a drag, not a page scroll."""
+    with scenario(panel, load("panel-one-virtual")):
+        with open_panel(browser, panel) as (page, probe):
+            dashboard(page)
+            result = page.evaluate("""() => {
+                const g = document.querySelector('.dash-display.is-draggable');
+                const plain = document.querySelector('.dash-display:not(.is-draggable)');
+                const fire = el => {
+                  const ev = new Event('touchstart', { bubbles: true, cancelable: true });
+                  el.dispatchEvent(ev);
+                  return ev.defaultPrevented;
+                };
+                return { action: getComputedStyle(g).touchAction,
+                         claimed: fire(g), other: plain ? fire(plain) : false };
+            }""")
+            assert result["action"] == "none"
+            assert result["claimed"] is True
+            assert result["other"] is False
+            probe.assert_clean("touch drag")

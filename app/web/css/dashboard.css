@@ -1233,3 +1233,6 @@
     animation: none;
   }
 }
+
+/* Screens you can drag own the touch; the rest of the map still scrolls the page. */
+.dash-display.is-draggable { touch-action: none; -webkit-user-select: none; user-select: none; }

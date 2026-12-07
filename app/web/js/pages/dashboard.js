@@ -155,6 +155,15 @@
         });
         svg.addEventListener('keydown', event => this.onDashboardKey(event));
         svg.addEventListener('pointerdown', event => this.onDashboardPointerDown(event));
+        // iPad Safari decides to scroll the page on touchstart, then cancels the pointer
+        // stream, so a drag never got past its first few pixels. A non-passive
+        // touchstart that claims the touch on a draggable screen keeps it a drag; any
+        // other spot on the map still scrolls normally.
+        svg.addEventListener('touchstart', event => {
+          if (event.target.closest && event.target.closest('.dash-display.is-draggable')) {
+            event.preventDefault();
+          }
+        }, { passive: false });
         svg.addEventListener('focusin', event => {
           const target = event.target.closest && event.target.closest('[data-entity]');
           this.dashFocusEntity = target ? target.getAttribute('data-entity') : null;
@@ -932,6 +941,8 @@
       this.dashDrag = null;
       const layer = document.getElementById('dash-snap');
       if (layer) clear(layer);
+      // The browser took the touch away (scroll, system gesture): drop the drag, no move.
+      if (event.type === 'pointercancel') return;
       if (!drag.moved) {
         this.openDashboardDrawer('display:' + drag.name);
         return;
