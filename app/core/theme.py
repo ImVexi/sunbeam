@@ -92,14 +92,14 @@ BUILTIN = {
     "graphite": {"name": "Graphite", "base": "dark", "dark": True, "colors": DARK, "radius": 12},
     "paper": {"name": "Paper", "base": "light", "dark": False, "colors": LIGHT, "radius": 12},
     "glass": {
-        "name": "Glass", "base": "dark", "dark": True, "radius": 18, "glass": True,
+        "name": "Glass", "base": "dark", "dark": True, "radius": 22, "glass": True,
         # Surfaces carry alpha so whatever sits behind them shows through the blur. The
         # text and status colours stay opaque: a translucent label is unreadable on a
         # bright wallpaper, and this theme is meant for a wallpaper.
         "colors": {
-            "bg": "#101218", "surface": "#ffffff20", "surfaceAlt": "#ffffff2b",
-            "surfaceHover": "#ffffff3d", "border": "#ffffff3d", "borderStrong": "#ffffff5c",
-            "text": "#f5f7fb", "textDim": "#c3c9d6", "textFaint": "#a7aebd",
+            "bg": "#0e1322", "surface": "#ffffff1f", "surfaceAlt": "#ffffff2e",
+            "surfaceHover": "#ffffff42", "border": "#ffffff42", "borderStrong": "#ffffff66",
+            "text": "#f7f9fc", "textDim": "#d6dbe6", "textFaint": "#bcc3d1",
             "accent": "#8fb8ff", "accentText": "#0a0d13",
             "good": "#7ee2a8", "warn": "#f0be74", "bad": "#f293a3",
             "shadow": "#00000080",
@@ -133,6 +133,25 @@ class Theme:
         for key, value in self.colors.items():
             data[key] = value
         return data
+
+    def to_qml_map(self) -> Dict[str, object]:
+        """Same as to_map, with colours in Qt's order.
+
+        Theme files use CSS order, #RRGGBBAA. Qt reads an 8-digit colour as #AARRGGBB,
+        so a translucent white like #ffffff20 turns into opaque yellow (#ffff20) unless
+        the alpha byte is moved to the front.
+        """
+        data = self.to_map()
+        for key, value in self.colors.items():
+            data[key] = qml_color(value)
+        return data
+
+
+def qml_color(value: str) -> str:
+    """#RRGGBBAA (CSS) -> #AARRGGBB (Qt). Anything else passes through unchanged."""
+    if isinstance(value, str) and len(value) == 9 and value.startswith("#"):
+        return "#" + value[7:9] + value[1:7]
+    return value
 
 
 def _validate_color(value: str, key: str) -> str:

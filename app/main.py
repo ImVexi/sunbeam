@@ -1177,7 +1177,7 @@ def build_engine(runner=None, controller=None):
 
                 # ---------------------------------------------------------- theme
                 def _theme_map(self):
-                    return self._theme.resolve().to_map()
+                    return self._theme.resolve().to_qml_map()
 
                 theme = Property("QVariantMap", _theme_map, notify=themeChanged)
                 themes = Property(list, lambda self: self._theme.available(), notify=themeChanged)

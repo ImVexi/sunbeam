@@ -196,3 +196,33 @@ def test_selecting_glass_survives_a_reload(tmp_path):
     active = reloaded.resolve()
     assert active.id == "glass" and active.glass is True
     assert active.to_map()["glass"] is True
+
+
+def test_qt_gets_translucent_colours_alpha_first():
+    """Qt reads #AARRGGBB. Passing CSS #RRGGBBAA through turned translucent white into
+    solid yellow in the desktop app."""
+    from app.core.theme import qml_color
+    assert qml_color("#ffffff20") == "#20ffffff"
+    assert qml_color("#4f7cff") == "#4f7cff"
+    manager = ThemeManager.__new__(ThemeManager)
+    glass = BUILTIN["glass"]
+    from app.core.theme import Theme
+    t = Theme(id="glass", name="Glass", colors=dict(glass["colors"]), glass=True)
+    qml = t.to_qml_map()
+    assert qml["surface"] == "#1fffffff"
+    assert t.to_map()["surface"] == "#ffffff1f", "the web keeps CSS order"
+
+
+def test_qml_files_do_not_hardcode_css_order_translucent_colours():
+    """Every 8-digit literal in QML is Qt order. A white tint must start with its alpha,
+    so '#ffffffNN' (CSS order, renders yellow) is a bug unless NN is ff."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "app"
+    bad = []
+    for path in list(root.rglob("*.qml")):
+        for m in re.finditer(r'"#([0-9a-fA-F]{8})"', path.read_text()):
+            hexv = m.group(1).lower()
+            if hexv.startswith("ffffff") and hexv != "ffffffff":
+                bad.append(f"{path.name}: #{hexv}")
+    assert not bad, bad

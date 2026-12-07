@@ -14,17 +14,28 @@ Rectangle {
     border.color: controller.theme.border
     border.width: 1
 
-    // The hairline along the top edge is what makes a translucent pane read as glass
-    // rather than as a grey box.
+    // Light catching the top of the pane: a soft sheen fading down, and a bright rim.
+    // This is what makes a translucent pane read as glass rather than as a grey box.
+    // Colours are Qt order, #AARRGGBB.
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: 1
+        radius: card.radius - 1
+        visible: controller.theme.glass === true
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#38ffffff" }
+            GradientStop { position: 0.35; color: "#0cffffff" }
+            GradientStop { position: 1.0; color: "#00ffffff" }
+        }
+    }
     Rectangle {
         anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.margins: 1
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: 1
+        width: parent.width - card.radius * 2
         height: 1
-        radius: card.radius
-        color: "#ffffff33"
         visible: controller.theme.glass === true
+        color: "#99ffffff"
     }
 
     ColumnLayout {
