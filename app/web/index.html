@@ -139,8 +139,8 @@
             <div class="page-content dash">
               <div class="dash-head">
                 <div>
-                  <h2>Mission control</h2>
-                  <p class="dash-sub" id="dash-summary">Waiting for the first snapshot…</p>
+                  <h2>Live path</h2>
+                  <div class="dash-chips" id="dash-summary" role="status">Waiting for the first snapshot…</div>
                 </div>
               </div>
 
@@ -148,7 +148,7 @@
                 <div class="card dash-stage">
                   <div class="dash-stage-head">
                     <div>
-                      <h3>Display topology</h3>
+                      <h3>Topology</h3>
                       <p class="dash-sub" id="dash-displays-summary">Reading the compositor layout…</p>
                     </div>
                     <p class="dash-arrange-note" id="dash-arrange-note">
@@ -254,44 +254,23 @@
           <section id="page-overview" class="page" data-page="overview">
             <div class="page-content">
               <h2>Overview</h2>
-              <div class="card">
-                <h3>Status</h3>
-                <div class="status-grid">
-                  <div class="status-item">
-                    <span class="label">Application</span>
-                    <span id="status-app-name" class="value">—</span>
-                  </div>
-                  <div class="status-item">
-                    <span class="label">Version</span>
-                    <span id="status-app-version" class="value">—</span>
-                  </div>
-                  <div class="status-item">
-                    <span class="label">Host</span>
-                    <span id="status-app-host" class="value">—</span>
-                  </div>
-                  <div class="status-item">
-                    <span class="label">Sunshine</span>
-                    <span id="status-sunshine" class="value">—</span>
-                  </div>
-                  <div class="status-item">
-                    <span class="label">Stream Status</span>
-                    <span id="status-stream-live" class="value">—</span>
-                  </div>
-                  <div class="status-item">
-                    <span class="label">Display Mode</span>
-                    <span id="status-display-mode" class="value">—</span>
-                  </div>
-                  <div class="status-item">
-                    <span class="label">Resolution</span>
-                    <span id="status-resolution" class="value">—</span>
-                  </div>
+
+              <div class="overview-hero">
+                <div class="overview-state">
+                  <p class="overview-label">Stream</p>
+                  <p class="overview-value" id="status-stream-live">—</p>
+                  <p class="overview-where" id="status-resolution">—</p>
                 </div>
+                <button id="btn-stream-toggle" class="btn btn-primary" data-command="stream.start">Start stream</button>
               </div>
 
-              <div class="card">
-                <h3>Quick Actions</h3>
-                <button id="btn-stream-toggle" class="btn btn-primary btn-block" data-command="stream.start">Start Stream</button>
-              </div>
+              <dl class="meta-list">
+                <div><dt>Application</dt><dd id="status-app-name">—</dd></div>
+                <div><dt>Version</dt><dd id="status-app-version">—</dd></div>
+                <div><dt>Host</dt><dd id="status-app-host">—</dd></div>
+                <div><dt>Sunshine</dt><dd id="status-sunshine">—</dd></div>
+                <div><dt>Display mode</dt><dd id="status-display-mode">—</dd></div>
+              </dl>
 
               <div class="card" id="warnings-card" style="display: none;" aria-live="polite">
                 <h3>Warnings</h3>
@@ -315,7 +294,7 @@
                 </label>
                 <p class="second-status" id="second-device-status" data-state="off"
                    role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="second-device-status-text">Off: every device sees the same screen.</span></p>
-                <p class="note-line" id="second-device-note">Turn this on and a second device (a phone next to the iPad, say) gets its own extra screen beside the laptop instead of mirroring the first one.</p>
+                <p class="note-line" id="second-device-note">A second device gets its own screen beside the laptop instead of mirroring the iPad.</p>
                 <div id="second-device-details" hidden>
                   <div class="detail-grid">
                     <div class="detail"><span>On the second device, pick this host in Moonlight</span><b id="second-device-name">—</b><span>It may first show as “<span id="second-device-short">…</span> #2” until Moonlight reads its name.</span></div>
@@ -354,7 +333,7 @@
                   <p class="note-line" id="display-mode-note">—</p>
                   <button id="display-start-session" class="btn btn-primary btn-compact" type="button" hidden>Start session</button>
                   <p class="text-faint" id="display-mode-limit"></p>
-                  <p class="text-faint">Stopping the stream puts the laptop screen back on its own.</p>
+                  <p class="text-faint">Stopping the stream restores the laptop screen.</p>
                 </div>
               </div>
 
@@ -365,12 +344,12 @@
                 </div>
                 <div class="form-group">
                   <button id="session-end" class="btn btn-primary btn-compact" type="button">End session</button>
-                  <p class="note-line" id="session-end-note">Removes the virtual screen and puts the laptop panel back, streaming or not.</p>
+                  <p class="note-line" id="session-end-note">Also puts the laptop panel back.</p>
                 </div>
               </div>
 
               <div class="card">
-                <h3>Virtual Screen</h3>
+                <h3>Virtual screen</h3>
                 <div class="detail-grid">
                   <div class="detail"><span>Size in force</span><b id="display-size">—</b></div>
                   <div class="detail"><span>Chosen by</span><b id="display-size-source">—</b></div>
@@ -384,7 +363,7 @@
               </div>
 
               <div class="card">
-                <h3>Panel Output</h3>
+                <h3>Panel output</h3>
                 <div class="form-group">
                   <label for="display-target-select" id="display-target-label">Panel to switch off in Only mode</label>
                   <select id="display-target-select" class="select-input"></select>
@@ -393,7 +372,7 @@
               </div>
 
               <div class="card">
-                <h3>Current Profile</h3>
+                <h3>Profile</h3>
                 <div class="status-grid">
                   <div class="status-item">
                     <span class="label">Profile</span>
@@ -446,7 +425,7 @@
               <div class="card" id="pair-second-card" hidden>
                 <h3>Second device</h3>
                 <p class="note-line" id="pair-second-note"></p>
-                <p class="note-line">Approve it on the Display page, under Second device.</p>
+                <p class="note-line">Approve it on Display.</p>
               </div>
 
               <div class="card">
@@ -760,23 +739,23 @@
             </div>
 
             <div class="card">
-              <div class="card-head"><h3>Provisioning profiles</h3></div>
-              <p class="note-line">Sideloaded apps stop launching when their profile lapses. Days left is the clock that matters.</p>
+              <div class="card-head"><h3>Profiles</h3></div>
+              <p class="note-line">Sideloaded apps stop launching when their profile lapses.</p>
               <div id="ipad-profiles" class="clients-list"></div>
             </div>
 
             <div class="card">
               <div class="card-head">
-                <h3>Device log</h3>
+                <h3>Log</h3>
                 <button id="btn-ipad-log" class="btn btn-secondary btn-small">Load tail</button>
               </div>
-              <p class="note-line">Two seconds of the device's own log — enough to see what a subsystem is complaining about.</p>
+              <p class="note-line">The last two seconds of the device log.</p>
               <pre id="ipad-log" class="log-view"></pre>
             </div>
 
             <div class="card">
-              <div class="card-head"><h3>Recent crash logs</h3></div>
-              <p class="note-line">Copied off the device, not moved.</p>
+              <div class="card-head"><h3>Crash logs</h3></div>
+              <p class="note-line">Copied off the device.</p>
               <div id="ipad-crashes" class="clients-list"></div>
             </div>
             </div>
@@ -862,9 +841,8 @@
                           role="switch" aria-label="Approve clients automatically on USB and hotspot"></button>
                 </label>
                 <p class="note-line">
-                  A client on the cable or on this machine's hotspot is approved without typing its
-                  PIN. Anything arriving over the home network still needs the PIN entered by hand.
-                  Once approved, the client stays paired on any connection.
+                  Clients on the cable or the hotspot skip the PIN once; over the home network they
+                  still need it. Approval sticks on any connection.
                 </p>
                 <div class="form-group">
                   <label for="sunshine-user">Sunshine web user</label>
@@ -893,10 +871,8 @@
                   <button type="button" class="toggle-switch" id="toggle-touch-profile"
                           role="switch" aria-label="Touch profile in iPad-only mode"></button>
                 </label>
-                <p class="note-line" id="touch-settings-note">
-                  Off by default. When on, a touch-first KDE configuration is applied only while
-                  the iPad is the sole display, and your desktop configuration is restored the
-                  moment that stops being true.
+                <p class="note-line" id="touch-settings-note" title="Applies a touch-first KDE configuration only while the iPad is the sole display; your desktop configuration comes back the moment that stops being true.">
+                  Off by default. Applies only while the iPad is the only display.
                 </p>
                 <div class="status-item">
                   <span class="label">Active profile</span>

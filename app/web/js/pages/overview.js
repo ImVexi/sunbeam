@@ -21,7 +21,7 @@
       // Stream button
       const btn = document.getElementById('btn-stream-toggle');
       btn.dataset.command = s.status?.stream_live ? 'stream.stop' : 'stream.start';
-      btn.textContent = s.status?.stream_live ? '⏹ Stop Stream' : '▶ Start Stream';
+      btn.textContent = s.status?.stream_live ? 'Stop stream' : 'Start stream';
       btn.classList.toggle('btn-primary', !s.status?.stream_live);
       btn.classList.toggle('btn-warn', s.status?.stream_live);
 
