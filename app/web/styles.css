@@ -161,7 +161,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 
 .auth-error {
   color: var(--bad);
-  font-size: 0.875rem;
+  font-size: var(--fs-base);
   margin-top: 1rem;
   display: none;
 }
@@ -238,7 +238,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   display: inline-block;
   padding: 0.375rem 0.75rem;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
   background-color: var(--good);
   color: var(--good-text);
@@ -508,7 +508,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
   word-break: break-word;
 }
@@ -695,7 +695,7 @@ select {
   font-weight: 600;
   border-left: 1px solid var(--border);
   transition: all 0.2s;
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
 }
 
 .segmented-btn:first-child {
@@ -730,7 +730,7 @@ select {
 }
 
 .status-item .label {
-  font-size: 0.875rem;
+  font-size: var(--fs-base);
   color: var(--text-dim);
   font-weight: 500;
 }
@@ -762,8 +762,8 @@ select {
 
 .pin-code {
   font-size: 3rem;
-  font-weight: 700;
   letter-spacing: 0.5em;
+  font-weight: 700;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
@@ -799,7 +799,7 @@ select {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
 }
 
 table th {
@@ -845,7 +845,7 @@ table tbody tr:hover {
   display: inline-block;
   padding: 0.25rem 0.5rem;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
   background-color: var(--surface-alt);
   color: var(--text);
@@ -1165,7 +1165,7 @@ table tbody tr:hover {
 }
 
 .form-feedback {
-  font-size: 0.875rem;
+  font-size: var(--fs-base);
   margin-top: 0.25rem;
 }
 
@@ -1200,7 +1200,7 @@ table tbody tr:hover {
 }
 
 .client-meta {
-  font-size: 0.875rem;
+  font-size: var(--fs-base);
   color: var(--text-dim);
 }
 
@@ -1229,7 +1229,7 @@ table tbody tr:hover {
 }
 
 .gesture-label {
-  font-size: 0.875rem;
+  font-size: var(--fs-base);
   color: var(--text-dim);
   font-weight: 500;
 }
@@ -1350,7 +1350,7 @@ table tbody tr:hover {
   display: inline-block;
   padding: 0.25rem 0.75rem;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
@@ -1377,28 +1377,28 @@ table tbody tr:hover {
 }
 
 .connection-ip {
-  font-size: 0.875rem;
+  font-size: var(--fs-base);
   color: var(--text-dim);
   font-family: monospace;
   word-break: break-all;
 }
 
 .connection-kind {
-  font-size: 0.875rem;
+  font-size: var(--fs-base);
   color: var(--text-dim);
 }
 
 .connection-rates {
   font-weight: 600;
   color: var(--accent);
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
 }
 
 .connection-metric {
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
-  font-size: 0.875rem;
+  font-size: var(--fs-base);
 }
 
 .metric-label {
@@ -1436,7 +1436,7 @@ table tbody tr:hover {
   /* WCAG 2.5.5 / the device profile's own 44 px floor: a thumb target on a tablet. */
   min-height: 44px;
   padding: 0.4rem 1rem;
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
   border-radius: calc(var(--radius) - 3px);
 }
 
@@ -1479,9 +1479,7 @@ table tbody tr:hover {
 
 .speed-metric-label {
   display: block;
-  font-size: 0.75rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   margin-bottom: 0.15rem;
 }
@@ -1503,7 +1501,7 @@ table tbody tr:hover {
 }
 
 .speed-metric-unit {
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -1529,7 +1527,7 @@ table tbody tr:hover {
 .speed-progress-meta {
   display: flex;
   justify-content: space-between;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   margin-top: 0.35rem;
   font-variant-numeric: tabular-nums;
@@ -1560,7 +1558,7 @@ table tbody tr:hover {
   bottom: 0.35rem;
   display: flex;
   gap: 0.75rem;
-  font-size: 0.7rem;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -1586,7 +1584,7 @@ table tbody tr:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.85rem;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
   pointer-events: none;
 }
@@ -1609,15 +1607,13 @@ table tbody tr:hover {
 
 .speed-tile-label {
   display: block;
-  font-size: 0.68rem;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   margin-bottom: 0.15rem;
 }
 
 .speed-tile-value {
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text);
@@ -1630,7 +1626,7 @@ table tbody tr:hover {
 
 .speed-note {
   margin: 0.6rem 0 0;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   min-height: 1.1em;
 }
@@ -1647,7 +1643,7 @@ table tbody tr:hover {
 .speed-details summary,
 .speed-history summary {
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text-dim);
   list-style: none;
@@ -1682,7 +1678,7 @@ table tbody tr:hover {
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 
 .speed-detail span { color: var(--text-dim); }
@@ -1721,7 +1717,7 @@ table tbody tr:hover {
   grid-template-columns: 1fr auto auto auto;
   gap: 0.6rem;
   align-items: baseline;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
   padding: 0.2rem 0;
@@ -1753,12 +1749,12 @@ table tbody tr:hover {
   flex-direction: column;
   gap: 0.1rem;
   min-width: 0;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
 }
 
 .detail span {
   color: var(--text-dim);
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
 }
 
 .detail b {
@@ -1770,7 +1766,7 @@ table tbody tr:hover {
 
 .note-line {
   margin: 0.6rem 0 0;
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   min-height: 1.1em;
 }
@@ -1785,7 +1781,7 @@ table tbody tr:hover {
 }
 
 .note-list li {
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   padding-left: 0.9rem;
   position: relative;
@@ -1809,7 +1805,7 @@ table tbody tr:hover {
 
 .settings-details summary {
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text-dim);
   list-style: none;
@@ -1868,7 +1864,7 @@ table tbody tr:hover {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  font-size: 0.85rem;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
 }
 
@@ -1923,11 +1919,11 @@ table tbody tr:hover {
   gap: 0.75rem;
   padding: 0.45rem 0;
   border-bottom: 1px solid var(--border);
-  font-size: 0.9rem;
+  font-size: var(--fs-base);
 }
 
 .device-row:last-child { border-bottom: none; }
-.device-row .device-when { color: var(--text-dim); font-size: 0.8rem; }
+.device-row .device-when { color: var(--text-dim); font-size: var(--fs-sm); }
 .device-row.warn .device-name { color: var(--warn); }
 
 .log-view {
@@ -1939,7 +1935,7 @@ table tbody tr:hover {
   background: rgba(0, 0, 0, 0.35);
   color: var(--text-dim);
   font-family: ui-monospace, "JetBrains Mono", monospace;
-  font-size: 0.72rem;
+  font-size: var(--fs-sm);
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1967,7 +1963,7 @@ table tbody tr:hover {
   min-width: 12rem;
 }
 
-.touch-banner-text span { color: var(--text-dim); font-size: 0.82rem; }
+.touch-banner-text span { color: var(--text-dim); font-size: var(--fs-sm); }
 
 @media (max-width: 700px) {
   .touch-banner { padding: 0.6rem 0.75rem; }
@@ -2017,7 +2013,7 @@ table tbody tr:hover {
   align-items: center;
   gap: 0.5rem;
   margin: 0.6rem 0 0;
-  font-size: 0.9rem;
+  font-size: var(--fs-base);
   font-weight: 600;
   cursor: default;
   user-select: text;
@@ -2037,4 +2033,4 @@ table tbody tr:hover {
 #second-device-card .pair-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
 #second-device-card .pair-row .text-input { min-height: 44px; max-width: 12rem; }
 #second-device-card .select-input { min-height: 44px; }
-#second-device-card .detail b { font-size: 0.95rem; }
+#second-device-card .detail b { font-size: var(--fs-base); }

@@ -41,7 +41,7 @@
 .dash-sub {
   margin: 0;
   color: var(--text-dim);
-  font-size: 0.9rem;
+  font-size: var(--fs-base);
   line-height: 1.45;
 }
 
@@ -132,7 +132,7 @@
   margin: 0;
   max-width: 330px;
   color: var(--text-faint);
-  font-size: 0.76rem;
+  font-size: var(--fs-sm);
   line-height: 1.4;
   text-align: right;
 }
@@ -325,15 +325,13 @@
 
 .dash-display-meta {
   fill: var(--text-dim);
-  font-size: 10.5px;
+  font-size: 11px;
   pointer-events: none;
 }
 
 .dash-display-state {
   fill: var(--text-faint);
-  font-size: 9.5px;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: 11px;
   pointer-events: none;
 }
 
@@ -356,7 +354,7 @@
 
 .dash-display-badge-text {
   fill: var(--text-dim);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
   pointer-events: none;
 }
@@ -488,7 +486,7 @@
 
 .dash-edge-bps {
   fill: var(--text-dim);
-  font-size: 10px;
+  font-size: 11px;
   paint-order: stroke;
   stroke: var(--surface);
   stroke-width: 3.5px;
@@ -497,7 +495,7 @@
 
 .dash-edge-reason {
   fill: var(--warn);
-  font-size: 10px;
+  font-size: 11px;
   paint-order: stroke;
   stroke: var(--surface);
   stroke-width: 3.5px;
@@ -562,15 +560,13 @@
 
 .dash-node-sub {
   fill: var(--text-dim);
-  font-size: 10px;
+  font-size: 11px;
   pointer-events: none;
 }
 
 .dash-node-status {
   fill: var(--text-faint);
-  font-size: 9.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 11px;
   pointer-events: none;
 }
 
@@ -588,7 +584,7 @@
 
 .dash-node-badge {
   fill: var(--good);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   pointer-events: none;
 }
@@ -681,21 +677,19 @@
 
 .dash-session-fact dt {
   color: var(--text-faint);
-  font-size: 0.68rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: var(--fs-sm);
 }
 
 .dash-session-fact dd {
   margin: 2px 0 0;
-  font-size: 0.86rem;
+  font-size: var(--fs-sm);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .dash-session-path {
   margin: 0 0 10px;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--text-dim);
 }
@@ -723,7 +717,7 @@
   display: grid;
   grid-template-columns: 58px minmax(0, 1fr);
   gap: 8px;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
   line-height: 1.35;
   padding-left: 8px;
   border-left: 3px solid var(--border-strong);
@@ -757,8 +751,7 @@
   border: 1px solid var(--warn);
   color: var(--warn);
   background: color-mix(in srgb, var(--warn) 12%, transparent);
-  font-size: 0.8rem;
-  letter-spacing: 0.02em;
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -783,9 +776,7 @@
 }
 
 .dash-preview-flag {
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: var(--fs-sm);
   color: var(--warn);
 }
 
@@ -810,7 +801,7 @@
 .dash-timeline-empty,
 .dash-muted {
   color: var(--text-faint);
-  font-size: 0.85rem;
+  font-size: var(--fs-sm);
   margin: 0;
 }
 
@@ -818,7 +809,7 @@
 
 .dash-diagnosis h3 {
   margin: 0 0 8px;
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
 }
 
 .dash-findings {
@@ -828,7 +819,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 
 .dash-finding {
@@ -854,7 +845,7 @@
 .dash-finding p {
   margin: 3px 0 0;
   color: var(--text-dim);
-  font-size: 0.75rem;
+  font-size: var(--fs-sm);
 }
 
 /* ---- display list (phone) --------------------------------------------- */
@@ -879,7 +870,7 @@
 
 .dash-display-card h3 {
   margin: 0 0 2px;
-  font-size: 0.98rem;
+  font-size: var(--fs-base);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -889,14 +880,12 @@
 .dash-display-card p {
   margin: 0;
   color: var(--text-dim);
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
   line-height: 1.5;
 }
 
 .dash-display-card .dash-card-state {
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
 }
 
@@ -927,7 +916,7 @@
   background: var(--surface-alt);
   color: var(--text);
   font: inherit;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -948,7 +937,7 @@
 .dash-arrange-reason {
   margin: 6px 0 0;
   color: var(--warn);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 
 /* ---- table ------------------------------------------------------------- */
@@ -979,7 +968,7 @@
 .dash-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
 }
 
 .dash-table caption {
@@ -1145,7 +1134,7 @@
 .dash-drawer-head p {
   margin: 0;
   color: var(--text-dim);
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
 }
 
 .dash-drawer-close {
@@ -1170,7 +1159,7 @@
   grid-template-columns: minmax(100px, 38%) minmax(0, 1fr);
   gap: 6px 12px;
   margin: 0 0 18px;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
 }
 
 .dash-detail-list dt {
@@ -1189,7 +1178,7 @@
 .dash-spark p {
   margin: 0 0 4px;
   color: var(--text-dim);
-  font-size: 0.78rem;
+  font-size: var(--fs-sm);
 }
 
 .dash-spark svg {
@@ -1213,13 +1202,13 @@
 
 .dash-spark-empty {
   fill: var(--text-faint);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .dash-action-note {
   margin: 0 0 10px;
   color: var(--text-dim);
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
 }
 
 /* ---- responsive -------------------------------------------------------- */
@@ -1311,9 +1300,7 @@
   .dash-table td::before {
     content: attr(data-label);
     color: var(--text-faint);
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: var(--fs-sm);
   }
 
   .dash-side {
@@ -1321,7 +1308,7 @@
   }
 
   .dash-legend {
-    font-size: 0.72rem;
+    font-size: var(--fs-sm);
     gap: 8px 10px;
   }
 
