@@ -86,15 +86,45 @@ def build_state() -> dict:
         "display": {
             "mode": "extended",
             "resolution": "2560x1600",
-            "target": "",
-            "targets": [{"name": "eDP-1", "current": True}],
-            "outputs": [{"name": "eDP-1", "current": True}],
+            "target": "Virtual-Monitor",
+            "targets": [{"name": "eDP-1", "current": True},
+                        {"name": "Virtual-Monitor", "current": True}],
+            "outputs": [{"name": "eDP-1", "current": True},
+                        {"name": "Virtual-Monitor", "current": True}],
             "chosen_by": "client",
             "profile": "tablet",
         },
+        # Real shape from kscreen-doctor -j, annotated the way the service does it.
+        "displays": {
+            "available": True,
+            "source": "kscreen-doctor -j",
+            "reason": "",
+            "panel": "eDP-1",
+            "panel_enabled": True,
+            "captured_at": 1765000000,
+            "layout": {"x": 0, "y": 0, "width": 3109, "height": 1093},
+            "virtuals": ["Virtual-Monitor"],
+            "enabled_virtuals": ["Virtual-Monitor"],
+            "outputs": [
+                {"name": "eDP-1", "kind": "panel", "enabled": True, "connected": True,
+                 "x": 0, "y": 0, "width": 1536, "height": 960, "scale": 1.25,
+                 "mode": "1920×1200@60", "mode_width": 1920, "mode_height": 1200,
+                 "refresh_hz": 60.0, "priority": 1},
+                {"name": "Virtual-Monitor", "kind": "virtual", "enabled": True,
+                 "connected": True, "x": 1536, "y": 0, "width": 1573, "height": 1093,
+                 "scale": 1.5, "mode": "2360×1640@60", "mode_width": 2360,
+                 "mode_height": 1640, "refresh_hz": 60.0, "priority": 2,
+                 "usage": {"kind": "stream", "label": "iPad", "active": True,
+                           "session": {"client": "iPad", "codec": "h264",
+                                       "width": 2360, "height": 1640, "fps": 60}}},
+            ],
+        },
+        "instances": [],
         "stream": {
-            "active": False,
-            "session": {"client": "", "codec": "", "width": 0, "height": 0, "fps": 0},
+            "active": True,
+            "source": "events",
+            "session": {"client": "iPad", "codec": "h264", "width": 2360,
+                        "height": 1640, "fps": 60, "started_at": 1764999000.0},
         },
         "sunshine": {
             "clients": ["iPad"],
@@ -120,16 +150,19 @@ def build_state() -> dict:
         },
         "network": {
             "links": [
+                {"interface": "usb0", "kind": "usb", "state": "in-use",
+                 "speed_mbps": 480, "address": "10.42.0.2", "has_route": False,
+                 "reachable": True, "generation": "USB 2.0",
+                 "detail": "USB gadget (iPad)"},
                 {"interface": "enp1s0", "kind": "ethernet", "state": "up",
                  "speed_mbps": 1000, "address": "192.0.2.10", "has_route": True,
                  "reachable": True, "detail": ""},
-                {"interface": "wlan0", "kind": "wifi", "state": "up", "speed_mbps": 866,
-                 "address": "192.0.2.11", "band": "5 GHz", "channel": 44,
-                 "has_route": False, "reachable": True, "detail": ""},
             ],
             "internet": {"interface": "enp1s0", "online": True},
         },
         "connections": [
+            {"interface": "usb0", "state": "in-use", "rx_bps": 9_000_000, "tx_bps": 1_200_000,
+             "latency_ms": 2, "jitter_ms": 0.3},
             {"interface": "enp1s0", "rx_bps": 1200000, "tx_bps": 800000},
             {"interface": "wlan0", "rx_bps": 0, "tx_bps": 0},
         ],
@@ -171,6 +204,7 @@ class FakeService:
     def __init__(self):
         self.payload = build_state()
         self.executed: list[tuple[str, dict]] = []
+        self.layout_result = None
 
     def state(self):
         return copy.deepcopy(self.payload)
@@ -179,11 +213,14 @@ class FakeService:
         return [
             {"name": name, "label": name, "args": {}}
             for name in ("stream.start", "stream.stop", "display.mode",
-                         "sunshine.set", "sunshine.restart", "pairing.pin")
+                         "sunshine.set", "sunshine.restart", "pairing.pin",
+                         "instances.layout.set", "displays.layout.set")
         ]
 
     def execute(self, name, payload=None, actor=""):
         self.executed.append((name, dict(payload or {})))
+        if name in ("displays.layout.set", "instances.layout.set") and self.layout_result is not None:
+            return {"ok": True, "data": dict(self.layout_result)}
         return {"ok": True, "data": None}
 
     def subscribe(self, callback):
@@ -238,42 +275,8 @@ class Panel:
         self.thread.join(timeout=5)
 
 
-@pytest.fixture(scope="session")
-def panel(tmp_path_factory):
-    from app.core.remote import RemoteServer
-
-    config = tmp_path_factory.mktemp("panel-config")
-    service = FakeService()
-    server = RemoteServer(
-        service, host="127.0.0.1", port=PORT,
-        config_dir=str(config), web_root=str(ROOT / "app" / "web"),
-    )
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    holder = Panel(server, service, loop, thread)
-    try:
-        holder.call(server.start, timeout=20)
-    except OSError as error:
-        holder.close()
-        pytest.fail(f"port {PORT} is not available for the browser tests: {error}")
-    try:
-        yield holder
-    finally:
-        holder.close()
-
-
-@pytest.fixture(scope="session")
-def browser():
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as p:
-        try:
-            launched = p.chromium.launch(args=["--disable-gpu", "--no-sandbox"])
-        except Exception as error:  # noqa: BLE001 - no browser means skip, not fail
-            pytest.skip(f"Chromium could not be launched: {error}")
-        yield launched
-        launched.close()
+# ``panel`` and ``browser`` live in conftest.py so both browser modules share one
+# server and one Chromium.
 
 
 # --------------------------------------------------------------------------- #

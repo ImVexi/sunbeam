@@ -1,0 +1,21 @@
+{
+  "available": true,
+  "source": "kscreen-doctor -j",
+  "reason": "",
+  "panel": "eDP-1",
+  "panel_enabled": false,
+  "captured_at": 1765000000,
+  "layout": {"x": 0, "y": 0, "width": 1536, "height": 960},
+  "virtuals": ["Virtual-Monitor"],
+  "enabled_virtuals": [],
+  "outputs": [
+    {"name": "eDP-1", "kind": "panel", "enabled": false, "connected": true,
+     "x": 0, "y": 0, "width": 1536, "height": 960, "scale": 1.25,
+     "mode": "1920×1200@60", "mode_width": 1920, "mode_height": 1200,
+     "refresh_hz": 60.0, "priority": 1},
+    {"name": "Virtual-Monitor", "kind": "virtual", "enabled": false,
+     "connected": false, "x": 0, "y": 0, "width": 0, "height": 0,
+     "scale": 1.0, "mode": "off", "mode_width": 0, "mode_height": 0,
+     "refresh_hz": 0.0, "priority": 2}
+  ]
+}
