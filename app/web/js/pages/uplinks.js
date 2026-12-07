@@ -222,13 +222,13 @@
             <label>${this.escapeHtml(name)}</label>
             <div class=\"checkbox-row\">
               <label>
-                <input type=\"checkbox\" class=\"uplink-connection-checkbox\" 
+                <input type=\"checkbox\" role=\"switch\" class=\"uplink-connection-checkbox\" 
                        data-interface=\"${this.escapeHtml(name)}\" data-purpose=\"internet\"
                        ${internetEnabled ? 'checked' : ''}>
                 Internet
               </label>
               <label>
-                <input type=\"checkbox\" class=\"uplink-connection-checkbox\" 
+                <input type=\"checkbox\" role=\"switch\" class=\"uplink-connection-checkbox\" 
                        data-interface=\"${this.escapeHtml(name)}\" data-purpose=\"streaming\"
                        ${streamingEnabled ? 'checked' : ''}>
                 Streaming
