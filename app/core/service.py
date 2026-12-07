@@ -213,6 +213,7 @@ class AppService:
             "instances.remove": self._instances_remove,
             "instances.layout.set": self._instances_layout_set,
             "layout.set": self._instances_layout_set,
+            "displays.layout.set": self._displays_layout_set,
         }
 
     # -- subscription --------------------------------------------------------
@@ -579,6 +580,47 @@ class AppService:
         except (TypeError, ValueError):
             raise ServiceError("positions keys must be slot numbers")
         return self._instances_call(lambda m: m.set_layout(positions, apply=bool(payload.get("apply", True))))
+
+    # -- real display geometry (read-only) ------------------------------------------
+    def display_probe(self):
+        probe = getattr(self, "_display_probe", None)
+        if probe is None:
+            from app.core.displays import DisplayProbe
+
+            probe = self._display_probe = DisplayProbe()
+        return probe
+
+    def displays_state(self) -> dict:
+        """What KWin has configured, with who is using each output.
+
+        Read-only and cached (2 s). The dashboard draws the laptop panel and every
+        virtual output at their real logical geometry, so this must come from the
+        compositor and not from Sunbeam's intent.
+        """
+        from app.core import displays
+
+        payload = self.display_probe().read()
+        instances = []
+        try:
+            instances = self._instances_snapshot()
+        except Exception:
+            instances = []
+        return displays.annotate_usage(payload, instances=instances,
+                                       stream=self.stream_state())
+
+    def _displays_layout_set(self, payload: dict) -> dict:
+        raw = payload.get("positions")
+        if not isinstance(raw, dict) or not raw:
+            raise ServiceError("positions {output: right|left|above} required")
+        positions = {str(key): str(value) for key, value in raw.items()}
+        from app.core import displays
+
+        result = displays.apply_layout(self.displays_state(), positions,
+                                       apply=bool(payload.get("apply", True)))
+        self.display_probe().invalidate()
+        if result.get("applied"):
+            self._notify("displays.layout", applied=True)
+        return result
 
     def _pairing_clear(self, payload: dict) -> dict:
         result = self.pairing().clear_sessions()
@@ -1287,6 +1329,9 @@ class AppService:
                                     {"source": "inferred", "active": None, "session": None,
                                      "last_event_at": 0.0}),
             "display": self._section("display", self._display_state, {}),
+            "displays": self._section("displays", self.displays_state,
+                                      {"available": False, "reason": "display state unavailable",
+                                       "outputs": [], "panel": "", "panel_enabled": False}),
             "usb": self._section("usb", usb_collector.as_payload, {}),
             "client_links": self._section("client_links", self._client_link_payload, {}),
             "sunshine": self._section("sunshine", self._sunshine_section, {

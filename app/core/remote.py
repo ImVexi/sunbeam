@@ -664,6 +664,16 @@ class RemoteServer:
             "output": self._preview_output(state),
         }
         state["preview"] = preview_status
+        # The display canvas draws previews inside the real output rectangle, so the
+        # flag belongs on that output — the service built the rest before the broker
+        # knew whether a viewer existed.
+        displays = state.get("displays")
+        if isinstance(displays, dict):
+            for row in displays.get("outputs") or []:
+                if isinstance(row, dict):
+                    row["preview"] = bool(preview_status["output"]) and \
+                        row.get("name") == preview_status["output"]
+            displays["preview_output"] = preview_status["output"]
         state["remote"] = {
             "version": self._version,
             "port": self.port,

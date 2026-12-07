@@ -143,37 +143,63 @@
                   <h2>Mission control</h2>
                   <p class="dash-sub" id="dash-summary">Waiting for the first snapshot…</p>
                 </div>
-                <label class="dash-toggle" for="dash-motion">
-                  <input type="checkbox" id="dash-motion">
-                  Animate traffic
-                </label>
-                <label class="dash-toggle" for="dash-preview">
-                  <input type="checkbox" id="dash-preview">
-                  Screen preview
-                </label>
-                <span id="dash-preview-on" class="dash-preview-badge" hidden>Preview on</span>
+                <div class="dash-head-controls">
+                  <label class="dash-toggle" for="dash-motion">
+                    <input type="checkbox" id="dash-motion">
+                    Animate traffic
+                  </label>
+                  <label class="dash-toggle" for="dash-preview">
+                    <input type="checkbox" id="dash-preview">
+                    Screen preview
+                  </label>
+                  <span id="dash-preview-on" class="dash-preview-badge" hidden>Preview on</span>
+                </div>
               </div>
 
               <div class="dash-layout">
                 <div class="card dash-stage">
+                  <div class="dash-stage-head">
+                    <div>
+                      <h3>Display topology</h3>
+                      <p class="dash-sub" id="dash-displays-summary">Reading the compositor layout…</p>
+                    </div>
+                    <p class="dash-arrange-note" id="dash-arrange-note">
+                      Drag a virtual display to a side of the panel, or focus it and press
+                      the arrow keys.
+                    </p>
+                  </div>
                   <div class="dash-map" id="dash-map">
                     <svg id="dash-svg" role="group" aria-labelledby="dash-svg-title">
-                      <title id="dash-svg-title">Live network topology. The same data is in the table below.</title>
+                      <title id="dash-svg-title">Live display and network topology. The same data is in the table below.</title>
+                      <g id="dash-displays"></g>
                       <g id="dash-edges"></g>
+                      <g id="dash-snap"></g>
                       <g id="dash-nodes"></g>
                     </svg>
                     <canvas id="dash-canvas" aria-hidden="true"></canvas>
+                    <p class="dash-notice" id="dash-notice" role="status" hidden></p>
                   </div>
-                  <div class="dash-legend" aria-hidden="true">
-                    <span><i></i> up</span>
-                    <span><i class="down"></i> down</span>
-                    <span><i class="degraded"></i> degraded</span>
-                    <span><i class="candidate"></i> failover candidate</span>
-                    <span>particles = measured traffic</span>
+                  <div class="dash-legend" aria-label="Legend">
+                    <span class="dash-legend-title">Path</span>
+                    <span><i class="swatch up"></i> active</span>
+                    <span><i class="swatch degraded"></i> degraded</span>
+                    <span><i class="swatch down"></i> down</span>
+                    <span><i class="swatch candidate"></i> failover candidate</span>
+                    <span class="dash-legend-title">Display</span>
+                    <span><i class="swatch display"></i> panel</span>
+                    <span><i class="swatch virtual"></i> virtual</span>
+                    <span><i class="swatch stream"></i> streaming</span>
+                    <span class="dash-legend-motion">particles = measured throughput</span>
                   </div>
                 </div>
 
                 <aside class="dash-side">
+                  <section class="card dash-session" aria-labelledby="dash-session-title">
+                    <h3 id="dash-session-title">Live path</h3>
+                    <div id="dash-session-body">
+                      <p class="dash-muted">Waiting for a snapshot.</p>
+                    </div>
+                  </section>
                   <section class="card dash-preview" id="dash-preview-card" hidden>
                     <h3>Client screen
                       <span class="dash-preview-flag" id="dash-preview-flag" hidden>Preview on</span>
@@ -195,23 +221,30 @@
                 </aside>
               </div>
 
+              <div class="dash-display-list" id="dash-display-list" aria-label="Displays as a list"></div>
+
               <section class="card dash-table-card" aria-labelledby="dash-table-title">
-                <h3 id="dash-table-title">Devices and links</h3>
-                <table class="dash-table">
-                  <caption>Text equivalent of the topology map. Select a row for details.</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Entity</th>
-                      <th scope="col">Kind</th>
-                      <th scope="col">Status</th>
-                      <th scope="col">Throughput</th>
-                      <th scope="col">Reason</th>
-                    </tr>
-                  </thead>
-                  <tbody id="dash-table-body">
-                    <tr><td colspan="5" class="dash-muted">Waiting for the first snapshot…</td></tr>
-                  </tbody>
-                </table>
+                <div class="dash-table-head">
+                  <h3 id="dash-table-title">Devices, displays and links</h3>
+                  <p class="dash-muted" id="dash-table-note"></p>
+                </div>
+                <div class="dash-table-scroll">
+                  <table class="dash-table">
+                    <caption>Text equivalent of the topology map. Select a row for details.</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Entity</th>
+                        <th scope="col">Kind</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Throughput</th>
+                        <th scope="col">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dash-table-body">
+                      <tr><td colspan="5" class="dash-muted">Waiting for the first snapshot…</td></tr>
+                    </tbody>
+                  </table>
+                </div>
               </section>
             </div>
           </section>

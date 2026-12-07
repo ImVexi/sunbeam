@@ -229,6 +229,39 @@
 
     const links = Array.isArray(network.links) ? network.links : [];
     nodes.push(...clients);
+
+    // Attach each client to the real display that is driving it. The usage comes
+    // from state.displays, which the service builds from kscreen-doctor plus the
+    // slot instances; a client with no reported display keeps no link to one.
+    const displayRows = Array.isArray((s.displays || {}).outputs)
+      ? s.displays.outputs.filter(row => row && row.name) : [];
+    const usageByLabel = {};
+    displayRows.forEach(row => {
+      const usage = row.usage || {};
+      const label = text(usage.label).toLowerCase();
+      if (label) usageByLabel[label] = row;
+    });
+    clients.forEach(node => {
+      const row = usageByLabel[text(node.label).toLowerCase()];
+      if (!row) return;
+      node.display = row.name;
+      node.displayMode = text(row.mode);
+      const session = (row.usage || {}).session || null;
+      if (session) {
+        node.stream = session;
+        node.detail['Codec'] = text(session.codec) || 'not reported';
+        node.detail['Stream mode'] = session.width && session.height
+          ? session.width + '×' + session.height +
+            (session.fps ? ' · ' + session.fps + ' fps' : '')
+          : 'not reported';
+        if (session.started_at) {
+          node.detail['Session started'] = new Date(session.started_at * 1000)
+            .toLocaleTimeString();
+        }
+      }
+      node.detail['Display'] = row.name + (row.mode ? ' · ' + row.mode : '');
+      node.detail['Display side'] = text((row.usage || {}).position) || 'as placed in KWin';
+    });
     const uplinkMap = uplinks.interfaces && typeof uplinks.interfaces === 'object'
       ? uplinks.interfaces : {};
     const activeUplink = text(uplinks.active);
@@ -446,6 +479,10 @@
 
     // Any real uplink candidate without a link row still exists as a node; it has
     // no edge because there is no measured link to draw.
+    edges.forEach(edge => {
+      const node = nodes.find(item => item.id === edge.target);
+      if (node && node.display) edge.display = node.display;
+    });
     const parallel = {};
     edges.forEach(edge => {
       const key = edge.source + '|' + edge.target;
@@ -554,6 +591,192 @@
     if (!a || !b) return '';
     const g = edgeGeometry(a, b, offset);
     return `M ${g.p0.x} ${g.p0.y} C ${g.p1.x} ${g.p1.y}, ${g.p2.x} ${g.p2.y}, ${g.p3.x} ${g.p3.y}`;
+  }
+
+  /* ---- displays: real KWin geometry, fitted to a drawing region ---------- */
+
+  function displayScene(state) {
+    const raw = (state && state.displays) || {};
+    const rows = Array.isArray(raw.outputs) ? raw.outputs : [];
+    const outputs = rows.filter(row => row && row.name && num(row.width) > 0 &&
+      num(row.height) > 0).map(row => ({
+      name: text(row.name),
+      kind: text(row.kind) || 'external',
+      enabled: row.enabled !== false,
+      connected: row.connected !== false,
+      x: num(row.x) || 0,
+      y: num(row.y) || 0,
+      width: num(row.width) || 0,
+      height: num(row.height) || 0,
+      scale: num(row.scale) || 1,
+      mode: text(row.mode) || 'mode not reported',
+      mode_width: num(row.mode_width) || 0,
+      mode_height: num(row.mode_height) || 0,
+      refresh_hz: num(row.refresh_hz),
+      usage: row.usage || null,
+      preview: row.preview === true,
+    }));
+    const live = outputs.filter(row => row.enabled);
+    const basis = live.length ? live : outputs;
+    let bounds = { x: 0, y: 0, width: 1920, height: 1080 };
+    if (basis.length) {
+      const left = Math.min.apply(null, basis.map(row => row.x));
+      const top = Math.min.apply(null, basis.map(row => row.y));
+      const right = Math.max.apply(null, basis.map(row => row.x + row.width));
+      const bottom = Math.max.apply(null, basis.map(row => row.y + row.height));
+      bounds = { x: left, y: top, width: Math.max(1, right - left),
+        height: Math.max(1, bottom - top) };
+    }
+    return {
+      available: raw.available !== false && outputs.length > 0,
+      reason: text(raw.reason),
+      source: text(raw.source),
+      capturedAt: num(raw.captured_at),
+      panel: text(raw.panel) || (outputs.find(row => row.kind === 'panel') || {}).name || '',
+      panelEnabled: raw.panel_enabled === true,
+      outputs,
+      bounds,
+    };
+  }
+
+  /* Mirror of app/core/layout.plan_with_panel: build around the panel, then shift
+   * the whole layout so nothing is negative. KWin refuses negative positions, so a
+   * display left of or above the panel moves the panel instead. */
+  function planDisplayLayout(panel, virtuals, sides) {
+    if (!panel) return { panel: null, placements: {}, bounds: null, ok: false,
+      reason: 'no laptop panel is reported' };
+    if (panel.enabled === false) {
+      return { panel: null, placements: {}, bounds: null, ok: false,
+        reason: 'the laptop panel is off in this display mode' };
+    }
+    const panelRect = { name: panel.name, x: 0, y: 0, width: panel.width, height: panel.height };
+    let right = panel.width;
+    let left = 0;
+    let above = 0;
+    const placed = [];
+    const list = (virtuals || []).filter(row => row && row.enabled !== false);
+    list.forEach(row => {
+      const width = num(row.width) || 0;
+      const height = num(row.height) || 0;
+      if (!width || !height) return;
+      let side = sides && sides[row.name];
+      if (!side) side = sideForGeometry(panel, row);
+      if (side === 'left') {
+        left -= width;
+        placed.push({ name: row.name, x: left, y: 0, width, height, side });
+      } else if (side === 'above') {
+        above -= height;
+        placed.push({ name: row.name, x: 0, y: above, width, height, side });
+      } else {
+        placed.push({ name: row.name, x: right, y: 0, width, height, side: 'right' });
+        right += width;
+      }
+    });
+    const all = [panelRect].concat(placed);
+    const dx = -Math.min.apply(null, all.map(box => box.x));
+    const dy = -Math.min.apply(null, all.map(box => box.y));
+    const shift = box => ({ ...box, x: box.x + dx, y: box.y + dy });
+    const shiftedPanel = shift(panelRect);
+    const placements = {};
+    const shifted = placed.map(box => {
+      const next = shift(box);
+      placements[box.name] = next;
+      return next;
+    });
+    const boxes = [shiftedPanel].concat(shifted);
+    return {
+      ok: true,
+      panel: shiftedPanel,
+      placements,
+      boxes,
+      bounds: {
+        x: 0, y: 0,
+        width: Math.max.apply(null, boxes.map(box => box.x + box.width)),
+        height: Math.max.apply(null, boxes.map(box => box.y + box.height)),
+      },
+    };
+  }
+
+  function sideForGeometry(panel, row) {
+    const px = num(panel.x) || 0;
+    const py = num(panel.y) || 0;
+    const pw = num(panel.width) || 0;
+    const ph = num(panel.height) || 0;
+    const x = num(row.x) || 0;
+    const y = num(row.y) || 0;
+    const w = num(row.width) || 0;
+    const h = num(row.height) || 0;
+    if (x >= px + pw) return 'right';
+    if (x + w <= px) return 'left';
+    if (y + h <= py) return 'above';
+    return 'right';
+  }
+
+  /* Largest scale that fits the real layout into the region, centred. */
+  function fitDisplayScene(bounds, region) {
+    const b = bounds && bounds.width > 0 && bounds.height > 0
+      ? bounds : { x: 0, y: 0, width: 1920, height: 1080 };
+    const r = region || { x: 0, y: 0, width: 800, height: 400 };
+    const scale = Math.min(r.width / b.width, r.height / b.height, 0.9);
+    const ox = r.x + (r.width - b.width * scale) / 2 - b.x * scale;
+    const oy = r.y + (r.height - b.height * scale) / 2 - b.y * scale;
+    return {
+      scale,
+      ox,
+      oy,
+      rect(box) {
+        return {
+          x: ox + (num(box.x) || 0) * scale,
+          y: oy + (num(box.y) || 0) * scale,
+          width: Math.max(2, (num(box.width) || 0) * scale),
+          height: Math.max(2, (num(box.height) || 0) * scale),
+        };
+      },
+      point(x, y) {
+        return { x: ox + (num(x) || 0) * scale, y: oy + (num(y) || 0) * scale };
+      },
+    };
+  }
+
+  function rectContains(rect, x, y) {
+    return rect && x >= rect.x && x <= rect.x + rect.width &&
+      y >= rect.y && y <= rect.y + rect.height;
+  }
+
+  function rectOverlap(a, b, gap) {
+    const g = num(gap) || 0;
+    return a.x - g < b.x + b.width && b.x - g < a.x + a.width &&
+      a.y - g < b.y + b.height && b.y - g < a.y + a.height;
+  }
+
+  /* Push a box out of every occupied box, preferring `dir` and then vertical
+   * travel. Deterministic, so a push does not make the map jitter. */
+  function settleBox(box, occupied, dir, bounds) {
+    const step = 12;
+    const dx = dir && dir.x ? Math.sign(dir.x) : 0;
+    const dy = dir && dir.y && Math.abs(dir.y) > Math.abs(dir.x || 0)
+      ? Math.sign(dir.y) : 0;
+    const clamp = candidate => {
+      if (!bounds) return candidate;
+      return {
+        ...candidate,
+        x: Math.max(bounds.x, Math.min(bounds.x + bounds.width - candidate.width, candidate.x)),
+        y: Math.max(bounds.y, Math.min(bounds.y + bounds.height - candidate.height, candidate.y)),
+      };
+    };
+    // Prefer moving outward along the primary direction, then slide vertically.
+    // A fixed scan is deterministic, so repeated pushes do not make the map jump.
+    for (let ring = 0; ring < 16; ring += 1) {
+      const attempts = [{ dx: dx * step * ring, dy: dy * step * ring }];
+      if (ring) {
+        attempts.push({ dx: 0, dy: step * ring }, { dx: 0, dy: -step * ring });
+      }
+      for (const move of attempts) {
+        const candidate = clamp({ ...box, x: box.x + move.dx, y: box.y + move.dy });
+        if (!occupied.some(other => rectOverlap(candidate, other, 10))) return candidate;
+      }
+    }
+    return clamp(box);
   }
 
   function sparklinePath(values, width, height) {
@@ -685,5 +908,12 @@
     snapshotEvents,
     appendTimeline,
     healthTone,
+    displayScene,
+    planDisplayLayout,
+    sideForGeometry,
+    fitDisplayScene,
+    rectContains,
+    rectOverlap,
+    settleBox,
   };
 });

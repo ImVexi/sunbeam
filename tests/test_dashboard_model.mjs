@@ -205,3 +205,64 @@ test('timeline append keeps the newest entries and a bounded length', () => {
   assert.deepEqual(result.map(item => item.ts), [3, 4, 99]);
   assert.deepEqual(D.appendTimeline(null, null, 3), []);
 });
+
+test('displayScene keeps the real KWin geometry and reports a fit', () => {
+  const scene = D.displayScene({
+    displays: {
+      available: true,
+      panel: 'eDP-1',
+      panel_enabled: true,
+      outputs: [
+        { name: 'eDP-1', kind: 'panel', enabled: true, x: 0, y: 0, width: 1536,
+          height: 960, mode: '1920×1200@60', scale: 1.25 },
+        { name: 'Virtual-Monitor', kind: 'virtual', enabled: true, x: 1536, y: 0,
+          width: 1573, height: 1093, mode: '2360×1640@60', scale: 1.5,
+          usage: { kind: 'stream', label: 'iPad' } },
+      ],
+    },
+  });
+  assert.equal(scene.available, true);
+  assert.deepEqual(scene.bounds, { x: 0, y: 0, width: 3109, height: 1093 });
+  const fit = D.fitDisplayScene(scene.bounds, { x: 0, y: 0, width: 800, height: 300 });
+  assert.ok(fit.scale > 0 && fit.scale <= 0.9);
+  const rect = fit.rect(scene.outputs[1]);
+  assert.ok(Math.abs(rect.x + rect.width - (fit.ox + 3109 * fit.scale)) < 0.01);
+});
+
+test('planDisplayLayout mirrors the Python non-negative rule', () => {
+  const panel = { name: 'eDP-1', enabled: true, x: 0, y: 0, width: 1536, height: 960 };
+  const virtual = { name: 'Virtual-Monitor', enabled: true, x: 1536, y: 0,
+    width: 1573, height: 1093 };
+  const right = D.planDisplayLayout(panel, [virtual], { 'Virtual-Monitor': 'right' });
+  assert.deepEqual(right.panel, { name: 'eDP-1', x: 0, y: 0, width: 1536, height: 960 });
+  assert.equal(right.placements['Virtual-Monitor'].x, 1536);
+
+  const left = D.planDisplayLayout(panel, [virtual], { 'Virtual-Monitor': 'left' });
+  assert.equal(left.placements['Virtual-Monitor'].x, 0);
+  assert.equal(left.panel.x, 1573);
+  left.boxes.forEach(box => assert.ok(box.x >= 0 && box.y >= 0));
+
+  const above = D.planDisplayLayout(panel, [virtual], { 'Virtual-Monitor': 'above' });
+  assert.equal(above.placements['Virtual-Monitor'].y, 0);
+  assert.equal(above.panel.y, 1093);
+
+  const off = D.planDisplayLayout({ ...panel, enabled: false }, [virtual], {});
+  assert.equal(off.ok, false);
+  assert.match(off.reason, /panel is off/);
+});
+
+test('display scene refuses to put a client on a display nobody reported', () => {
+  const topo = D.deriveTopology({ ...SNAPSHOT, displays: { available: true, outputs: [] } });
+  topo.nodes.filter(node => node.group === 'client').forEach(node => {
+    assert.equal(node.display, undefined);
+  });
+});
+
+test('settleBox keeps client boxes apart and inside the stage', () => {
+  const bounds = { x: 0, y: 0, width: 400, height: 300 };
+  const occupied = [{ x: 100, y: 100, width: 160, height: 56 }];
+  const box = D.settleBox({ x: 100, y: 100, width: 160, height: 56 }, occupied,
+    { x: -1, y: 0 }, bounds);
+  assert.equal(D.rectOverlap(box, occupied[0], 0), false);
+  assert.ok(box.x >= bounds.x && box.y >= bounds.y);
+});
