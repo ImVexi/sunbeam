@@ -1743,6 +1743,51 @@ class AppService:
 
         if not found:
             return found
+        classify = self.link_classifier()
+        for item in found:
+            item.update(classify(item["interface"]))
+        return found
+
+    def link_classifier(self):
+        """A function: interface name -> {"kind", "label"} for how a client is attached.
+
+        Built once per snapshot so the connection list and hotspot status are read once.
+        """
+        try:
+            kinds = {row.get("interface"): row for row in self.connections()}
+        except Exception:
+            kinds = {}
+        try:
+            status = self.hotspot.status()
+            ap = status.interface if status.active else None
+        except Exception:
+            ap = None
+
+        def classify(iface: str) -> dict:
+            kind = (kinds.get(iface) or {}).get("kind") or ""
+            if iface and iface == ap:
+                return {"kind": "hotspot", "label": "Hotspot"}
+            if kind == "usb":
+                return {"kind": "usb", "label": "USB cable"}
+            if kind == "wifi":
+                return {"kind": "wifi", "label": "Wi-Fi"}
+            if kind == "ethernet":
+                return {"kind": "lan", "label": "Home network"}
+            if iface:
+                return {"kind": kind or "other", "label": iface}
+            return {"kind": "unknown", "label": "link not reported"}
+
+        return classify
+
+    def describe_peer(self, address: str, classify=None) -> dict:
+        """Interface, kind and label for a client address; empty when unknown."""
+        if not address or address in ("127.0.0.1", "::1"):
+            return {"interface": "", "kind": "local" if address else "", "label":
+                    "this machine" if address else ""}
+        iface = self._route_device(address)
+        result = {"interface": iface}
+        result.update((classify or self.link_classifier())(iface))
+        return result
         kinds = {row.get("interface"): row for row in self.connections()}
         status = self.hotspot.status()
         ap = status.interface if status.active else None

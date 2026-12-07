@@ -71,7 +71,9 @@
 
   function healthClass(state) {
     if (state === 'down') return 'is-bad';
-    if (state === 'degraded' || state === 'standby') return 'is-warn';
+    if (state === 'degraded') return 'is-warn';
+    // A healthy spare is not a warning: grey, not amber.
+    if (state === 'standby' || state === 'idle') return 'is-idle';
     return 'is-live';
   }
 
@@ -643,7 +645,7 @@
         });
         // Hover/long-press text for links whose on-map label did not fit beside the line.
         group.appendChild(svgEl('title', {}, edge.iface + ' · ' + (edge.speedLabel === 'not available'
-          ? 'speed not reported' : edge.speedLabel) +
+          ? 'no link speed reported' : edge.speedLabel) +
           (edge.throughputMeasured ? ' · ' + D.formatBps(edge.total_bps) : '')));
         group.appendChild(svgEl('path', {
           d: pathD, class: 'dash-edge-hit', fill: 'none',
@@ -661,8 +663,13 @@
         group.appendChild(path);
 
         if (width >= 760) {
+          // Say what the link is, not that a number is missing: a hotspot or a cable
+          // reports no negotiated speed, and "speed not reported" read as a fault.
+          const kindName = { usb: 'USB cable', wifi: 'Wi-Fi', ethernet: 'Ethernet' }[edge.kind] || edge.kind;
           const labelText = edge.iface + ' · ' + (edge.speedLabel === 'not available'
-            ? 'speed not reported' : edge.speedLabel);
+            ? (edge.association === 'panel open over this link' || edge.association === 'stream routed over this link'
+              ? (edge.detail && edge.detail['Type']) || kindName : kindName)
+            : edge.speedLabel);
           const secondText = edge.candidate || edge.health === 'down' || edge.health === 'degraded'
             ? clipLabel(edge.healthReason || (edge.candidate ? 'failover candidate' : edge.health), 44)
             : (edge.throughputMeasured ? D.formatBps(edge.total_bps) : '');

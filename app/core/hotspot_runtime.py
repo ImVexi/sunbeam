@@ -167,6 +167,8 @@ def parse_iw_info(output: str) -> dict:
         stripped = line.strip()
         if stripped.startswith("ssid "):
             info["ssid"] = stripped[5:].strip()
+        elif stripped.startswith("type "):
+            info["type"] = stripped[5:].strip()
         elif stripped.startswith("channel "):
             rest = stripped[8:].split()
             if rest and rest[0].isdigit():
@@ -248,10 +250,10 @@ class HotspotRuntime:
             return []
         return parse_active(out)
 
-    def uplink(self) -> str:
+    def uplink(self, skip: str = "") -> str:
         """The non-hotspot connection currently on this machine, if any."""
         for row in self.active_connections():
-            if row["name"] == self.connection_name or row["type"] == "bridge":
+            if row["name"] in (self.connection_name, skip) or row["type"] == "bridge":
                 continue
             if row["device"] in ("", "lo"):
                 continue
@@ -270,6 +272,15 @@ class HotspotRuntime:
             info = parse_iw_info(self._call(["iw", "dev", self.interface, "info"]))
         except HotspotError:
             info = {"ssid": "", "channel": 0, "band": ""}
+        # The radio is an access point no matter which profile put it there. A hotspot
+        # brought up by another NetworkManager profile used to read as "off", so the map
+        # offered the busy radio as a spare internet link.
+        if not status.active and str(info.get("type", "")).upper() == "AP":
+            status.active = True
+            for row in rows:
+                if row.get("device") == self.interface:
+                    status.connection = row["name"]
+            status.uplink = self.uplink(skip=status.connection)
         status.ssid = info["ssid"]
         status.channel = info["channel"]
         status.band = info["band"] or (band_for_channel(info["channel"]) if info["channel"] else "")

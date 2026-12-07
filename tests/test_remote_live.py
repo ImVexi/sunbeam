@@ -89,6 +89,8 @@ def test_snapshot_lists_paired_clients_with_their_connection_state(server):
         "last_seen": None,
         "created_at": None,
         "connected": True,
+        # The fake socket in this test has no peer, so no address and no link.
+        "address": "",
     }]
 
 

@@ -415,6 +415,9 @@ class RemoteServer:
         # Active websocket subscriptions: {ws_id: (ws, client_name)}
         self._ws_subscriptions: Dict[str, tuple[aiohttp.web.WebSocketResponse, str]] = {}
         self._ws_client_ids: Dict[str, str] = {}
+        # Where each open panel is connecting from, so the map can say which link a
+        # panel device is on now rather than the link it happened to pair over.
+        self._ws_peers: Dict[str, str] = {}
         self._ws_counter = 0
         self._ws_lock = asyncio.Lock()
         # Last state that built successfully. One broken card used to take down the
@@ -672,6 +675,10 @@ class RemoteServer:
         state["app"] = app
 
         connected_ids = {ws_id.split("|")[0] for ws_id in self._ws_subscriptions}
+        peers: Dict[str, str] = {}
+        for ws_id, addr in list(self._ws_peers.items()):
+            if ws_id in self._ws_subscriptions and addr:
+                peers[ws_id.split("|")[0]] = addr
         preview_status = {
             "enabled": bool(self.previews_enabled),
             "watching": self._preview_broker.watching() if (self.previews_enabled and self._preview_broker) else 0,
@@ -702,10 +709,23 @@ class RemoteServer:
                     "last_seen": client.get("last_seen"),
                     "created_at": client.get("created_at"),
                     "connected": client.get("id", "") in connected_ids,
+                    "address": peers.get(client.get("id", ""), ""),
                 }
                 for client in self._clients
             ],
         }
+        describe = getattr(self.service, "describe_peer", None)
+        if callable(describe):
+            classify = None
+            for row in state["remote"]["clients"]:
+                if not row.get("address"):
+                    continue
+                try:
+                    if classify is None:
+                        classify = self.service.link_classifier()
+                    row.update({"link": describe(row["address"], classify)})
+                except Exception:  # noqa: BLE001 - a label must not break the snapshot
+                    pass
         return state
 
     @staticmethod
@@ -1296,6 +1316,7 @@ class RemoteServer:
             ws_id = f"{client['id']}|{self._ws_counter}"
             self._ws_subscriptions[ws_id] = (ws, client["name"])
             self._ws_client_ids[ws_id] = client["id"]
+            self._ws_peers[ws_id] = peer_address(request)
 
         try:
             # Send hello
@@ -1332,6 +1353,7 @@ class RemoteServer:
             async with self._ws_lock:
                 self._ws_subscriptions.pop(ws_id, None)
                 self._ws_client_ids.pop(ws_id, None)
+                self._ws_peers.pop(ws_id, None)
 
         return ws
 
@@ -1590,6 +1612,7 @@ class RemoteServer:
                 for ws_id in to_remove:
                     self._ws_subscriptions.pop(ws_id, None)
                     self._ws_client_ids.pop(ws_id, None)
+                    self._ws_peers.pop(ws_id, None)
             for ws_id in to_remove:
                 ws = dict(targets).get(ws_id, (None,))[0]
                 close = getattr(ws, "close", None)
@@ -1619,6 +1642,7 @@ class RemoteServer:
                 for ws_id in to_remove:
                     self._ws_subscriptions.pop(ws_id, None)
                     self._ws_client_ids.pop(ws_id, None)
+                    self._ws_peers.pop(ws_id, None)
 
     STATE_PUSH_SECONDS = 1.0
 

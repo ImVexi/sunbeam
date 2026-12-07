@@ -583,6 +583,10 @@
   fill: var(--warn);
 }
 
+.dash-node-status.is-idle {
+  fill: var(--text-dim, #9aa3b2);
+}
+
 .dash-node-badge {
   fill: var(--good);
   font-size: 11px;

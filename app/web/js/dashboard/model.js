@@ -143,17 +143,25 @@
       const id = 'client:' + clientKey(client, index);
       if (seen.has(id)) return;
       seen.add(id);
+      const link = client.link && typeof client.link === 'object' ? client.link : null;
+      // Names like "Device on USB (usb0)" record how the device first paired. Once the
+      // live link is known, that history is noise, and wrong when it moved to Wi-Fi.
+      const rawName = text(client.name);
+      const name = link && /^Device on /i.test(rawName) ? 'Panel device' : (rawName || 'Unnamed panel client');
+      const how = link ? text(link.label) : '';
       clients.push({
         id,
         group: 'client',
         kind: 'client',
-        label: text(client.name) || 'Unnamed panel client',
-        sublabel: 'panel client · connected',
+        label: name,
+        sublabel: how ? 'panel open · ' + how : 'panel open',
         status: 'connected',
+        iface: link ? text(link.interface) : '',
         detail: {
           'Kind': 'Panel client',
-          'Name': text(client.name) || 'not reported',
-          'Last seen': text(client.last_seen) || 'not reported',
+          'Name': rawName || 'not reported',
+          'Connected over': how ? how + (link.interface ? ' (' + link.interface + ')' : '') : 'not reported',
+          'Address': text(client.address) || 'not reported',
           'Paired': text(client.created_at) || 'not reported',
         },
       });
@@ -264,8 +272,15 @@
       node.detail['Display'] = row.name + (row.mode ? ' · ' + row.mode : '');
       node.detail['Display side'] = text((row.usage || {}).position) || 'as placed in KWin';
     });
-    const uplinkMap = uplinks.interfaces && typeof uplinks.interfaces === 'object'
-      ? uplinks.interfaces : {};
+    // A radio running as an access point serves clients; it cannot also reach the
+    // internet, so it is never offered as a failover uplink.
+    const apStatus = s.hotspot_status || {};
+    const apIface = apStatus.active ? text(apStatus.interface) : '';
+    const uplinkMap = {};
+    Object.entries(uplinks.interfaces && typeof uplinks.interfaces === 'object'
+      ? uplinks.interfaces : {}).forEach(([name, row]) => {
+      if (name !== apIface) uplinkMap[name] = row;
+    });
     const activeUplink = text(uplinks.active);
     const internetIface = text((network.internet || {}).interface);
     const uplinkNames = Object.keys(uplinkMap);
@@ -449,6 +464,9 @@
           target = sessionTarget(onLink[0]);
           association = onLink.length > 1
             ? onLink.length + ' streams on this link' : 'stream routed over this link';
+        } else if (clients.some(client => client.iface === iface)) {
+          target = clients.find(client => client.iface === iface).id;
+          association = 'panel open over this link';
         } else if (text(link.kind) === 'usb' && apple.present === true) {
           target = clients.find(client => client.detail && client.detail['Attached'])
             ? clients.find(client => client.detail['Attached']).id : 'ipad';

@@ -198,3 +198,21 @@ class TestResolveAuto:
 
     def test_unknown_band_falls_back_to_5ghz_plan(self):
         assert hotspot_runtime.resolve_auto("", 0, 0) == (36, 80)
+
+
+def test_an_access_point_from_another_profile_still_counts_as_the_hotspot():
+    """The old iPad Bridge profile ran the radio as an AP and Sunbeam reported "off",
+    so the map offered the busy radio as a spare internet link."""
+    class APRadio(FakeNM):
+        def __call__(self, argv, timeout=30):
+            if argv[:2] == ["iw", "dev"]:
+                self.calls.append(list(argv))
+                return 0, "Interface wlan0\n\tssid iPad Bridge\n\ttype AP\n\tchannel 36 (5180 MHz)\n", ""
+            return super().__call__(argv, timeout)
+
+    nm = APRadio(active="ipad-bridge-hotspot:wlan0:802-11-wireless:activated\n"
+                        "Wired DHCP:enp0:802-3-ethernet:activated")
+    status = HotspotRuntime(runner=nm).status()
+    assert status.active is True
+    assert status.connection == "ipad-bridge-hotspot"
+    assert status.uplink == "Wired DHCP"

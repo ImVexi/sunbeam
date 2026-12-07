@@ -321,3 +321,24 @@ test('a stream over the home network keeps the uplink and adds a client edge', (
   assert.equal(node.sublabel, 'streaming over Home network');
   assert.equal(node.detail.Host, 'second screen 1');
 });
+
+test('a radio running the hotspot is never a failover uplink', () => {
+  const state = LIVE([], [ETH, HOTSPOT]);
+  state.uplinks.interfaces.wlan0 = { link_up: true, has_internet: true, reason: 'Healthy' };
+  state.hotspot_status = { active: true, interface: 'wlan0' };
+  const topo = D.deriveTopology(state);
+  assert.ok(!topo.nodes.some(node => node.id === 'uplink:wlan0'));
+});
+
+test('an open panel is drawn on the link it connects over, under its live name', () => {
+  const state = LIVE([], [ETH, HOTSPOT]);
+  state.hotspot_status = { active: true, interface: 'wlan0' };
+  state.remote = { clients: [{ id: 'c1', name: 'Device on USB (usb0)', connected: true,
+    address: '10.42.0.23', link: { interface: 'wlan0', kind: 'hotspot', label: 'Hotspot' } }] };
+  const topo = D.deriveTopology(state);
+  const edge = topo.edges.find(item => item.iface === 'wlan0');
+  const node = topo.nodes.find(item => item.id === edge.target);
+  assert.equal(node.label, 'Panel device');
+  assert.equal(node.sublabel, 'panel open · Hotspot');
+  assert.ok(!topo.nodes.some(item => item.id === 'idle:wlan0'));
+});
