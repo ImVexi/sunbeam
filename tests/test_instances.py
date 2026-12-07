@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -197,3 +198,23 @@ def test_service_instances_commands(tmp_path):
     assert not svc.execute("instances.remove", {"slot": 9})["ok"]
     assert svc.execute("instances.remove", {"slot": 1})["ok"]
     assert svc.state()["instances"] == []
+
+
+def test_reconcile_refreshes_a_conf_whose_undo_never_removed_the_output(tmp_path):
+    mgr, fake = make(tmp_path)
+    mgr.add(slot=1)
+    path = mgr.conf_path(1)
+    path.write_text(path.read_text().replace("/u/vdisplay stop --name Sunbeam-1", ""))
+    assert '"undo":""' in path.read_text()
+    fake.calls.clear()
+    mgr.reconcile()
+    assert '"undo":"/u/vdisplay stop --name Sunbeam-1"' in path.read_text()
+    assert ["systemctl", "--user", "restart", "sunshine-sunbeam@1.service"] in fake.calls
+    fake.calls.clear()
+    mgr.reconcile()
+    assert ["systemctl", "--user", "restart", "sunshine-sunbeam@1.service"] not in fake.calls
+
+
+def test_awk_programs_in_vdisplay_use_posix_equality():
+    text = (Path(__file__).resolve().parent.parent / "scripts" / "vdisplay").read_text()
+    assert "===" not in text

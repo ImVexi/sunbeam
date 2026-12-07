@@ -485,6 +485,17 @@ class InstanceManager:
             n = int(key)
             if not self.conf_path(n).exists():
                 self.write_conf(n, meta.get("position", "right"))
+            else:
+                # Older confs had an empty undo (the output lived as long as the unit).
+                # Refresh them once so the output goes away on disconnect; the unit is
+                # restarted below because Sunshine only reads its conf at startup.
+                try:
+                    old = self.conf_path(n).read_text()
+                except OSError:
+                    old = ""
+                if '"undo":""' in old and "global_prep_cmd" in old:
+                    self.write_conf(n, meta.get("position", "right"))
+                    self._systemctl("restart", self.unit(n))
             if not self.creds_path(n).exists():
                 self.ensure_web_credentials(n)
             rc, _ = self._systemctl("is-active", "--quiet", self.unit(n))
