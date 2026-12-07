@@ -127,8 +127,10 @@ def find_detached(outputs) -> List[str]:
     lone = []
     if len(boxes) < 2:
         return lone
+    gap = 4        # 1 px rounding between kscreen's JSON and text output is not a hole
     for a in boxes:
-        if not any(not (a[1] > b[1] + b[3] or b[1] > a[1] + a[3] or a[2] > b[2] + b[4] or b[2] > a[2] + a[4])
+        if not any(not (a[1] > b[1] + b[3] + gap or b[1] > a[1] + a[3] + gap
+                        or a[2] > b[2] + b[4] + gap or b[2] > a[2] + a[4] + gap)
                    for b in boxes if b is not a):
             lone.append(a[0])
     return lone

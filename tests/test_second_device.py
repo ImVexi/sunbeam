@@ -357,3 +357,9 @@ def test_find_overlaps_and_detached_ignore_outputs_with_no_mode():
     rows = [{"name": "eDP-1", "x": 0, "y": 0, "width": 1536, "height": 960, "enabled": True},
             {"name": "HDMI-A-1", "x": 0, "y": 0, "width": 0, "height": 0, "enabled": True}]
     assert I.find_overlaps(rows) == [] and I.find_detached(rows) == []
+
+
+def test_find_detached_tolerates_a_one_pixel_rounding_gap():
+    a = {"name": "Virtual-Monitor", "x": 1536, "y": 0, "width": 1097, "height": 617, "enabled": True}
+    b = {"name": "Virtual-Sunbeam-1", "x": 2634, "y": 0, "width": 1920, "height": 1080, "enabled": True}
+    assert I.find_detached([a, b]) == []
