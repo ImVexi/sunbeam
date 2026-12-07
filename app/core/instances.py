@@ -163,8 +163,12 @@ def render_conf(slot: int, main_conf: Dict[str, str], *, hostname: str, runtime_
     for key in INHERIT_KEYS:
         if key in main_conf and main_conf[key] != "":
             lines.append(f"{key} = {main_conf[key]}")
+    # The unit's ExecStartPre creates this slot's output and ExecStopPost removes it, so the
+    # prep command only (re)sizes it to the client (vdisplay start is idempotent). It must NOT
+    # undo-remove the output: Sunshine runs "undo" when a client disconnects, and deleting the
+    # display under a running instance makes it exit on failure.
     prep = [{"do": f"{vdisplay} start --name {name} --position {position}",
-             "undo": f"{vdisplay} stop --name {name}", "elevated": False}]
+             "undo": "", "elevated": False}]
     lines.append("global_prep_cmd = " + json.dumps(prep, separators=(",", ":")))
     return "\n".join(lines) + "\n"
 
