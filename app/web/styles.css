@@ -1,5 +1,40 @@
 /* Global Variables - Theme System */
 :root {
+  /* ---- Design tokens -------------------------------------------------------
+   * One small set, defined once. Colours below are theme-driven (the theme system
+   * overwrites them at runtime); everything else is fixed. Components use these and
+   * nothing else; the few deliberate exceptions are commented where they occur.
+   *
+   * Spacing: 4px base, a 4/8/12/16/24/32/48 ladder. Pick by role, not by habit:
+   *   --space-2/3 dense data, --space-4/5 groups, --space-6/7 hero and page gaps.
+   * Radius: controls and inline chips only. Sections are not boxes any more.
+   * Type: 13px is the floor; sizes step by role (label, body, value, stat).
+   */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-pill: 999px;
+  --fs-sm: 0.8125rem;   /* 13px: hints, table headers, legends */
+  --fs-base: 0.9375rem; /* 15px: body, labels, values */
+  --fs-md: 1.0625rem;   /* 17px: section headings, emphasised values */
+  --fs-lg: 1.375rem;    /* 22px: page headings */
+  --fs-stat: 2.25rem;   /* 36px: the numbers people read from across the room */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-strong: 650;
+  --tap: 44px;
+  /* iPad/iPhone safe areas, always through these so no component forgets one side. */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --gutter: var(--space-4);
   /* Light theme defaults */
   --radius: 8px;
   --bg: #ffffff;
@@ -146,7 +181,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   display: none;
   align-items: center;
   gap: 1rem;
-  padding: max(0.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) 0.75rem max(1rem, env(safe-area-inset-left));
+  padding: max(0.75rem, var(--safe-t)) max(1rem, var(--safe-r)) 0.75rem max(1rem, var(--safe-l));
   background-color: var(--surface);
   border-bottom: 1px solid var(--border);
   min-height: 56px;
@@ -268,7 +303,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 
 .sidebar-scroll {
   /* Keep the first nav item clear of the iPad status bar / multitasking handle. */
-  padding: calc(1rem + env(safe-area-inset-top, 0px)) 0 1rem;
+  padding: calc(1rem + var(--safe-t)) 0 1rem;
 }
 
 .nav-section {
@@ -342,7 +377,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   margin: 0 auto;
   /* With the header hidden (wide layout) the page itself meets the top edge, where
    * iPadOS draws the status bar and the multitasking handle over the content. */
-  padding: calc(2rem + env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right)) calc(5rem + max(0, env(safe-area-inset-bottom))) max(1rem, env(safe-area-inset-left));
+  padding: calc(2rem + var(--safe-t)) max(1rem, var(--safe-r)) calc(5rem + var(--safe-b)) max(1rem, var(--safe-l));
 }
 
 .page-content h2 {
@@ -406,14 +441,14 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   }
 
   .page-content {
-    padding: 1.5rem max(0.75rem, env(safe-area-inset-right)) calc(5rem + max(0, env(safe-area-inset-bottom))) max(0.75rem, env(safe-area-inset-left));
+    padding: 1.5rem max(0.75rem, var(--safe-r)) calc(5rem + var(--safe-b)) max(0.75rem, var(--safe-l));
   }
 }
 
 /* Responsive: Small mobile (480px) */
 @media (max-width: 480px) {
   .page-content {
-    padding: 1rem max(0.5rem, env(safe-area-inset-right)) calc(5rem + max(0, env(safe-area-inset-bottom))) max(0.5rem, env(safe-area-inset-left));
+    padding: 1rem max(0.5rem, var(--safe-r)) calc(5rem + var(--safe-b)) max(0.5rem, var(--safe-l));
   }
 
   .page-content h2 {
@@ -432,7 +467,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   gap: 0;
   background-color: var(--surface);
   border-top: 1px solid var(--border);
-  padding: 0 max(0, env(safe-area-inset-left)) max(0, env(safe-area-inset-bottom)) max(0, env(safe-area-inset-right));
+  padding: 0 var(--safe-l) var(--safe-b) var(--safe-r);
   z-index: 100;
   min-height: 56px;
 }
@@ -946,8 +981,8 @@ table tbody tr:hover {
 /* Toast Notifications */
 #toast-container {
   position: fixed;
-  bottom: calc(70px + max(0, env(safe-area-inset-bottom)));
-  right: max(1rem, env(safe-area-inset-right));
+  bottom: calc(70px + var(--safe-b));
+  right: max(1rem, var(--safe-r));
   z-index: 1001;
   display: flex;
   flex-direction: column;
@@ -990,9 +1025,9 @@ table tbody tr:hover {
 
 @media (max-width: 700px) {
   #toast-container {
-    right: max(0.5rem, env(safe-area-inset-right));
-    bottom: calc(80px + max(0, env(safe-area-inset-bottom)));
-    left: max(0.5rem, env(safe-area-inset-left));
+    right: max(0.5rem, var(--safe-r));
+    bottom: calc(80px + var(--safe-b));
+    left: max(0.5rem, var(--safe-l));
   }
 
   .toast {
@@ -1780,7 +1815,7 @@ table tbody tr:hover {
 .meter {
   height: 0.6rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--border);
   overflow: hidden;
   margin: 0.35rem 0 0.5rem;
 }
@@ -1789,12 +1824,12 @@ table tbody tr:hover {
   height: 100%;
   width: 0;
   border-radius: 999px;
-  background: var(--accent, #4c8dff);
+  background: var(--accent);
   transition: width 0.4s ease;
 }
 
-.meter-fill.low { background: #e0a33a; }
-.meter-fill.critical { background: #e05454; }
+.meter-fill.low { background: var(--warn); }
+.meter-fill.critical { background: var(--bad); }
 
 /* Device rows reuse the client list shell: name on the left, detail on the right. */
 .device-row {
@@ -1803,13 +1838,13 @@ table tbody tr:hover {
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.45rem 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--border);
   font-size: 0.9rem;
 }
 
 .device-row:last-child { border-bottom: none; }
-.device-row .device-when { color: var(--text-dim, #8c93a3); font-size: 0.8rem; }
-.device-row.warn .device-name { color: #e0a33a; }
+.device-row .device-when { color: var(--text-dim); font-size: 0.8rem; }
+.device-row.warn .device-name { color: var(--warn); }
 
 .log-view {
   max-height: 18rem;
@@ -1818,7 +1853,7 @@ table tbody tr:hover {
   padding: 0.6rem 0.75rem;
   border-radius: 0.5rem;
   background: rgba(0, 0, 0, 0.35);
-  color: var(--text-dim, #b6bcc9);
+  color: var(--text-dim);
   font-family: ui-monospace, "JetBrains Mono", monospace;
   font-size: 0.72rem;
   line-height: 1.45;
@@ -1849,7 +1884,7 @@ table tbody tr:hover {
   min-width: 12rem;
 }
 
-.touch-banner-text span { color: var(--text-dim, #a6adbd); font-size: 0.82rem; }
+.touch-banner-text span { color: var(--text-dim); font-size: 0.82rem; }
 
 @media (max-width: 700px) {
   .touch-banner { padding: 0.6rem 0.75rem; }
@@ -1877,7 +1912,7 @@ table tbody tr:hover {
   }
 }
 
-#pairing-settings-card.attention { border-color: #e0a33a; box-shadow: 0 0 0 1px #e0a33a inset; }
+#pairing-settings-card.attention { border-color: var(--warn); }
 
 .pair-banner { gap: 0.75rem; }
 .pin-input { width: 7rem; text-align: center; letter-spacing: 0.4em; font-variant-numeric: tabular-nums; }
@@ -1889,7 +1924,7 @@ table tbody tr:hover {
 
 /* A refusal that stays put: the reason is the whole point of the message. */
 .note-line.rejected {
-  color: #ff6b6b;
+  color: var(--bad);
 }
 
 /* Second device: status reads as status (no hover, no pointer), only the switch,

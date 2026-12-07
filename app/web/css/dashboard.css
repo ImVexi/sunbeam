@@ -6,8 +6,8 @@
  */
 
 .dash {
-  --dash-gap: 16px;
-  --dash-radius: 12px;
+  --dash-gap: var(--space-4);
+  --dash-radius: var(--r-md);
   --dash-node-w: 184px;
   --dash-node-h: 60px;
   display: flex;
