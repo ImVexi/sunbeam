@@ -106,7 +106,7 @@ def test_drag_moves_a_virtual_display_and_reports_success(browser, panel):
                             steps=8)
             # The snap ghost and its label appear while the pointer is down.
             assert page.locator("#dash-snap .dash-snap-ghost").count() >= 1
-            assert "left of the panel" in page.locator("#dash-snap").text_content()
+            assert "left of the laptop screen" in page.locator("#dash-snap").text_content()
             page.mouse.up()
 
             page.locator("#dash-notice").wait_for(state="visible", timeout=5000)

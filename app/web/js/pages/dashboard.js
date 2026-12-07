@@ -959,7 +959,7 @@
         layer.appendChild(svgEl('text', {
           x: rect.x + rect.width / 2, y: rect.y - 8,
           class: 'dash-snap-label', 'text-anchor': 'middle',
-        }, 'Drop: ' + side + ' of the panel'));
+        }, 'Drop ' + side + ' of the laptop screen'));
       }
     },
 
