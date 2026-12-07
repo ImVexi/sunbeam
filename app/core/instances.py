@@ -183,12 +183,13 @@ def render_conf(slot: int, main_conf: Dict[str, str], *, hostname: str, runtime_
     for key in INHERIT_KEYS:
         if key in main_conf and main_conf[key] != "":
             lines.append(f"{key} = {main_conf[key]}")
-    # The unit's ExecStartPre creates this slot's output and ExecStopPost removes it, so the
-    # prep command only (re)sizes it to the client (vdisplay start is idempotent). It must NOT
-    # undo-remove the output: Sunshine runs "undo" when a client disconnects, and deleting the
-    # display under a running instance makes it exit on failure.
+    # The output exists only while a client streams: prep creates it (sized to the client),
+    # undo removes it on disconnect, so no window can be stranded on an invisible screen.
+    # Safe for a running instance because the Sunbeam Sunshine fork only enforces
+    # sunbeam_strict_output past its startup encoder probe; the unit's ExecStopPost still
+    # removes the output if the instance dies mid-session.
     prep = [{"do": f"{vdisplay} start --name {name} --position {position}",
-             "undo": "", "elevated": False}]
+             "undo": f"{vdisplay} stop --name {name}", "elevated": False}]
     lines.append("global_prep_cmd = " + json.dumps(prep, separators=(",", ":")))
     return "\n".join(lines) + "\n"
 

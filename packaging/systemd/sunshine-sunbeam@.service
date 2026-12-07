@@ -13,10 +13,11 @@ Environment=WAYLAND_DISPLAY=wayland-1
 # Pairing state, portal token and display_device.state live under appdata/sunshine/ here,
 # separate from the main instance's ~/.config/sunshine.
 Environment=CONFIGURATION_DIRECTORY=%h/.config/sunshine-sunbeam/%i/appdata
-# Sunshine probes encoders before its prep command runs, and with strict output capture it
-# refuses to start unless the named output already exists. So the output is created here,
-# before ExecStart; the prep command still resizes it per client.
-ExecStartPre=-%h/.local/bin/vdisplay start --name Sunbeam-%i
+# No output is created here: the instance is output-less while idle. Its prep command
+# creates the output when a client connects and its undo command removes it on disconnect.
+# The Sunbeam Sunshine fork skips the strict-output check during the startup encoder probe,
+# so Sunshine starts fine without the output. Clear any leftover from a previous run.
+ExecStartPre=-%h/.local/bin/vdisplay stop --name Sunbeam-%i
 ExecStart=@SUNSHINE_BIN@ %h/.config/sunshine-sunbeam/%i/sunshine.conf
 # Crash or kill: remove this instance's virtual output (and only this one).
 ExecStopPost=-%h/.local/bin/vdisplay stop --name Sunbeam-%i

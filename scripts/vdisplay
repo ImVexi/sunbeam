@@ -154,7 +154,7 @@ client_present() {
     # (whatever its name).
     local stations=0 iface n carrier dev
     if command -v iw >/dev/null 2>&1; then
-        for iface in $(iw dev 2>/dev/null | awk '$1==="Interface"{print $2}'); do
+        for iface in $(iw dev 2>/dev/null | awk '$1=="Interface"{print $2}'); do
             # Only an access point can have stations. Counting `iw station dump` on the
             # uplink interface was harmless but meaningless; worse, any phone that joined
             # the hotspot looked like the Sunshine client.

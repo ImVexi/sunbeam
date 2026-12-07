@@ -345,13 +345,14 @@ def test_password_hash_matches_what_sunshine_wrote_itself():
     assert I.sunshine_password_hash(pw, "SALT1234SALT1234") != d.hex().upper()
 
 
-def test_slot_prep_never_removes_the_output_when_a_client_disconnects(tmp_path):
+def test_slot_undo_removes_only_its_own_output_when_a_client_disconnects(tmp_path):
     mgr, _ = make(tmp_path, creds_dir=str(tmp_path / "cfg"))
     mgr.add(slot=1)
     conf = mgr.conf_path(1).read_text()
     import json as _json
     row = _json.loads(conf.split("global_prep_cmd = ", 1)[1].split("\n", 1)[0])
-    assert row[0]["undo"] == "" and "start --name Sunbeam-1" in row[0]["do"]
+    assert "start --name Sunbeam-1" in row[0]["do"]
+    assert row[0]["undo"].endswith("vdisplay stop --name Sunbeam-1")
 
 
 def test_find_overlaps_and_detached_ignore_outputs_with_no_mode():
