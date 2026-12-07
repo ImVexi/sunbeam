@@ -10,6 +10,20 @@ the host-side work Sunshine leaves to the system: creating and removing the virt
 output, choosing the network path, bringing up the access point, switching the
 internal panel off in solo mode, and putting the desktop back when the client leaves.
 
+## Screenshots
+
+The web control panel on an iPad in landscape, Glass theme, with a live host.
+
+| Live | Display |
+| --- | --- |
+| ![Live: topology map, stream controls and live path](docs/screenshots/panel-live.png) | ![Display: screens, touch and session](docs/screenshots/panel-display.png) |
+| **Network** | **Devices** |
+| ![Network: connection, hotspot, uplink and speed test](docs/screenshots/panel-network.png) | ![Devices: iPad, pairing and input](docs/screenshots/panel-devices.png) |
+
+![More: streaming, telemetry, updates and credentials](docs/screenshots/panel-more.png)
+
+More views in every theme are in [docs/screenshots](docs/screenshots/).
+
 ## Requirements
 
 - KDE Plasma 6 on Wayland. Display switching needs Wayland; X11 does not work.
