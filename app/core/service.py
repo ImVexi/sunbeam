@@ -497,7 +497,8 @@ class AppService:
             return
         from app.core.instances import find_detached, find_overlaps
         outputs = (self.displays_state() or {}).get("outputs") or []
-        if not find_overlaps(outputs) and not find_detached(outputs):
+        overlap, detached = find_overlaps(outputs), find_detached(outputs)
+        if not overlap and not detached:
             return
         if now - self.__dict__.get("_guard_fixed_at", 0.0) < 12.0:
             return
@@ -506,7 +507,8 @@ class AppService:
         result = mgr.set_layout(positions, apply=True)
         self.display_probe().invalidate()
         self._audit_pairing({"event": "layout.guard", "at": int(now),
-                             "applied": result.get("applied"), "reason": result.get("reason", "")})
+                             "applied": result.get("applied"), "reason": result.get("reason", ""),
+                             "overlap": overlap, "detached": detached})
 
     def _slot_pairing_rows(self) -> list:
         mgr = self.instance_manager()

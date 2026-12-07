@@ -96,9 +96,12 @@ def find_overlaps(outputs) -> List[Tuple[str, str]]:
         if not o.get("enabled", True) or not o.get("connected", True):
             continue
         try:
-            boxes.append((str(o["name"]), int(o["x"]), int(o["y"]), int(o["width"]), int(o["height"])))
+            box = (str(o["name"]), int(o["x"]), int(o["y"]), int(o["width"]), int(o["height"]))
         except (KeyError, TypeError, ValueError):
             continue
+        if box[3] <= 0 or box[4] <= 0:      # a placeholder row for an output with no mode
+            continue
+        boxes.append(box)
     bad = []
     for i, a in enumerate(boxes):
         for b in boxes[i + 1:]:
@@ -115,9 +118,12 @@ def find_detached(outputs) -> List[str]:
         if not o.get("enabled", True) or not o.get("connected", True):
             continue
         try:
-            boxes.append((str(o["name"]), int(o["x"]), int(o["y"]), int(o["width"]), int(o["height"])))
+            box = (str(o["name"]), int(o["x"]), int(o["y"]), int(o["width"]), int(o["height"]))
         except (KeyError, TypeError, ValueError):
             continue
+        if box[3] <= 0 or box[4] <= 0:      # a placeholder row for an output with no mode
+            continue
+        boxes.append(box)
     lone = []
     if len(boxes) < 2:
         return lone

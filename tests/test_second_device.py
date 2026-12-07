@@ -351,3 +351,9 @@ def test_slot_prep_never_removes_the_output_when_a_client_disconnects(tmp_path):
     import json as _json
     row = _json.loads(conf.split("global_prep_cmd = ", 1)[1].split("\n", 1)[0])
     assert row[0]["undo"] == "" and "start --name Sunbeam-1" in row[0]["do"]
+
+
+def test_find_overlaps_and_detached_ignore_outputs_with_no_mode():
+    rows = [{"name": "eDP-1", "x": 0, "y": 0, "width": 1536, "height": 960, "enabled": True},
+            {"name": "HDMI-A-1", "x": 0, "y": 0, "width": 0, "height": 0, "enabled": True}]
+    assert I.find_overlaps(rows) == [] and I.find_detached(rows) == []
