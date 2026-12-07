@@ -751,16 +751,66 @@ select {
 }
 
 .status-item .label {
-  font-size: var(--fs-base);
+  font-size: var(--fs-sm);
   color: var(--text-dim);
-  font-weight: 500;
 }
 
 .status-item .value {
-  font-size: 1rem;
-  font-weight: 600;
+  font-weight: var(--fw-medium);
   color: var(--text);
-  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* Overview: the one thing people open this page for, then the metadata they look at
+   once. Deliberately unequal: 44px of state, 13px of build strings. */
+.overview-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0 var(--space-5);
+}
+
+.overview-label {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+.overview-value {
+  margin: 0;
+  font-size: var(--fs-stat);
+  line-height: 1.05;
+  font-weight: var(--fw-strong);
+  letter-spacing: -0.02em;
+}
+
+.overview-where {
+  margin: var(--space-1) 0 0;
+  font-size: var(--fs-base);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-3) var(--space-5);
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.meta-list dt {
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+.meta-list dd {
+  margin: 0;
+  font-size: var(--fs-base);
+  overflow-wrap: anywhere;
 }
 
 /* Pin Display */
@@ -860,22 +910,21 @@ table tbody tr:hover {
 .badge {
   display: inline-block;
   padding: 0.25rem 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: var(--fs-sm);
-  font-weight: 600;
-  background-color: var(--surface-alt);
-  color: var(--text);
+  font-weight: var(--fw-medium);
+  background: none;
+  border-left: 2px solid var(--border-strong);
+  padding: 0.125rem 0 0.125rem 0.5rem;
+  color: var(--text-dim);
   margin-left: 0.5rem;
 }
 
-.badge-safe {
-  background-color: rgba(76, 175, 80, 0.2);
-  color: var(--good);
-}
-
+.badge-safe,
 .badge-reserved {
-  background-color: rgba(244, 67, 54, 0.2);
-  color: var(--bad);
+  background: none;
+  border-radius: var(--r-sm);
+  padding: 0.125rem 0 0.125rem 0.5rem;
 }
 
 /* Toggles */
@@ -1385,31 +1434,37 @@ input[type="checkbox"][role="switch"]:disabled {
 
 .state-badge {
   display: inline-block;
-  padding: 0.25rem 0.75rem;
-  border-radius: 999px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
+.state-badge {
+  background: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  padding: 0.0625rem 0.5rem;
+  font-weight: var(--fw-medium);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
 .state-badge.state-in-use {
-  background-color: rgba(76, 175, 80, 0.2);
+  border-color: var(--good);
   color: var(--good);
 }
 
 .state-badge.state-connected {
-  background-color: rgba(77, 166, 255, 0.2);
+  border-color: var(--accent);
   color: var(--accent);
 }
 
 .state-badge.state-idle {
-  background-color: rgba(255, 152, 0, 0.2);
+  border-color: var(--warn);
   color: var(--warn);
 }
 
 .state-badge.state-unavailable {
-  background-color: rgba(244, 67, 54, 0.2);
+  border-color: var(--bad);
   color: var(--bad);
 }
 

@@ -317,37 +317,50 @@
       const stream = state.stream || {};
       const session = stream.session || {};
       const streaming = stream.active === true;
-      const parts = [];
-      parts.push(clientCount === 1 ? '1 client' : clientCount + ' clients');
-      parts.push(linkCount === 1 ? '1 link' : linkCount + ' links');
+      const chip = (value, label, tone) => {
+        const span = document.createElement('span');
+        span.className = 'dash-chip' + (tone ? ' is-' + tone : '');
+        if (value !== '') {
+          const strong = document.createElement('b');
+          strong.textContent = value;
+          span.appendChild(strong);
+        }
+        span.appendChild(document.createTextNode(label + ' '));
+        return span;
+      };
+      clear(el);
+      el.appendChild(chip(String(clientCount), clientCount === 1 ? ' client' : ' clients'));
+      el.appendChild(chip(String(linkCount), linkCount === 1 ? ' link' : ' links'));
       if (scene.available) {
         const enabled = scene.outputs.filter(row => row.enabled).length;
-        parts.push(enabled + (enabled === 1 ? ' display' : ' displays'));
+        el.appendChild(chip(String(enabled), enabled === 1 ? ' display' : ' displays'));
       }
       if (streaming) {
-        const detail = [session.codec, session.width && session.height
-          ? session.width + '×' + session.height : '', session.fps ? session.fps + ' fps' : '']
-          .filter(Boolean).join(' · ');
-        parts.push('streaming' + (detail ? ' (' + detail + ')' : ''));
+        el.appendChild(chip('', 'Streaming', 'live'));
+        if (session.fps) el.appendChild(chip(String(session.fps), ' fps'));
+        if (session.width && session.height) el.appendChild(chip('', session.width + '×' + session.height));
+        if (session.codec) el.appendChild(chip('', session.codec));
       } else if (stream.active === false) {
-        parts.push('no stream');
+        el.appendChild(chip('', 'Not streaming'));
       } else {
-        parts.push('stream state not reported');
+        el.appendChild(chip('', 'Stream state unknown'));
       }
-      el.textContent = parts.join(' · ') + '. Updated ' + clock(Date.now()) + '.';
+      el.title = 'Updated ' + clock(Date.now());
 
       const summary = document.getElementById('dash-displays-summary');
       if (summary) {
         if (!scene.available) {
           summary.textContent = scene.reason || 'The compositor did not report any outputs.';
+          summary.title = '';
         } else {
           const states = scene.outputs.map(row => {
             const status = displayState(row);
             return row.name + ' ' + status.label +
               (status.detail && status.label === 'streaming' ? ' for ' + status.detail : '');
           });
-          summary.textContent = states.join(' · ') +
-            (scene.source ? ' · from ' + scene.source : '');
+          summary.textContent = states.join('. ') + '.';
+          // The data source is debugging detail, not content: tooltip only.
+          summary.title = scene.source ? 'Read from ' + scene.source : '';
         }
       }
 
@@ -356,16 +369,15 @@
         const panel = scene.outputs.find(row => row.kind === 'panel');
         const virtuals = scene.outputs.filter(row => row.kind === 'virtual');
         if (!scene.available) {
-          note.textContent = 'Layout editing is unavailable: ' + (scene.reason || 'no outputs reported.');
+          note.textContent = 'Can\u2019t arrange: ' + (scene.reason || 'no outputs reported.');
         } else if (!panel) {
-          note.textContent = 'Layout editing needs a laptop panel.';
+          note.textContent = 'Arranging needs a laptop panel.';
         } else if (!panel.enabled) {
-          note.textContent = 'Layout editing is disabled: the laptop panel is off in this display mode.';
+          note.textContent = 'Can\u2019t arrange: the laptop panel is off in this display mode.';
         } else if (!virtuals.some(row => row.enabled)) {
-          note.textContent = 'No virtual display is running, so there is nothing to arrange.';
+          note.textContent = 'No virtual display running.';
         } else {
-          note.textContent = 'Drag a virtual display to a side of the panel, or focus it and '
-            + 'press the arrow keys.';
+          note.textContent = 'Drag a virtual display beside the panel, or use the arrow keys.';
         }
       }
     },
@@ -1081,37 +1093,51 @@
         if (session.client) bits.push('<strong>' + this.escapeHtml(session.client) + '</strong>');
         if (activeEdge) bits.push(this.escapeHtml(activeEdge.iface));
         if (streamRow) bits.push(this.escapeHtml(streamRow.name));
-        path.innerHTML = bits.length ? bits.join(' → ') : 'Stream active; client and path not reported.';
+        path.innerHTML = bits.length ? bits.join(' → ') : 'Streaming. Client and path unknown.';
       } else if (stream.active === false) {
         path.textContent = 'No stream right now.';
       } else {
-        path.textContent = 'Stream state not reported.';
+        path.textContent = 'Stream state unknown.';
       }
       body.appendChild(path);
 
+      const unknown = '—';
+      const rx = activeEdge && activeEdge.throughputMeasured ? D.formatBps(activeEdge.rx_bps) : '';
+      const tx = activeEdge && activeEdge.throughputMeasured ? D.formatBps(activeEdge.tx_bps) : '';
+      // [label, value, is a headline number]. Headline numbers are the ones read at a glance.
       const facts = [
-        ['Codec', session.codec || 'not reported'],
-        ['Mode', session.width && session.height
-          ? session.width + '×' + session.height : 'not reported'],
-        ['Frame rate', session.fps ? session.fps + ' fps' : 'not reported'],
+        ['Frame rate', session.fps ? session.fps + ' fps' : unknown, true],
         ['Latency', conn && conn.latency_ms !== null && conn.latency_ms !== undefined
-          ? conn.latency_ms + ' ms' : 'not measured'],
-        ['Throughput', activeEdge && activeEdge.throughputMeasured
-          ? D.formatBps(activeEdge.rx_bps) + ' in · ' + D.formatBps(activeEdge.tx_bps) + ' out'
-          : 'not measured'],
+          ? conn.latency_ms + ' ms' : unknown, true],
+        ['Receiving', rx || unknown, true],
+        ['Sending', tx || unknown, true],
+        ['Codec', session.codec || unknown, false],
+        ['Mode', session.width && session.height
+          ? session.width + '×' + session.height : unknown, false],
         ['Session', session.started_at
           ? duration((Date.now() / 1000) - session.started_at) || 'just started'
-          : 'not reported'],
+          : unknown, false],
       ];
       const dl = document.createElement('dl');
       dl.className = 'dash-session-facts';
-      facts.forEach(([label, value]) => {
+      facts.forEach(([label, value, headline]) => {
         const wrap = document.createElement('div');
-        wrap.className = 'dash-session-fact';
+        wrap.className = 'dash-session-fact' + (headline ? ' is-headline' : '');
         const dt = document.createElement('dt');
         dt.textContent = label;
         const dd = document.createElement('dd');
-        dd.textContent = value;
+        const match = headline ? /^([\d.,]+)\s*(.*)$/.exec(value) : null;
+        if (match) {
+          dd.textContent = match[1];
+          if (match[2]) {
+            const unit = document.createElement('span');
+            unit.className = 'dash-unit';
+            unit.textContent = ' ' + match[2];
+            dd.appendChild(unit);
+          }
+        } else {
+          dd.textContent = value;
+        }
         wrap.appendChild(dt);
         wrap.appendChild(dd);
         dl.appendChild(wrap);
@@ -1122,9 +1148,11 @@
       up.style.marginTop = '10px';
       const active = uplinks.active;
       const internet = (state.network || {}).internet || {};
-      up.textContent = 'Uplink: ' + (active || 'not reported') +
-        (uplinks.passthrough_enabled === true ? ' · internet passthrough on' : '') +
-        (internet.online === false ? ' · internet offline' : '');
+      up.textContent = [
+        'Uplink: ' + (active || 'unknown') + '.',
+        uplinks.passthrough_enabled === true ? 'Passthrough is on.' : '',
+        internet.online === false ? 'Internet is offline.' : '',
+      ].filter(Boolean).join(' ');
       body.appendChild(up);
     },
 
@@ -1405,7 +1433,7 @@
       if (!this.dashTimeline.length) {
         const empty = document.createElement('li');
         empty.className = 'dash-timeline-empty';
-        empty.textContent = 'Watching the snapshot for changes…';
+        empty.textContent = 'No changes yet.';
         list.appendChild(empty);
         return;
       }
@@ -1436,14 +1464,14 @@
       if (!findings) {
         const note = document.createElement('p');
         note.className = 'dash-muted';
-        note.textContent = 'Diagnosis is not enabled in this snapshot.';
+        note.textContent = 'Diagnosis is off.';
         box.appendChild(note);
         return;
       }
       if (!findings.length) {
         const note = document.createElement('p');
         note.className = 'dash-muted';
-        note.textContent = 'No findings for the newest telemetry sample.';
+        note.textContent = 'Nothing wrong.';
         box.appendChild(note);
         return;
       }
@@ -1543,15 +1571,16 @@
       if (note) {
         if (!enabled) {
           note.textContent = this.dashPreviewError
-            || 'Off. Turn on Screen preview to see a private 1 fps thumbnail.';
+            || 'Off.';
+          note.title = 'Screen preview shows a private 1 fps thumbnail.';
         } else if (!this.dashPreviewWanted) {
-          note.textContent = 'Off. Nothing is captured until you turn this on.';
+          note.textContent = 'Off. Nothing is captured until you turn it on.';
         } else if (this.dashPreviewError) {
           note.textContent = this.dashPreviewError;
         } else {
-          note.textContent = 'One frame per second, at most 320 px wide, drawn inside the '
-            + 'output rectangle. Only a paired session on the host or its cable/hotspot '
-            + 'link can request it.';
+          note.textContent = 'Live, one frame per second.';
+          note.title = 'At most 320 px wide. Only a paired session on the host or its '
+            + 'cable/hotspot link can request it.';
         }
       }
       if (active) this.startDashboardPreview();
@@ -1693,26 +1722,26 @@
       if (displayRow) {
         if (displayRow.kind === 'virtual') {
           const heading = document.createElement('h4');
-          heading.textContent = 'Arrange in KWin';
+          heading.textContent = 'Arrange';
           body.appendChild(heading);
           const note = document.createElement('p');
           note.className = 'dash-action-note';
-          note.textContent = 'Applies immediately with kscreen-doctor; the panel moves '
-            + 'instead of any output going negative.';
+          note.textContent = 'Applies immediately.';
+          note.title = 'Runs kscreen-doctor; the panel moves so no output goes negative.';
           body.appendChild(note);
           const actions = this.arrangeActions(displayRow, scene);
           if (actions) body.appendChild(actions);
         } else {
           const note = document.createElement('p');
           note.className = 'dash-action-note';
-          note.textContent = 'The laptop panel is the coordinate origin; it is not moved.';
+          note.textContent = 'The laptop panel stays put; other displays move around it.';
           body.appendChild(note);
         }
       } else if (node && node.display && scene) {
         const row = scene.outputs.find(item => item.name === node.display);
         if (row && row.kind === 'virtual') {
           const heading = document.createElement('h4');
-          heading.textContent = 'Move the display this client uses';
+          heading.textContent = 'Move this client\u2019s display';
           body.appendChild(heading);
           const actions = this.arrangeActions(row, scene);
           if (actions) body.appendChild(actions);
@@ -1764,7 +1793,8 @@
       const wrap = document.createElement('div');
       wrap.className = 'dash-spark';
       const heading = document.createElement('p');
-      heading.textContent = label + ' · last ' + (values ? values.length : 0) + ' samples';
+      heading.textContent = label;
+      heading.title = 'Last ' + (values ? values.length : 0) + ' samples';
       wrap.appendChild(heading);
       const svg = document.createElementNS(SVG_NS, 'svg');
       svg.setAttribute('viewBox', '0 0 160 36');
@@ -1776,7 +1806,7 @@
         none.setAttribute('x', '0');
         none.setAttribute('y', '20');
         none.setAttribute('class', 'dash-spark-empty');
-        none.textContent = 'not enough samples yet';
+        none.textContent = 'Not enough samples yet';
         svg.appendChild(none);
       } else {
         const line = document.createElementNS(SVG_NS, 'path');

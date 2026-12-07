@@ -45,6 +45,41 @@
 .dash-arrange-note,
 .dash-table-head p { overflow-wrap: anywhere; }
 
+/* Snapshot summary: one chip per fact instead of a run-on sentence joined with dots.
+   The chips are read-only text, so they carry no control affordance. */
+.dash-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-2) 0 0;
+  font-size: var(--fs-base);
+  color: var(--text-dim);
+}
+
+.dash-chip b {
+  font-size: 1.25rem;
+  font-weight: var(--fw-strong);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  margin-right: 0.25em;
+}
+
+.dash-chip.is-live {
+  color: var(--good);
+}
+
+.dash-chip.is-live::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 0.4em;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+}
+
 .dash-sub {
   margin: 0;
   color: var(--text-dim);
@@ -608,10 +643,27 @@
   font-size: var(--fs-base);
 }
 
+/* The four numbers people look at are set at reading distance; the rest stay small. */
+.dash-session-fact.is-headline dd {
+  font-size: 1.5rem;
+  line-height: 1.15;
+  font-weight: var(--fw-strong);
+}
+
+.dash-session-fact.is-headline {
+  grid-column: span 1;
+}
+
+.dash-session-fact.is-headline dd .dash-unit {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+  color: var(--text-dim);
+}
+
 .dash-session-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-3) var(--space-4);
   margin: 0;
 }
 
@@ -628,9 +680,10 @@
 }
 
 .dash-session-fact dd {
-  margin: 2px 0 0;
-  font-size: var(--fs-sm);
-  font-weight: 600;
+  margin: 0;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-strong);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
