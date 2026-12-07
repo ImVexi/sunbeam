@@ -35,6 +35,9 @@
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
   --gutter: var(--space-4);
+  --sidebar-w: 232px;
+  /* Small-screen header: 44px control plus its padding, grown by the top inset. */
+  --header-h: calc(max(0.75rem, var(--safe-t)) + 44px + 0.75rem);
   /* Light theme defaults */
   --radius: 8px;
   --bg: #ffffff;
@@ -188,10 +191,10 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 }
 
 .app-header h1 {
-  font-size: 1.125rem;
+  font-size: var(--fs-md);
   flex: 1;
   min-width: 0;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .nav-toggle {
@@ -270,11 +273,11 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 0.75rem;
-  padding: 0.6rem 1rem;
+  gap: var(--space-3);
+  padding: var(--space-3) max(var(--space-4), var(--safe-r)) var(--space-3) max(var(--space-4), var(--safe-l));
   background-color: var(--bad);
   color: var(--bad-text);
-  font-weight: 600;
+  font-weight: var(--fw-strong);
   text-align: center;
 }
 
@@ -292,8 +295,10 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   position: fixed;
   left: 0;
   top: 0;
-  width: 232px;
+  width: calc(var(--sidebar-w) + var(--safe-l));
   height: 100vh;
+  height: 100dvh;
+  padding-left: var(--safe-l);
   background-color: var(--surface);
   border-right: 1px solid var(--border);
   overflow-y: auto;
@@ -349,7 +354,8 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   flex: 1;
   display: flex;
   flex-direction: column;
-  margin-left: 232px;
+  margin-left: calc(var(--sidebar-w) + var(--safe-l));
+  min-width: 0;
   overflow: hidden;
 }
 
@@ -394,9 +400,11 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   .sidebar {
     position: fixed;
     left: 0;
-    top: 56px;
+    top: var(--header-h);
     width: 100%;
-    height: calc(100vh - 56px);
+    height: calc(100vh - var(--header-h));
+    height: calc(100dvh - var(--header-h));
+    padding-left: 0;
     border-right: none;
     border-bottom: 1px solid var(--border);
     transform: translateX(-100%);
@@ -408,6 +416,12 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
     transform: translateX(0);
   }
 
+  .sidebar-scroll {
+    padding-left: var(--safe-l);
+    padding-right: var(--safe-r);
+    padding-bottom: calc(var(--space-4) + var(--safe-b));
+  }
+
   .app-header {
     display: flex;
   }
@@ -416,9 +430,36 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
     display: flex;
   }
 
+  /* The header already pushes the page down; no second offset. */
   .main {
     margin-left: 0;
-    margin-top: 56px;
+  }
+}
+
+/* Wide layout: the sidebar owns the left edge, and the only header content left is the
+   connection state, which must stay visible. The page's own h2 carries the title. */
+@media (min-width: 901px) {
+  .app-header {
+    display: flex;
+    justify-content: flex-end;
+    min-height: 0;
+    margin-left: calc(var(--sidebar-w) + var(--safe-l));
+    padding: max(var(--space-2), var(--safe-t)) max(var(--space-4), var(--safe-r)) 0 var(--space-4);
+    background: none;
+    border: 0;
+  }
+
+  .app-header h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .page-content {
+    padding-top: var(--space-4);
   }
 }
 

@@ -38,6 +38,13 @@
   flex-wrap: wrap;
 }
 
+.dash-head > div,
+.dash-stage-head > div { min-width: 0; }
+
+.dash-sub,
+.dash-arrange-note,
+.dash-table-head p { overflow-wrap: anywhere; }
+
 .dash-sub {
   margin: 0;
   color: var(--text-dim);
@@ -988,7 +995,8 @@
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(460px, 100%);
+  width: min(calc(460px + var(--safe-r)), 100%);
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) 0;
   background: var(--surface);
   border-left: 1px solid var(--border-strong);
   z-index: 901;
