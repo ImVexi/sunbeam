@@ -129,3 +129,26 @@ async def test_explicit_all_does_not_start_the_link_watcher(tmp_path):
         assert server._bind_task is None
     finally:
         await server.stop()
+
+
+def test_every_registered_command_is_published_to_interfaces():
+    """The HTTP layer rejects anything missing from describe_commands, so a handler that
+    is registered but not described is unreachable. That is how drag-to-arrange died:
+    the browser sent displays.layout.set and the server answered "unknown command"."""
+    import inspect
+    import re
+
+    from app.core.service import AppService
+
+    source = inspect.getsource(AppService.__init__)
+    registered = set(re.findall(r'^\s+"([a-z][\w.]+)":\s*self\._', source, re.MULTILINE))
+    described = {c["name"] for c in AppService.describe_commands(AppService.__new__(AppService))}
+    # These are driven by the desktop app in-process, or are deliberately host-only
+    # (importing a config from a paired browser is not a remote operation). Everything
+    # else must be reachable from the panel, or the button that sends it just errors.
+    host_only = {
+        "audio.rnnoise", "config.export", "config.import", "display.end_session",
+        "history.list", "power.preset", "uplink.set_connection",
+    }
+    missing = sorted(registered - described - host_only)
+    assert not missing, f"registered but never published: {missing}"

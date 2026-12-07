@@ -2460,6 +2460,7 @@ class AppService:
             {"name": "instances.remove", "disruptive": True},
             {"name": "instances.layout.set", "disruptive": True},
             {"name": "layout.set", "disruptive": True},
+            {"name": "displays.layout.set", "disruptive": True},
         ]
 
     # -- execution -----------------------------------------------------------
