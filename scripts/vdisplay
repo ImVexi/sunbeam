@@ -460,7 +460,17 @@ kde_profile_on() {
     # which is how the pre-solo look was lost and a stream left the desktop in the solo
     # theme for good. `_pre-solo` is only ever written here, immediately before the
     # solo look goes on, so it is always the way back.
-    kde-profile save _pre-solo >/dev/null 2>&1 || vd_log "kde_profile_on: snapshot failed"
+    # Never snapshot the solo look itself. If the marker was lost while the solo look was
+    # still on screen (a teardown that skipped kde_profile_off), saving now would make the
+    # touch theme the "way back" and the desktop would never return to normal.
+    local live_now solo_now
+    solo_now="$(sed -n "s/^COLOR='\(.*\)'$/\1/p" "$HOME/.local/share/kde-profiles/$name/meta" 2>/dev/null)"
+    live_now="$(kreadconfig6 --file "$HOME/.config/kdeglobals" --group General --key ColorScheme 2>/dev/null || true)"
+    if [ -n "$solo_now" ] && [ "$live_now" = "$solo_now" ]; then
+        vd_log "kde_profile_on: solo look already live; keeping the existing restore point"
+    else
+        kde-profile save _pre-solo >/dev/null 2>&1 || vd_log "kde_profile_on: snapshot failed"
+    fi
     if kde-profile load "$name" >/dev/null 2>&1; then
         # iPadOS owns the bottom edge for the swipe-home gesture, so a bar down there
         # cannot be used. Force every panel to the top rather than trusting the saved
@@ -499,8 +509,15 @@ kde_profile_off() {
         return 0
     fi
     rm -f "$marker"
-    local back="_pre-solo"
+    local back="_pre-solo" back_color
     [ -d "$HOME/.local/share/kde-profiles/_pre-solo" ] || back="_last"
+    # A restore point that is itself the solo look is no way back: use the saved
+    # everyday desktop instead.
+    back_color="$(sed -n "s/^COLOR='\(.*\)'$/\1/p" "$HOME/.local/share/kde-profiles/$back/meta" 2>/dev/null)"
+    if [ -n "$solo_color" ] && [ "$back_color" = "$solo_color" ] \
+       && [ -d "$HOME/.local/share/kde-profiles/$(conf_or kde_profile_normal default)" ]; then
+        back="$(conf_or kde_profile_normal default)"
+    fi
     if kde-profile load "$back" >/dev/null 2>&1; then
         vd_log "kde_profile_off: restored $back"
     else
@@ -766,6 +783,18 @@ reconcile() {
         if [ ! -f "$HOME/.config/sunshine/vd-panel.state" ] \
            && [ ! -f "$HOME/.config/sunshine/kde-profile-active" ] \
            && [ ! -f "$HOME/.config/sunshine/vd-guard-hold" ]; then
+            # Marker lost but the touch look still on screen with nothing streaming:
+            # put the everyday desktop back instead of leaving the touch theme for good.
+            solo_name="$(conf_or kde_profile '')"
+            if [ -n "$solo_name" ] && command -v kde-profile >/dev/null; then
+                solo_c="$(sed -n "s/^COLOR='\(.*\)'$/\1/p" "$HOME/.local/share/kde-profiles/$solo_name/meta" 2>/dev/null)"
+                live_c="$(kreadconfig6 --file "$HOME/.config/kdeglobals" --group General --key ColorScheme 2>/dev/null || true)"
+                if [ -n "$solo_c" ] && [ "$live_c" = "$solo_c" ]; then
+                    printf '%s\n' "$solo_name" > "$HOME/.config/sunshine/kde-profile-active"
+                    kde_profile_off
+                    vd_log "reconcile: touch look was left on with no stream; restored the desktop look"
+                fi
+            fi
             exit 0
         fi
         # No output, but a killed stream can still leave the panel dark and the solo
