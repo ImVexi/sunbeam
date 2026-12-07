@@ -1394,6 +1394,20 @@ case "$cmd" in
     stop)
         # Called from Sunshine's undo command, and from the guard when undo never ran.
         # Lock so a prep in flight cannot be torn down mid-handshake.
+        # Sunshine waits on its undo command inside session shutdown and aborts itself
+        # (core dump) if that takes 10 s; it then kills this script with it, leaving the
+        # virtual output up and the panel secondary until the guard notices. Run the
+        # teardown outside Sunshine's process tree and return to Sunshine at once.
+        if [ -z "${VD_DETACHED:-}" ] && ps -o cmd= -p "$PPID" 2>/dev/null | grep -q sunshine \
+           && command -v systemd-run >/dev/null; then
+            if systemd-run --user --collect --quiet --unit="vdisplay-stop-$(date +%s%N)" \
+                 --setenv=VD_DETACHED=1 --setenv=VD_FORCE_TEARDOWN=1 \
+                 "$(readlink -f "$0")" stop >/dev/null 2>&1; then
+                vd_log "stop: handed to a detached unit (Sunshine undo returns immediately)"
+                exit 0
+            fi
+            vd_log "stop: detach failed, tearing down inline"
+        fi
         take_lock 20 || vd_log "stop: lock timeout, proceeding"
         teardown "stop"
         ;;
