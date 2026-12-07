@@ -19,9 +19,11 @@ def test_moving_a_display_across_the_panel_parks_it_first():
 
     result = displays.apply_layout(state, {"Virtual-Monitor": "left"}, runner=runner)
     assert result["applied"] is True
-    assert len(calls) == 2, calls
+    # Three calls: park, panel, then the display. KWin drops a panel+display pair.
+    assert len(calls) == 3, calls
     assert any("position.2885,0" in arg for arg in calls[0])
-    assert "output.eDP-1.position.1349,0" in calls[1]
+    assert calls[1] == ["kscreen-doctor", "output.eDP-1.position.1349,0"]
+    assert calls[2] == ["kscreen-doctor", "output.Virtual-Monitor.position.0,0"]
 
 
 def test_a_move_that_does_not_collide_is_a_single_call():

@@ -436,7 +436,21 @@ def apply_layout(state: Mapping, positions: Mapping[str, str], *,
         parking = _parking_args(parked, panel_placement, outputs)
         if parking:
             run(["kscreen-doctor", *parking])
-    rc, output = run(argv)
+    # KWin applies at most one reposition per output per call in practice: asking it to
+    # move the panel and a virtual display together drops the panel move, so a "left"
+    # request landed with both screens still to the right. Give each output its own call,
+    # with a beat between them, and read the result back.
+    steps = []
+    if translated:
+        steps.append(["kscreen-doctor", panel_placement.kscreen_arg()])
+    steps.append(["kscreen-doctor", *[p.kscreen_arg() for p in placements]])
+    rc, output = 0, ""
+    for index, step in enumerate(steps):
+        rc, output = run(step)
+        if rc != 0:
+            break
+        if index + 1 < len(steps):
+            time.sleep(0.35)
     if rc != 0:
         return {"applied": False, "argv": list(argv),
                 "layout": [item.to_dict() for item in placements],
