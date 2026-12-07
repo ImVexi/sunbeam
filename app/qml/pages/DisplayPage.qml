@@ -92,6 +92,7 @@ Item {
             FormRow {
                 visible: controller.secondDevice.name !== ""
                 label: "Where its screen sits"
+                description: "Left and above need the laptop screen to move out of the corner. This desktop will not move it, so those two are refused and the display stays on the right."
                 Segmented {
                     value: controller.secondDevice.position
                     options: [
@@ -101,6 +102,17 @@ Item {
                     ]
                     onPicked: controller.setSecondDevicePosition(value)
                 }
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: controller.displayNote !== ""
+                text: controller.displayNote === "" ? "" : "Not moved: " + controller.displayNote
+                color: controller.theme.bad
+                font.pixelSize: 13
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
             }
             FormRow {
                 visible: controller.secondDevice.pair_waiting

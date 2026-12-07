@@ -28,8 +28,9 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
+from app.core import displays as displays_mod
 from app.core import layout as layout_mod
 
 BASE_PORT = 47989
@@ -683,6 +684,8 @@ class InstanceManager:
                 raise InstanceError(f"slot {k} does not exist")
             if side not in layout_mod.SIDES:
                 raise InstanceError(f"position must be one of {layout_mod.SIDES}")
+        before = {str(int(k)): data["slots"][str(int(k))].get("position", "right")
+                  for k in positions}
         for k, side in positions.items():
             data["slots"][str(int(k))]["position"] = side
         self._save(data)
@@ -712,10 +715,51 @@ class InstanceManager:
             applied = rc == 0
             if not applied:
                 reason = "kscreen-doctor rejected the layout"
+            else:
+                landed = self._landed_side(positions, panel)
+                if landed:
+                    applied = False
+                    reason = ("this desktop keeps the laptop screen at 0,0, so a display "
+                              "cannot go to its left or above it; it was put back on the "
+                              "right instead")
         else:
             rc = 0
+        if apply and not applied:
+            # A saved side the compositor refused would draw the display where it is not and
+            # let the layout guard retry it forever, so put the old side back.
+            self._restore_sides(before)
         return {"layout": [p.to_dict() for p in plan], "argv": argv,
                 "applied": applied, "reason": reason}
+
+    def _restore_sides(self, sides: Mapping[str, str]) -> None:
+        data = self._load()
+        for slot, side in sides.items():
+            if slot in data["slots"]:
+                data["slots"][slot]["position"] = side
+        self._save(data)
+
+    def _landed_side(self, positions: Mapping[int, str], panel) -> Optional[str]:
+        """The requested side for a slot output that the panel did not actually honour.
+
+        Read back from the compositor, because kscreen-doctor exits 0 for a move KWin
+        drops. Returns None when every requested output is where it was asked to be.
+        """
+        try:
+            reading = displays_mod.read_outputs(self._run)
+        except Exception:
+            return None
+        outputs = {row.get("name"): row for row in reading.get("outputs") or []}
+        panel_row = next((row for row in outputs.values() if row.get("kind") == "panel"), None)
+        if not panel_row:
+            return None
+        for slot, side in positions.items():
+            row = outputs.get(f"Virtual-Sunbeam-{int(slot)}")
+            if not row or not row.get("enabled"):
+                continue
+            actual = displays_mod._side_from_geometry(panel_row, row)
+            if actual != side:
+                return side
+        return None
 
     # -- firewall ---------------------------------------------------------------------------------
     def ufw_commands(self, slots: Optional[List[int]] = None, source: str = "") -> List[str]:

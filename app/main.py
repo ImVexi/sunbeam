@@ -1367,8 +1367,21 @@ def build_engine(runner=None, controller=None):
                 def setSecondDevicePosition(self, side):
                     res = self._service.execute(
                         "instances.layout.set", {"positions": {"1": side}, "apply": True}, "desktop")
-                    self._second_error = "" if res.get("ok") else str(res.get("error") or "")
+                    self._second_error = ""
+                    self._display_note = ""
+                    if not res.get("ok"):
+                        self._second_error = str(res.get("error") or "")
+                    else:
+                        data = res.get("data") or {}
+                        if data.get("applied") is False:
+                            # The saved side was put back, so say why rather than leaving
+                            # the control showing a position that is not real.
+                            self._display_note = str(data.get("reason")
+                                                     or "the display server refused the change")
                     self.telemetryChanged.emit()
+
+                displayNote = Property(str, lambda self: getattr(self, "_display_note", ""),
+                                       notify=telemetryChanged)
 
                 @Slot(str)
                 def approveSecondDevice(self, pin):

@@ -201,6 +201,46 @@ def test_plan_puts_slot_after_the_main_virtual_display_without_overlap(tmp_path)
     assert mgr.list()[0]["xy"] == [2634, 0]
 
 
+def test_a_slot_move_the_compositor_dropped_is_reported_and_the_saved_side_goes_back(tmp_path):
+    mgr, _fake = make(tmp_path, creds_dir=str(tmp_path / "cfg"))
+    base = mgr._run
+
+    def run(argv):
+        if argv[:2] == ["kscreen-doctor", "-o"]:
+            # Asked for left, the panel never moved, so the slot output is still right.
+            return 0, ("Output: 1 eDP-1 92a86287\n\tenabled\n\tGeometry: 0,0 1536x960\n"
+                       "Output: 2 Virtual-Sunbeam-1 9ebc6fd8\n\tenabled\n\tGeometry: 2634,0 1280x720\n")
+        if argv[:2] == ["kscreen-doctor", "-j"]:
+            return 1, ""
+        return base(argv)
+
+    mgr.add(slot=1)
+    mgr._run = run
+    res = mgr.set_layout({1: "left"})
+    assert res["applied"] is False
+    assert "cannot go to its left" in res["reason"]
+    assert mgr.list()[0]["position"] == "right", "the refused side must not stay saved"
+
+
+def test_a_slot_move_that_lands_is_reported_as_applied(tmp_path):
+    mgr, _fake = make(tmp_path, creds_dir=str(tmp_path / "cfg"))
+    base = mgr._run
+
+    def run(argv):
+        if argv[:2] == ["kscreen-doctor", "-o"]:
+            return 0, ("Output: 1 Virtual-Sunbeam-1 9ebc6fd8\n\tenabled\n\tGeometry: 0,0 1280x720\n"
+                       "Output: 2 eDP-1 92a86287\n\tenabled\n\tGeometry: 1280,0 1536x960\n")
+        if argv[:2] == ["kscreen-doctor", "-j"]:
+            return 1, ""
+        return base(argv)
+
+    mgr.add(slot=1)
+    mgr._run = run
+    res = mgr.set_layout({1: "left"})
+    assert res["applied"] is True and res["reason"] == ""
+    assert mgr.list()[0]["position"] == "left"
+
+
 def test_find_overlaps_detects_stacked_outputs_and_ignores_touching_or_disabled():
     a = {"name": "eDP-1", "x": 0, "y": 0, "width": 1536, "height": 960, "enabled": True}
     b = {"name": "Virtual-Monitor", "x": 1536, "y": 0, "width": 1098, "height": 618, "enabled": True}
@@ -220,6 +260,43 @@ def make_service(tmp_path):
     svc._audit_rows = []
     svc._audit_pairing = lambda row: svc._audit_rows.append(row)
     return svc, mgr, fake
+
+
+def test_an_abandoned_slot_session_is_cleared_so_the_client_can_ask_again(tmp_path):
+    """A slot session nobody is sitting on blocks the next attempt, and Moonlight then
+    shows no PIN at all instead of pairing."""
+    import time as _time
+
+    svc, mgr, _ = make_service(tmp_path)
+    mgr.add(slot=1)
+    pairer = svc.slot_pairing(1)
+    row = {"name": "roth", "address": "10.42.0.23", "id": "ab" * 16}
+    pairer.pairings = lambda: [row]
+    pairer.approve_if_trusted = lambda *a, **k: []
+    pairer.client_attached = lambda: (False, [])
+    pairer.streaming = lambda: False
+    cleared = []
+    pairer.clear_sessions = lambda force=False: cleared.append(True) or {"ok": True, "remaining": []}
+    svc._session_seen_slot_1 = {row["id"]: _time.time() - 300}
+    svc._slot_pair_tick(True)
+    assert cleared == [True]
+    assert any(r.get("event") == "pairing.expired" and r.get("slot") == 1 for r in svc._audit_rows)
+
+
+def test_a_slot_session_a_client_is_sitting_on_is_left_alone(tmp_path):
+    import time as _time
+
+    svc, mgr, _ = make_service(tmp_path)
+    mgr.add(slot=1)
+    pairer = svc.slot_pairing(1)
+    row = {"name": "roth", "address": "10.42.0.23", "id": "cd" * 16}
+    pairer.pairings = lambda: [row]
+    pairer.approve_if_trusted = lambda *a, **k: []
+    pairer.client_attached = lambda: (True, ["10.42.0.23"])
+    pairer.streaming = lambda: False
+    pairer.clear_sessions = lambda force=False: pytest.fail("must not clear a live attempt")
+    svc._session_seen_slot_1 = {row["id"]: _time.time() - 300}
+    svc._slot_pair_tick(True)
 
 
 def test_slot_pairing_talks_to_the_slot_not_the_main_sunshine(tmp_path):
@@ -312,6 +389,14 @@ def test_qml_display_page_has_the_switch_and_approve():
     for needle in ("Separate screen for a second device", "setSecondDevice", "setSecondDevicePosition",
                    "approveSecondDevice", "controller.secondDevice.name"):
         assert needle in text
+
+
+def test_qml_display_page_states_the_left_limit_and_shows_a_refusal():
+    """The desktop page has to say the same thing the web map says: left is refused."""
+    from pathlib import Path
+    text = (Path(I.__file__).resolve().parents[2] / "app" / "qml" / "pages" / "DisplayPage.qml").read_text()
+    assert "controller.displayNote" in text
+    assert "will not move it" in text
 
 
 def test_find_detached_flags_an_output_parked_away_from_the_rest():

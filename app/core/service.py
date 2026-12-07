@@ -474,6 +474,10 @@ class AppService:
             if not pairer.has_credentials():
                 pending[n] = []
                 continue
+            # A slot session left behind by an abandoned attempt blocks the client's next
+            # one with "a pairing session with this uniqueid already exists", and the
+            # client answers that by showing no PIN at all.
+            self._expire_stale_session(pairer, slot=n)
             for row in pairer.approve_if_trusted(self.trusted_link, auto=auto,
                                                  name=f"auto-approved on {mgr.sunshine_name(n)}"):
                 self._pair_state = dict(row, slot=n, at=int(time.time()))
@@ -526,32 +530,36 @@ class AppService:
                          "pin_known": bool(pairer.last_pin)})
         return rows
 
-    def _expire_stale_session(self, pairer) -> None:
+    def _expire_stale_session(self, pairer, slot: Optional[int] = None) -> None:
         """Abandoned sessions block the next attempt, so retire them on a timer."""
         try:
             rows = pairer.pairings()
         except Exception:
             return
+        # Each slot instance holds its own session list; the main instance keeps using the
+        # attribute the tests and the audit already know.
+        seen_key = "_session_seen" if slot is None else f"_session_seen_slot_{int(slot)}"
         ids = {row.get("id") or row.get("name") for row in rows}
         now = time.time()
         if not ids:
-            self._session_seen = {}
+            setattr(self, seen_key, {})
             return
-        if not hasattr(self, "_session_seen"):
-            self._session_seen = {}
-        self._session_seen = {key: self._session_seen.get(key, now) for key in ids}
-        oldest = min(self._session_seen.values())
+        seen = getattr(self, seen_key, None) or {}
+        seen = {key: seen.get(key, now) for key in ids}
+        setattr(self, seen_key, seen)
+        oldest = min(seen.values())
         if now - oldest > 120:
             # A client sitting on the control channel is mid-pairing: it is showing a PIN
             # and waiting for it. Restarting Sunshine here destroys that attempt and the
             # client simply mints another PIN, which reads as "the PIN was wrong".
             attached, peers = pairer.client_attached()
             if attached or pairer.streaming():
-                self._session_seen = {key: now for key in ids}
+                setattr(self, seen_key, {key: now for key in ids})
                 return
             result = pairer.clear_sessions()
-            self._session_seen = {}
-            self._pair_state = dict(result, event="pairing.expired", at=int(now))
+            setattr(self, seen_key, {})
+            self._pair_state = dict(result, event="pairing.expired", at=int(now),
+                                    slot=slot if slot is not None else 0)
             self._audit_pairing(self._pair_state)
 
     def _adopt_trusted_clients(self, pairer, auto: bool) -> None:

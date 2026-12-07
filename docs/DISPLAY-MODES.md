@@ -49,64 +49,66 @@ kscreen/connector plan (`DisplayManager.plan_mode` was removed).
 
 ## Why "left" and "above" are refused
 
-KWin pins the built-in panel at `0,0` and keeps it primary. Measured on this machine
-(KWin 6.8.3, libkscreen 6.8.3): every setting on the panel is accepted — scale, mode,
-enable — but `output.eDP-1.position.<x>,<y>` is dropped with exit 0 and no journal line.
-The same call on a virtual output moves it. Priority writes (`priority.N`, `primary`) are
-dropped as well, so the panel cannot be demoted out of the origin either.
+KWin pins the built-in panel at `0,0` and keeps it primary, and on this machine it will not
+accept a change to that. Every other setting on the panel applies: scale, mode, rotation,
+brightness. A position write is dropped with exit 0 and nothing in the journal. Priority
+writes (`priority.N`, `primary`) are dropped the same way, so the panel cannot be demoted
+out of the origin either.
 
-Anything that places a display to the left of, or above, the panel therefore needs the
-panel to move, and that request cannot be honoured. The layout code asks for it, measures
-where the outputs actually ended up, and refuses the move in plain words rather than
-leaving both outputs on `0,0` — that overlap is what downstream reads as mirroring.
+A display placed left of, or above, the panel needs the panel to move, and that request
+goes nowhere. The layout code asks, then measures where the outputs actually ended up, and
+refuses in plain words rather than leaving both on `0,0`. Two outputs on the same origin is
+what everything downstream reads as mirroring.
 
-The KDE display panel will happily draw and store a layout like this; the stored layouts
-live in `~/.config/kwinoutputconfig.json` under `setups` and are replayed at login. Entries
-naming outputs that no longer exist leave the panel non-primary for a while after login,
-so that file is kept to one entry that matches the real machine.
+KDE will store a layout like this in `~/.config/kwinoutputconfig.json` under `setups`, and
+those entries are replayed at login. Entries naming outputs that no longer exist leave the
+panel non-primary for a while after login, so the file is kept to one entry that matches
+the real machine.
 
-### The display settings window also lies about it
+### The display settings window shows a layout that never happened
 
-Dragging the virtual display to the left of the built-in screen in **System Settings →
-Display Configuration** and pressing Apply leaves the arrangement picture showing exactly
-that, with **Apply greyed out as if the layout were live**. It is not. Measured
-immediately afterwards: the built-in screen is still `0,0` and the virtual output still to
-its right. The arrangement picture is the KCM's own model, not a read-back of what KWin
-accepted, so "it worked in the KCM" is not evidence of anything.
+Dragging the virtual display to the left of the built-in screen in System Settings →
+Display Configuration and pressing Apply leaves the arrangement picture looking exactly
+like that, with Apply greyed out as though the layout were live. It is not live. Measured
+straight afterwards, the built-in screen is still at `0,0` with the virtual output to its
+right. The picture is the KCM's own model, not a read-back from the compositor.
 
-To check the truth without trusting a client, look at which output carries the Plasma
-panel: with the taskbar at the left edge of a fresh full-desktop screenshot, the built-in
-screen is at `0,0` and nothing moved.
+To settle it without trusting any client, take a full-desktop screenshot and look at which
+output carries the Plasma taskbar. If the taskbar is at the left edge, the built-in screen
+is at `0,0` and nothing moved.
 
-### What was tried, in order
+### What was tried
 
-| Client / path | Result on this machine (KWin 6.8.3, libkscreen 6.8.3, Intel Arc 140V on `xe`, kernel 7.3.6) |
+Reference machine: KWin 6.8.3, libkscreen 6.8.3, Intel Arc 140V on the `xe` driver, kernel
+7.3.6.
+
+| Client or path | Result |
 |---|---|
 | `kscreen-doctor output.eDP-1.position.300,0` | exit 0, no change, no journal line |
 | `kscreen-doctor output.Virtual-Monitor.position.-1349,0` | `applying config failed! Position of enabled output … is negative` |
 | `kscreenctl eDP-1 set-position 300 0` (Plasma 6.5+ tool) | exit 0, no change |
-| `kscreenctl Virtual-Monitor left-of eDP-1` (normalises the whole layout atomically) | the virtual output moves to `0,0`; the panel stays at `0,0`, so they overlap |
+| `kscreenctl Virtual-Monitor left-of eDP-1` (normalises the whole layout in one request) | virtual output moves to `0,0`, panel stays at `0,0`, they overlap |
 | `kscreenctl eDP-1 set-enabled false` | exit 0, output stays enabled |
-| KDE display KCM drag + Apply | picture changes, geometry does not |
-| panel as the **only** connected output, every Sunbeam and krfb unit stopped | still `0,0` |
-| a stored `setups` entry with the panel at `1349,0` + login / output hotplug | not replayed |
-| a compositor restart (fresh KWin, nothing else running) | identical refusals |
+| KDE display KCM drag and Apply | picture changes, geometry does not |
+| panel as the only connected output, every Sunbeam and krfb unit stopped | still `0,0` |
+| stored `setups` entry with the panel at `1349,0`, then login or output hotplug | not replayed |
+| compositor restart, nothing else running | identical refusals |
+| full reboot | identical refusals |
 
-During an apply the compositor logs `Key repeat discarded, Wayland compositor doesn't seem
-to be processing events fast enough!` in bursts, and earlier in the session
-`The main thread was hanging temporarily!`. The apply is accepted by the protocol handler,
-the compositor stalls, and the change is dropped — including the trivial ones (`enabled`,
-position) that require no modeset. Scale, mode, brightness and rotation on the same output
-apply instantly, so it is specifically global-layout state that never lands.
+While the request is pending the compositor logs `Key repeat discarded, Wayland compositor
+doesn't seem to be processing events fast enough!` in bursts, and `The main thread was
+hanging temporarily!` earlier in one session. The protocol handler takes the config, the
+compositor stalls, and the change is dropped, including the parts that need no modeset
+(`enabled`, position). Scale, mode, brightness and rotation on that same output apply at
+once, so it is layout state specifically that never lands.
 
-Nothing in the shipped KWin source pins the panel: `outputmanagement_v2.cpp` only rejects
-negative or absurd coordinates and both the DRM and virtual backends copy `props->pos` into
-their next state. That makes this a compositor or driver fault rather than a rule, and it
-is not something a client can work around.
+Nothing in the shipped KWin source pins the panel. `outputmanagement_v2.cpp` rejects only
+negative or absurd coordinates, and the DRM and virtual backends both copy `props->pos`
+into their next state. So this is a compositor or driver fault rather than a rule, and no
+client can work around it.
 
-### Consequence for this app
+### What the app does
 
-`displays.layout.set` with `left`/`above` is refused in plain words, the display is put
-back on the right, and the drop hint says so before the drop. The refusal is verified by
-re-reading the layout after the compositor returns, never by trusting an exit code.
-
+`displays.layout.set` refuses `left` and `above` and says why, then puts the display back on
+the right. The drop hint says the same thing before the drop. The refusal is decided by
+reading the layout again after the compositor returns, not by trusting an exit code.

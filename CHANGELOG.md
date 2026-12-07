@@ -9,32 +9,36 @@ All notable changes to this project are documented here. The format follows
 Consolidates the audit work: cleanup, CI, security, display recovery, networking,
 UI, performance, and documentation.
 
-### Known limitation: a display cannot be placed left of (or above) the laptop screen
+### Known limitation: no display can go left of (or above) the laptop screen
 
-On this build's reference machine — KWin 6.8.3, libkscreen 6.8.3, Intel Arc 140V on the
-`xe` driver, kernel 7.3.6 — the compositor accepts a request to move the built-in panel and
-then silently discards it. Scale, mode, rotation, brightness and enable/disable **on other
-outputs** apply instantly; position and enable/disable on the panel never land, and the
-compositor logs main-thread stalls (`Key repeat discarded, Wayland compositor doesn't seem
-to be processing events fast enough!`, `The main thread was hanging temporarily!`) during
-the attempt. A compositor restart reproduces it on a clean session, with every Sunbeam and
-krfb unit stopped, and with the panel as the only connected output.
+On the reference machine, KWin 6.8.3 with libkscreen 6.8.3, an Intel Arc 140V on the `xe`
+driver and kernel 7.3.6, the compositor accepts a request to move the built-in panel and
+then throws it away. Scale, mode, rotation and brightness on that panel still apply, and
+other outputs can be moved freely, so the connector works. Position and enable/disable on
+the panel never land. While the request is pending the journal fills with
+`Key repeat discarded, Wayland compositor doesn't seem to be processing events fast enough!`
+and earlier in one session `The main thread was hanging temporarily!`. The compositor
+stalls and drops the change.
 
-Consequences in the app:
+This is not stale state. It reproduced on a restarted compositor, on a clean boot, with
+every Sunbeam and krfb unit stopped, and with the panel as the only connected output.
 
-- `displays.layout.set` refuses `left` and `above` in plain words, restores a non-
-  overlapping arrangement on the right, and the drag hint says so before the drop. The
-  refusal is decided by re-reading the layout after the compositor returns, never by
-  trusting `kscreen-doctor`'s exit code.
-- The KDE display settings window is not a reliable check: after a drag + Apply it draws
-  the new arrangement and greys out Apply, while the live geometry is unchanged.
-- Verified with: `kscreen-doctor output.<panel>.position.<x>,<y>`, `kscreenctl <panel>
-  set-position <x> <y>`, `kscreenctl <virtual> left-of <panel>` (which normalises the whole
-  layout atomically), `kscreenctl <panel> set-enabled false`, the display KCM, stored
-  `~/.config/kwinoutputconfig.json` setups at login, and output hotplug.
+What the app does about it:
 
-Full evidence and the check that does not trust any client: `docs/DISPLAY-MODES.md`, section
-"Why 'left' and 'above' are refused".
+- `displays.layout.set` refuses `left` and `above` and says why, then puts the display back
+  on the right. The dashboard hint says the same thing before you drop. The decision comes
+  from reading the layout again after the compositor returns, not from
+  `kscreen-doctor`'s exit code, because that exit code is 0 for a move that never happened.
+- The KDE display settings window is not a way to check. After a drag and Apply it draws
+  the new arrangement and greys out Apply, while the live geometry has not changed.
+
+Tested with `kscreen-doctor output.<panel>.position.<x>,<y>`, `kscreenctl <panel>
+set-position <x> <y>`, `kscreenctl <virtual> left-of <panel>` (which normalises the whole
+layout in one request), `kscreenctl <panel> set-enabled false`, the display KCM, stored
+layouts in `~/.config/kwinoutputconfig.json` at login, and an output hotplug.
+
+The evidence is in `docs/DISPLAY-MODES.md` under "Why left and above are refused", along
+with the one check that does not trust any client.
 
 ### Added (multi-client, off by default)
 
