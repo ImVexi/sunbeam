@@ -2055,3 +2055,15 @@ input[type="checkbox"][role="switch"]:disabled {
 #second-device-card .pair-row .text-input { min-height: 44px; max-width: 12rem; }
 #second-device-card .select-input { min-height: 44px; }
 #second-device-card .detail b { font-size: var(--fs-base); }
+
+/* Battery and storage sit side by side where there is room; the iPad page uses the
+   same page container (and so the same safe-area padding) as every other page. */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-6);
+}
+
+@media (max-width: 700px) {
+  .card-grid { grid-template-columns: minmax(0, 1fr); }
+}
