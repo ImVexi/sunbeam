@@ -376,21 +376,20 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 }
 
 .page-content {
-  max-width: 980px;
+  max-width: 1240px;
   margin: 0 auto;
   --pad-l: var(--gutter);
   --pad-r: max(var(--gutter), var(--safe-r));
-
   /* With the header hidden (wide layout) the page itself meets the top edge, where
-
-  * iPadOS draws the status bar and the multitasking handle over the content. */
-
+   * iPadOS draws the status bar and the multitasking handle over the content. */
   padding: calc(var(--space-6) + var(--safe-t)) var(--pad-r) calc(5rem + var(--safe-b)) var(--pad-l);
 }
 
 .page-content h2 {
-  margin-bottom: 1.5rem;
-  font-size: 1.75rem;
+  margin: 0 0 var(--space-4);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-strong);
+  letter-spacing: -0.01em;
 }
 
 /* Responsive: Tablet portrait (900px) */
@@ -499,8 +498,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   }
 
   .page-content h2 {
-    font-size: 1.5rem;
-    margin-bottom: 1rem;
+    font-size: 1.25rem;
   }
 }
 
@@ -791,6 +789,15 @@ select {
   font-size: var(--fs-base);
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
+}
+
+/* Prose is capped to a readable measure; data grids and tables use the full width. */
+.note-line,
+.card > p,
+.card > ul,
+.card > ol,
+details > p {
+  max-width: 72ch;
 }
 
 .meta-list {
