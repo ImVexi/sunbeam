@@ -24,6 +24,7 @@ import os
 import re
 import secrets
 import subprocess
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -488,23 +489,40 @@ class AppService:
             pass
 
     def pairing_state(self) -> dict:
+        """Pairing status. Never blocks the caller on Sunshine's web server.
+
+        The window's first paint builds this section on the UI thread. When Sunshine's
+        web server wedged (accept queue full, every request hung for the full timeout),
+        the window never appeared at all. The fetch now runs on a worker; the caller
+        waits a moment for a fast answer and otherwise gets the last known list.
+        """
         pairer = self.pairing()
         now = time.time()
-        pending = self._pending_cache[1]
         if now - self._pending_cache[0] > 3:
-            pending = []
-            if pairer.has_credentials():
-                for row in pairer.pairings():
-                    address = row.get("address", "")
-                    pending.append({"name": row.get("name", ""), "address": address,
-                                    "id": row.get("id", ""), "link": self.trusted_link(address)})
-            self._pending_cache = (now, pending)
+            self._refresh_pending(pairer, now)
         return {
             "auto": bool(self._settings.get("auto_pair", True)),
             "has_credentials": pairer.has_credentials(),
             "last": self._pair_state,
-            "pending": pending,
+            "pending": self._pending_cache[1],
         }
+
+    def _refresh_pending(self, pairer, now: float, wait: float = 0.3) -> None:
+        worker = getattr(self, "_pending_worker", None)
+        if worker is None or not worker.is_alive():
+            def fetch() -> None:
+                rows = []
+                if pairer.has_credentials():
+                    for row in pairer.pairings():
+                        address = row.get("address", "")
+                        rows.append({"name": row.get("name", ""), "address": address,
+                                     "id": row.get("id", ""), "link": self.trusted_link(address)})
+                self._pending_cache = (time.time(), rows)
+
+            worker = threading.Thread(target=fetch, name="pairing-fetch", daemon=True)
+            self._pending_worker = worker
+            worker.start()
+        worker.join(wait)
 
     def _pairing_auto(self, payload: dict) -> dict:
         self._settings["auto_pair"] = bool(payload.get("enabled"))
