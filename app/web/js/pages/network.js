@@ -145,7 +145,13 @@
             : config.mode === 'shared'
               ? 'Shared keeps Wi-Fi internet and serves the hotspot from the same radio.'
               : 'The hotspot is off.';
-        modeNote.textContent = reasonText;
+        // Sunbeam's own hotspot is off, but the radio is an access point under another
+        // NetworkManager profile. Say so instead of "off" over a running hotspot.
+        const ap = this.state?.hotspot_status || {};
+        const foreign = config.mode === 'off' && ap.active && ap.connection;
+        modeNote.textContent = foreign
+          ? `Sunbeam's hotspot is off. ${ap.interface || 'The radio'} is running a hotspot from another profile (${ap.connection}); Sunbeam will not stop it.`
+          : reasonText;
       }
 
       setText('hotspot-state', hotspot.running
