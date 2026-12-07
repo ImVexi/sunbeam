@@ -37,8 +37,11 @@
   --gutter: var(--space-4);
   --sidebar-w: 232px;
   /* Small-screen header: 44px control plus its padding, grown by the top inset. */
-  --header-h: calc(max(0.75rem, var(--safe-t)) + 44px + 0.75rem);
+  --header-h: calc(max(0.75rem, var(--safe-t)) + 44px + 0.75rem + 1px);
   /* Light theme defaults */
+  /* Accent for text on a surface: mixed toward the body colour, so it darkens on light
+   * themes and lightens on dark ones. --accent stays for fills, borders and focus rings. */
+  --accent-ink: color-mix(in srgb, var(--accent) 74%, var(--text));
   --radius: 8px;
   --bg: #ffffff;
   --surface: #f5f5f5;
@@ -234,7 +237,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 .connection-pill {
   display: inline-block;
   padding: 0.375rem 0.75rem;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   font-size: var(--fs-sm);
   font-weight: 600;
   background-color: var(--good);
@@ -345,7 +348,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 .nav-link.active {
   background-color: var(--surface-hover);
   border-left-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -542,7 +545,7 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 }
 
 .tab-btn.active {
-  color: var(--accent);
+  color: var(--accent-ink);
   border-top: 3px solid var(--accent);
 }
 
@@ -593,7 +596,7 @@ textarea {
   min-height: 44px;
   padding: 0.75rem;
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: var(--r-sm);
   background-color: var(--bg);
   color: var(--text);
   font-size: 1rem;
@@ -625,7 +628,7 @@ select {
   min-height: 44px;
   padding: 0.75rem 1rem;
   border: none;
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: var(--r-sm);
   font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
@@ -698,7 +701,7 @@ select {
 .segmented-group {
   display: flex;
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: var(--r-sm);
   overflow: hidden;
   gap: 0;
 }
@@ -837,7 +840,7 @@ details > p {
   font-size: 3rem;
   letter-spacing: 0.5em;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1433,7 +1436,7 @@ input[type="checkbox"][role="switch"]:disabled {
   padding: 0.75rem 1rem;
   border: 2px solid var(--border);
   background-color: var(--bg);
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: var(--r-sm);
   cursor: pointer;
   transition: all 0.2s;
   font-weight: 600;
@@ -1514,7 +1517,7 @@ input[type="checkbox"][role="switch"]:disabled {
 
 .state-badge.state-connected {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .state-badge.state-idle {
@@ -1541,7 +1544,7 @@ input[type="checkbox"][role="switch"]:disabled {
 
 .connection-rates {
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: var(--fs-base);
 }
 
@@ -1584,7 +1587,7 @@ input[type="checkbox"][role="switch"]:disabled {
   min-height: 44px;
   padding: 0.4rem 1rem;
   font-size: var(--fs-base);
-  border-radius: calc(var(--radius) - 3px);
+  border-radius: var(--r-sm);
 }
 
 .speed-card {
@@ -1639,7 +1642,7 @@ input[type="checkbox"][role="switch"]:disabled {
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
-  color: var(--accent);
+  color: var(--accent-ink);
   min-width: 4.6ch;
 }
 
@@ -1655,7 +1658,7 @@ input[type="checkbox"][role="switch"]:disabled {
 .speed-progress-track {
   height: 6px;
   background-color: var(--border);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   overflow: hidden;
 }
 
@@ -1663,7 +1666,7 @@ input[type="checkbox"][role="switch"]:disabled {
   height: 100%;
   width: 0%;
   background-color: var(--accent);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   transition: width 120ms linear;
 }
 
@@ -1980,7 +1983,7 @@ input[type="checkbox"][role="switch"]:disabled {
   padding: 0.5rem 0.7rem;
   background-color: var(--bg);
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius) - 3px);
+  border-radius: var(--r-sm);
   color: var(--text);
   font-size: 1rem;
   font-family: inherit;
@@ -2031,7 +2034,7 @@ input[type="checkbox"][role="switch"]:disabled {
 /* Meters: battery and storage. A number alone says little; the bar says it at a glance. */
 .meter {
   height: 0.6rem;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--border);
   overflow: hidden;
   margin: 0.35rem 0 0.5rem;
@@ -2040,7 +2043,7 @@ input[type="checkbox"][role="switch"]:disabled {
 .meter-fill {
   height: 100%;
   width: 0;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--accent);
   transition: width 0.4s ease;
 }
@@ -2068,7 +2071,7 @@ input[type="checkbox"][role="switch"]:disabled {
   overflow: auto;
   margin: 0;
   padding: 0.6rem 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: var(--r-md);
   background: rgba(0, 0, 0, 0.35);
   color: var(--text-dim);
   font-family: ui-monospace, "JetBrains Mono", monospace;
