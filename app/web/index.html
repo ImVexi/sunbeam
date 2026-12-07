@@ -185,11 +185,11 @@
                      status bar and the multitasking handle, so nothing tappable goes there. -->
                 <div class="dash-head-controls dash-controls" aria-label="Dashboard options">
                   <label class="dash-toggle" for="dash-motion">
-                    <input type="checkbox" id="dash-motion">
+                    <input type="checkbox" id="dash-motion" role="switch">
                     Animate traffic
                   </label>
                   <label class="dash-toggle" for="dash-preview">
-                    <input type="checkbox" id="dash-preview">
+                    <input type="checkbox" id="dash-preview" role="switch">
                     Screen preview
                   </label>
                   <span id="dash-preview-on" class="dash-preview-badge" hidden>Preview on</span>
@@ -555,8 +555,8 @@
                   </div>
 
                                     <div class="form-row-inline">
-                    <label class="checkbox-row"><input type="checkbox" id="hotspot-hidden"> Hidden network</label>
-                    <label class="checkbox-row"><input type="checkbox" id="hotspot-autostart"> Start on boot</label>
+                    <label class="checkbox-row"><input type="checkbox" id="hotspot-hidden" role="switch"> Hidden network</label>
+                    <label class="checkbox-row"><input type="checkbox" id="hotspot-autostart" role="switch"> Start on boot</label>
                   </div>
                   <div class="form-row-inline" id="hotspot-apply-row">
                     <button id="hotspot-apply" class="btn btn-primary btn-compact" type="button" disabled>Apply</button>
@@ -611,7 +611,7 @@
                     <select id="uplink-force-select" class="select-input"></select>
                   </div>
                   <label class="checkbox-row">
-                    <input type="checkbox" id="uplink-force-fallback">
+                    <input type="checkbox" id="uplink-force-fallback" role="switch">
                     Allow fallback if unavailable
                   </label>
                   <p class="note-line" id="uplink-force-note"></p>
