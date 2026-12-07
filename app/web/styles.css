@@ -1938,6 +1938,12 @@ input[type="checkbox"][role="switch"]:disabled {
   padding-top: 0.5rem;
 }
 
+/* A closed <details> must actually hide its body: author display rules on the body
+   (e.g. .form-grid) otherwise win over the browser's own hiding rule. */
+details:not([open]) > *:not(summary) {
+  display: none !important;
+}
+
 .settings-details summary {
   cursor: pointer;
   min-height: var(--tap);
