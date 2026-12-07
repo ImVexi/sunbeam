@@ -78,7 +78,7 @@ def test_config_rendering(tmp_path):
     mgr, fake = make(tmp_path)
     row = mgr.add(position="left")
     conf = I.parse_conf(mgr.conf_path(1).read_text())
-    assert conf["port"] == "48089" and conf["sunshine_name"] == "box-1"
+    assert conf["port"] == "48089" and conf["sunshine_name"] == "box (second screen 1)"
     assert conf["output_name"] == "Virtual-Sunbeam-1" and conf["sunbeam_strict_output"] == "true"
     assert conf["sunbeam_events_socket"] == "/run/user/1000/sunshine-sunbeam-1.sock"
     assert conf["capture"] == "kms" and conf["encoder"] == "vaapi"

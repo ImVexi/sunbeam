@@ -100,7 +100,8 @@ def test_row_state_starting_waiting_connected_error(tmp_path):
     assert mgr.list()[0]["state"] == "waiting"
     box["client"] = "Pixel 8"
     row = mgr.list()[0]
-    assert row["state"] == "connected" and row["client"] == "Pixel 8" and row["name"] == "box-1"
+    assert row["state"] == "connected" and row["client"] == "Pixel 8"
+    assert row["name"] == mgr.sunshine_name(1) == "box (second screen 1)"
     fake.active.clear()
     row = mgr.list()[0]
     assert row["state"] == "error" and row["reason"]
@@ -243,7 +244,7 @@ def test_pairing_state_lists_slot_requests_and_pin_command_targets_the_slot(tmp_
     pairer.approve_if_trusted = lambda *a, **k: []
     svc._slot_pair_tick(True)
     row = svc.pairing_state()["slots"][0]
-    assert row["slot"] == 1 and row["name"] == "box-1" and row["has_credentials"]
+    assert row["slot"] == 1 and row["name"] == mgr.sunshine_name(1) and row["has_credentials"]
     assert row["pending"][0]["name"] == "roth" and row["pending"][0]["address"] == "10.0.0.222"
     res = svc.execute("pairing.pin", {"slot": 1, "pin": "4821", "name": "roth"})
     assert res["ok"] and sent == [("4821", "roth")] and res["data"]["slot"] == 1
