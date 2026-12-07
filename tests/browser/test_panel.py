@@ -361,9 +361,24 @@ def open_panel(browser, panel, viewport=(1440, 900), color_scheme="dark"):
         context.close()
 
 
+# The panel has five views behind a floating dock. Every older page name is an alias that
+# lands on its own block inside one of them, so the walkthroughs below still reach each one.
+VIEW_OF = {
+    "live": "live", "dashboard": "live", "overview": "live",
+    "display": "display", "network": "network",
+    "devices": "devices", "ipad": "devices", "pairing": "devices", "input": "devices",
+    "more": "more", "streaming": "more", "telemetry": "more", "settings": "more",
+}
+
+
 def go(page, name):
-    page.locator(f'.nav-link[data-page="{name}"]').click()
-    page.locator(f"#page-{name}.active").wait_for(state="visible", timeout=5000)
+    """Tap the dock item for ``name``'s view, then bring the block for ``name`` into view."""
+    view = VIEW_OF[name]
+    page.locator(f'#tab-bar .tab-btn[data-page="{view}"]').click()
+    page.locator(f"#view-{view}.active").wait_for(state="visible", timeout=5000)
+    if name != view:
+        page.evaluate("(n) => Sunbeam.parts.navigateTo(n)", name)
+        page.locator(f"#page-{name}").wait_for(state="visible", timeout=5000)
     page.wait_for_timeout(150)
 
 
@@ -561,7 +576,7 @@ def test_preview_is_opt_in_and_stops_when_the_dashboard_closes(browser, panel):
             assert capture.calls, "a frame was actually requested"
 
             # Leaving the page stops the requests, and the server forgets the viewer.
-            go(page, "overview")
+            go(page, "display")   # another view: the overview now shares the live view
             before = len(capture.calls)
             page.wait_for_timeout(2500)
             assert len(capture.calls) == before, "capture continued with the dashboard closed"

@@ -31,7 +31,7 @@
       if (!s) return;
       // applyState runs on every push. Only redraw the client list while this page is
       // on screen, so a Revoke button is not rebuilt under the user's finger elsewhere.
-      if (this.currentPage !== 'pairing' && !force) return;
+      if (!this.isPageActive('pairing') && !force) return;
 
       const remote = s.remote || {};
 

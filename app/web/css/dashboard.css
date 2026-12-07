@@ -13,8 +13,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--dash-gap);
-  max-width: 1240px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
 }
 
 .dash-head {
@@ -1050,24 +1050,61 @@
   z-index: 900;
 }
 
+/* A bottom sheet: grabber, glass like the dock, at most 70vh, scrolls inside. */
 .dash-drawer {
   position: fixed;
-  top: 0;
+  left: 0;
   right: 0;
+  margin: 0 auto;
   bottom: 0;
-  width: min(calc(460px + var(--safe-r)), 100%);
-  padding: var(--safe-t) var(--safe-r) var(--safe-b) 0;
-  background: var(--surface);
-  border-left: 1px solid var(--border-strong);
+  width: min(720px, calc(100% - 16px));
+  max-height: 70vh;
+  max-height: 70dvh;
+  padding: 0 0 var(--safe-b);
+  background: var(--surface-alt);
+  border: 1px solid var(--border-strong);
+  border-bottom: 0;
+  border-radius: 24px 24px 0 0;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1) inset, 0 -18px 48px -20px var(--shadow);
   z-index: 901;
   display: flex;
   flex-direction: column;
-  transform: translateX(100%);
-  transition: transform 180ms ease;
+  transform: translateY(100%);
+  touch-action: pan-y;
 }
 
+.dash-drawer[hidden] { display: none; }
+
 .dash-drawer.open {
-  transform: translateX(0);
+  transform: translateY(0);
+  animation: sheet-up 200ms ease-out;
+}
+
+@keyframes sheet-up {
+  from { transform: translateY(40%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.sheet-grabber {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 100%;
+  height: 24px;
+  position: relative;
+  cursor: grab;
+}
+
+.sheet-grabber::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 9px;
+  width: 40px;
+  height: 5px;
+  margin-left: -20px;
+  border-radius: 3px;
+  background: var(--text-faint);
+  opacity: 0.7;
 }
 
 .dash-drawer-head {
@@ -1075,7 +1112,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px;
+  padding: 4px 16px 12px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -1269,6 +1306,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dash-drawer,
+  .dash-drawer.open,
   .dash-edge-line,
   .dash-node-box,
   .dash-display-frame,
@@ -1296,8 +1334,6 @@ body.is-glass {
   background-repeat: no-repeat;
 }
 
-body.is-glass .app-header,
-body.is-glass .sidebar,
 body.is-glass .modal,
 body.is-glass .dash-drawer,
 body.is-glass .card,
@@ -1312,24 +1348,24 @@ body.is-glass .dash-map {
   box-shadow: 0 1px 0 #ffffff1f inset, 0 18px 48px -24px var(--shadow);
 }
 
-body.is-glass .app-header {
-  border-left: 0;
-  border-right: 0;
-  border-top: 0;
-  border-radius: 0;
-}
-
-body.is-glass .sidebar {
-  border-top: 0;
-  border-bottom: 0;
-  border-left: 0;
-  border-radius: 0;
-  box-shadow: 1px 0 0 var(--border) inset;
-}
-
+/* The dock and the bottom sheets are the same glass: lighter than the panes behind. */
+body.is-glass .tab-bar,
 body.is-glass .dash-drawer {
-  border-radius: calc(var(--radius) + 6px) 0 0 calc(var(--radius) + 6px);
-  border-right: 0;
+  background-color: color-mix(in srgb, var(--surface) 82%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 16px 40px -12px var(--shadow);
+}
+
+body.is-glass .dash-drawer { border-bottom: 0; border-radius: 24px 24px 0 0; }
+
+/* Controls inside the dock are not buttons-in-panes; no extra blur or border on them. */
+body.is-glass .tab-btn {
+  background: none;
+  border: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 body.is-glass .modal {
@@ -1346,6 +1382,7 @@ body.is-glass .card {
 }
 
 body.is-glass .page-content > h2 + .card,
+body.is-glass .page-content > h2 + .page-block > .card:first-child,
 body.is-glass .page-content > h2 + .banner-card { border-top: 1px solid var(--border); padding-top: var(--space-5); }
 
 /* Controls get the same treatment, one step brighter than the pane they sit on. */
@@ -1380,13 +1417,12 @@ body.is-glass :focus-visible {
 
 /* Safari draws the sticky header blur only with a compositing hint. */
 @supports (background: color-mix(in srgb, red 50%, blue)) {
-  body.is-glass .app-header { will-change: backdrop-filter; }
+  body.is-glass .tab-bar { will-change: backdrop-filter; }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   body.is-glass,
-  body.is-glass .app-header,
-  body.is-glass .sidebar,
+  body.is-glass .tab-bar,
   body.is-glass .modal,
   body.is-glass .card,
   body.is-glass .dash-drawer {
@@ -1428,4 +1464,14 @@ body.is-stale .dash-map::after {
   font-size: 0.85rem;
   font-weight: 600;
   pointer-events: none;
+}
+
+/* Wide and landscape: the sidebar's width goes to the map. */
+@media (min-width: 901px) {
+  .dash-map { min-height: clamp(440px, 58vh, 820px); }
+  .dash-layout { grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 420px); }
+}
+
+@media (min-width: 901px) and (max-height: 700px) {
+  .dash-map { min-height: 380px; }
 }

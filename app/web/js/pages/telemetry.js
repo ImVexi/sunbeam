@@ -15,50 +15,23 @@
         btn.classList.toggle('active', btn.dataset.value === target);
       });
 
-      // Metric rows
+      // Metric rows. Temperatures (there can be twenty of them) are grouped by what they
+      // measure, with a one-line summary each; the full rows sit behind the group.
       const tbody = document.getElementById('telemetry-tbody');
+      const rows = s.telemetry?.rows || [];
+      const isTemp = row => /\btemp/i.test(String(row.label || '')) || /^°?\s*C$/i.test(String(row.unit || ''));
+      const temps = target === 'off' ? [] : rows.filter(isTemp);
+      const others = target === 'off' ? rows : rows.filter(row => !isTemp(row));
+      this.renderTemperatureGroups(temps);
       if (tbody) {
-        const rows = s.telemetry?.rows || [];
         if (target === 'off') {
           tbody.innerHTML = '<tr><td colspan="2" class="text-dim">Telemetry is off — pick Laptop, iPad or Both above to start collecting.</td></tr>';
         } else if (!rows.length) {
           tbody.innerHTML = '<tr><td colspan="2" class="text-dim">No metrics reported yet</td></tr>';
+        } else if (!others.length) {
+          tbody.innerHTML = '<tr><td colspan="2" class="text-dim">Temperatures are listed above.</td></tr>';
         } else {
-          tbody.innerHTML = rows.map(row => {
-            // Collector labels carry the unit ("Ram Used Percent", "Temp Core 0"); showing
-            // both the label and the unit reads like a database dump.
-            const label = String(row.label || '—')
-              .replace(/\b(Percent|Mb|GB|W|Dbm|DBm|C)\b/g, '')
-              .replace(/\bWifi\b/g, 'Wi-Fi')
-              .replace(/\s+/g, ' ')
-              .trim();
-            let pretty = label.replace(/\b\w/g, char => char.toUpperCase());
-            // Two rows can survive the unit strip ("Ram Used MB" / "Ram Used %"); keep
-            // them apart by putting the unit back in the label of the repeat.
-            const twins = rows.filter(other => String(other.label || '')
-              .replace(/\b(Percent|Mb|GB|W|Dbm|DBm|C)\b/g, '').trim().toLowerCase()
-              === label.toLowerCase());
-            if (twins.length > 1 && row.unit) {
-              pretty = `${pretty} (${row.unit})`;
-            }
-            let shown = row.value;
-            if (typeof shown === 'string' && /^-?\d+(\.\d+)?$/.test(shown.trim())) {
-              shown = Number(shown);
-            }
-            if (typeof shown === 'number' && Number.isFinite(shown)) {
-              shown = Math.abs(shown) >= 100 ? Math.round(shown) : Math.round(shown * 10) / 10;
-            }
-            const missing = shown === null || shown === undefined || shown === ''
-              || String(shown).toLowerCase() === 'unavailable';
-            const value = missing
-              ? '—'
-              : `${this.escapeHtml(String(shown))}${row.unit ? ' ' + this.escapeHtml(row.unit) : ''}`;
-            const health = row.health || 'ok';
-            return `<tr class="health-${this.escapeHtml(health)}" title="${this.escapeHtml(row.reason || '')}">
-              <td>${this.escapeHtml(pretty)}</td>
-              <td>${value}</td>
-            </tr>`;
-          }).join('');
+          tbody.innerHTML = others.map(row => this.telemetryRowHtml(row, rows)).join('');
         }
       }
 
@@ -129,6 +102,98 @@
           matrixEl.innerHTML = '<p class="text-dim">No connections available</p>';
         }
       }
+    },
+
+    /** One <tr> for a metric row. `all` is every row, used to keep twin labels apart. */
+    telemetryRowHtml(row, all) {
+      // Collector labels carry the unit ("Ram Used Percent", "Temp Core 0"); showing
+      // both the label and the unit reads like a database dump.
+      const strip = text => String(text || '')
+        .replace(/\b(Percent|Mb|GB|W|Dbm|DBm|C)\b/g, '');
+      const label = String(row.label || '—')
+        .replace(/\b(Percent|Mb|GB|W|Dbm|DBm|C)\b/g, '')
+        .replace(/\bWifi\b/g, 'Wi-Fi')
+        .replace(/\s+/g, ' ')
+        .trim();
+      let pretty = label.replace(/\b\w/g, char => char.toUpperCase());
+      // Two rows can survive the unit strip ("Ram Used MB" / "Ram Used %"); keep
+      // them apart by putting the unit back in the label of the repeat.
+      const twins = all.filter(other => strip(other.label).trim().toLowerCase() === label.toLowerCase());
+      if (twins.length > 1 && row.unit) {
+        pretty = `${pretty} (${row.unit})`;
+      }
+      const shown = this.telemetryShown(row);
+      const missing = shown === null || shown === undefined || shown === ''
+        || String(shown).toLowerCase() === 'unavailable';
+      const value = missing
+        ? '—'
+        : `${this.escapeHtml(String(shown))}${row.unit ? ' ' + this.escapeHtml(row.unit) : ''}`;
+      const health = row.health || 'ok';
+      return `<tr class="health-${this.escapeHtml(health)}" title="${this.escapeHtml(row.reason || '')}">
+              <td>${this.escapeHtml(pretty)}</td>
+              <td>${value}</td>
+            </tr>`;
+    },
+
+    telemetryShown(row) {
+      let shown = row.value;
+      if (typeof shown === 'string' && /^-?\d+(\.\d+)?$/.test(shown.trim())) {
+        shown = Number(shown);
+      }
+      if (typeof shown === 'number' && Number.isFinite(shown)) {
+        shown = Math.abs(shown) >= 100 ? Math.round(shown) : Math.round(shown * 10) / 10;
+      }
+      return shown;
+    },
+
+    /** Which group a temperature sensor belongs to, from its name. */
+    temperatureGroup(label) {
+      const name = String(label || '').toLowerCase();
+      if (/iwlwifi|wifi|wi-fi|wlan|r8169|(^|[^a-z])(eth|net|phy)|mt79|ath\d/.test(name)) return 'Network';
+      if (/nvme|drivetemp|composite|ssd|hdd|disk|(^|[^a-z])(ata|sd[a-z]?)([^a-z]|$)|sensor \d|sensor_\d/.test(name)) return 'Storage';
+      if (/coretemp|k10temp|cpu|package|core|tctl|tdie|tccd/.test(name)) return 'CPU';
+      return 'Other';
+    },
+
+    renderTemperatureGroups(temps) {
+      const host = document.getElementById('telemetry-groups');
+      if (!host) return;
+      if (!this._tempOpen) {
+        this._tempOpen = new Set();
+        // 'toggle' does not bubble, so listen in the capture phase once.
+        host.addEventListener('toggle', event => {
+          const group = event.target && event.target.dataset && event.target.dataset.group;
+          if (!group) return;
+          if (event.target.open) this._tempOpen.add(group);
+          else this._tempOpen.delete(group);
+        }, true);
+      }
+      const groups = { CPU: [], Storage: [], Network: [], Other: [] };
+      temps.forEach(row => groups[this.temperatureGroup(row.label)].push(row));
+      const html = Object.entries(groups).filter(([, list]) => list.length).map(([name, list]) => {
+        const values = list.map(row => this.num(typeof row.value === 'string' ? row.value.trim() : row.value))
+          .filter(value => value !== null);
+        const max = values.length ? Math.max(...values) : null;
+        const unit = (list.find(row => row.unit) || {}).unit;
+        const shownUnit = !unit || /^°?\s*C$/i.test(unit) ? '°C' : unit;
+        const hot = list.some(row => row.health && row.health !== 'ok');
+        const summary = (max === null ? 'No reading' : `Max ${Math.round(max * 10) / 10} ${shownUnit}`)
+          + ` · ${list.length} ${list.length === 1 ? 'sensor' : 'sensors'}`;
+        const open = `@@open:${name}@@`;
+        return `<details class="temp-group${hot ? ' is-warm' : ''}" data-group="${name}"${open}>
+          <summary><span class="temp-group-name">${name}</span><span class="temp-group-sum">${this.escapeHtml(summary)}</span></summary>
+          <table class="telemetry-table"><tbody>${list.map(row => this.telemetryRowHtml(row, temps)).join('')}</tbody></table>
+        </details>`;
+      }).join('');
+      const card = document.getElementById('temperature-card');
+      if (card) card.hidden = !html;
+      host.hidden = !html;
+      // Whether a group is open is the user's, not the data's: it must not count as a
+      // change, or every push would rebuild the group under their finger.
+      const signature = html.replace(/@@open:\w+@@/g, '');
+      if (host.dataset.sig === signature) return;
+      host.dataset.sig = signature;
+      host.innerHTML = html.replace(/@@open:(\w+)@@/g, (_, name) => this._tempOpen.has(name) ? ' open' : '');
     }
   });
 })(window);

@@ -21,7 +21,7 @@
 
     state: null,
 
-    currentPage: 'overview',
+    currentPage: 'live',
 
     pendingCommand: null,
 
@@ -72,51 +72,81 @@
       this._toastTimer = setTimeout(() => el.classList.remove('show'), ms);
     },
 
-    activatePage(page) {
-      document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-      document.getElementById(`page-${page}`).classList.add('active');
+    /* The panel has five views. Every older page name still resolves to one of them
+     * (deep links, scripts and tests call navigateTo('pairing') and friends), and the
+     * page's own block is scrolled into view inside it. */
+    pageViews: {
+      live: 'live', dashboard: 'live', overview: 'live',
+      display: 'display',
+      network: 'network',
+      devices: 'devices', ipad: 'devices', pairing: 'devices', input: 'devices',
+      more: 'more', streaming: 'more', telemetry: 'more', settings: 'more'
+    },
 
-      document.querySelectorAll('[data-page]').forEach(el => {
-        el.classList.toggle('active', el.dataset.page === page);
+    viewLabels: { live: 'Live', display: 'Display', network: 'Network', devices: 'Devices', more: 'More' },
+
+    viewOf(page) {
+      return this.pageViews[page] || null;
+    },
+
+    /** True while `page` (or any alias that shares its view) is the one on screen. */
+    isPageActive(page) {
+      const view = this.viewOf(page);
+      return Boolean(view) && this.viewOf(this.currentPage) === view;
+    },
+
+    activatePage(page) {
+      const view = this.viewOf(page) || 'live';
+      document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.dataset.view === view));
+
+      document.querySelectorAll('#tab-bar [data-page]').forEach(el => {
+        const on = el.dataset.page === view;
+        el.classList.toggle('active', on);
+        if (on) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
       });
 
-      document.getElementById('page-title').textContent = this.capitalize(page);
+      document.getElementById('page-title').textContent = this.viewLabels[view];
 
-      // Every page is rendered from the pushed snapshot. There is no per-page polling
+      // Every view is rendered from the pushed snapshot. There is no per-page polling
       // and no "refresh on entry": the socket is the only transport.
-      if (page === 'pairing') {
+      if (view === 'devices') {
         this.loadPairingPage(true);
       }
-      if (page === 'dashboard' && this.dashboardReady) {
+      if (view === 'live' && this.dashboardReady) {
         this.startDashboardAnimation();
       }
-      // A preview is only captured while the dashboard is visible: leaving the page
+      // A preview is only captured while the live view is visible: leaving it
       // or hiding the tab stops the requests, and the server stops with them.
-      if (page === 'dashboard') {
+      if (view === 'live') {
         if (this.renderDashboardPreview) this.renderDashboardPreview(this.state);
       } else if (this.stopDashboardPreview) {
         this.stopDashboardPreview();
       }
+
+      // An alias such as 'pairing' lands on its own block inside the view.
+      const scroller = document.getElementById('pages');
+      const block = page !== view ? document.getElementById(`page-${page}`) : null;
+      if (block && block.dataset.block && scroller) {
+        scroller.scrollTop = Math.max(0, block.offsetTop - 8);
+      } else if (scroller) {
+        scroller.scrollTop = 0;
+      }
     },
 
     navigateTo(page) {
-      if (this.currentPage === page) return;
+      if (!this.viewOf(page)) return;
+      const view = this.viewOf(page);
+      const sameView = this.viewOf(this.currentPage) === view;
+      // Tapping the dock item you are already on does nothing; asking for a block
+      // inside the current view (an alias) still scrolls to it.
+      if (this.currentPage === page || (sameView && page === view)) {
+        this.currentPage = page;
+        return;
+      }
 
       this.activatePage(page);
       this.currentPage = page;
-
-      // Close sidebar on mobile
-      if (window.innerWidth <= 900) {
-        document.getElementById('sidebar').classList.remove('open');
-        document.getElementById('nav-toggle').setAttribute('aria-expanded', 'false');
-      }
-
-      // Update tab bar
-      if (window.innerWidth <= 700) {
-        document.querySelectorAll('.tab-btn').forEach(btn => {
-          btn.classList.toggle('active', btn.dataset.page === page);
-        });
-      }
     },
 
     applyState() {

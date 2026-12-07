@@ -72,6 +72,63 @@
       if (!keepPending) this.pendingCommand = null;
     },
 
+    /* ---- bottom sheets ------------------------------------------------- */
+
+    openSheet(sheet, scrim) {
+      if (!sheet) return;
+      sheet.style.transform = '';
+      sheet.style.transition = '';
+      sheet.hidden = false;
+      sheet.classList.add('open');
+      if (scrim) scrim.hidden = false;
+    },
+
+    closeSheet(sheet, scrim) {
+      if (sheet) {
+        sheet.hidden = true;
+        sheet.classList.remove('open');
+        sheet.style.transform = '';
+        sheet.style.transition = '';
+      }
+      if (scrim) scrim.hidden = true;
+    },
+
+    /** Drag the grabber or header down to dismiss. Pointer events cover touch and mouse. */
+    attachSheetGestures(sheet, close) {
+      if (!sheet || sheet.dataset.gestures) return;
+      sheet.dataset.gestures = '1';
+      const handles = sheet.querySelectorAll('.sheet-grabber, .dash-drawer-head');
+      let startY = null;
+      let dy = 0;
+      handles.forEach(handle => {
+        handle.style.touchAction = 'none';
+        handle.addEventListener('pointerdown', event => {
+          if (event.target.closest('button')) return;
+          startY = event.clientY;
+          dy = 0;
+          sheet.style.transition = 'none';
+          if (handle.setPointerCapture) {
+            try { handle.setPointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+          }
+        });
+        handle.addEventListener('pointermove', event => {
+          if (startY === null) return;
+          dy = Math.max(0, event.clientY - startY);
+          sheet.style.transform = `translateY(${dy}px)`;
+        });
+        const end = () => {
+          if (startY === null) return;
+          const far = dy > Math.min(120, sheet.offsetHeight / 3);
+          startY = null;
+          sheet.style.transition = '';
+          if (far) close();
+          else sheet.style.transform = '';
+        };
+        handle.addEventListener('pointerup', end);
+        handle.addEventListener('pointercancel', end);
+      });
+    },
+
     showToast(message, type = 'info') {
       const container = document.getElementById('toast-container');
       const toast = document.createElement('div');

@@ -6,23 +6,28 @@
   ns.parts = ns.parts || {};
   Object.assign(ns.parts, {
     setupEventListeners() {
-      // Navigation
-      // Only the nav links navigate. A bare [data-page] selector also matched the page
-      // <section> elements, so every tap inside a page re-navigated and swallowed the
-      // default action — which is why <details> refused to open on touch.
-      document.querySelectorAll('.nav-link[data-page]').forEach(el => {
+      // Navigation: the dock is the only navigation, at every width. Only its items
+      // navigate; a bare [data-page] selector would also match anything that carries the
+      // attribute inside a page, and every tap there would re-navigate and swallow the
+      // default action (which once stopped <details> from opening on touch).
+      document.querySelectorAll('#tab-bar [data-page]').forEach(el => {
         el.addEventListener('click', e => {
           e.preventDefault();
           this.navigateTo(el.dataset.page);
         });
       });
 
-      // Sidebar toggle
-      document.getElementById('nav-toggle').addEventListener('click', () => {
-        const sidebar = document.getElementById('sidebar');
-        const isOpen = sidebar.classList.contains('open');
-        sidebar.classList.toggle('open');
-        document.getElementById('nav-toggle').setAttribute('aria-expanded', !isOpen);
+      // Warnings sheet
+      const warnBadge = document.getElementById('warnings-badge');
+      if (warnBadge) warnBadge.addEventListener('click', () => this.openWarningsSheet());
+      const warnClose = document.getElementById('warnings-sheet-close');
+      if (warnClose) warnClose.addEventListener('click', () => this.closeWarningsSheet());
+      const warnScrim = document.getElementById('warnings-scrim');
+      if (warnScrim) warnScrim.addEventListener('click', () => this.closeWarningsSheet());
+      this.attachSheetGestures(document.getElementById('warnings-sheet'), () => this.closeWarningsSheet());
+      document.addEventListener('keydown', e => {
+        const sheet = document.getElementById('warnings-sheet');
+        if (e.key === 'Escape' && sheet && !sheet.hidden) this.closeWarningsSheet();
       });
 
       // Backend unreachable banner

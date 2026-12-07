@@ -51,12 +51,6 @@ def scenario(panel, displays: dict, instances=None):
 
 
 def dashboard(page):
-    link = page.locator('.nav-link[data-page="dashboard"]')
-    box = link.bounding_box()
-    if not box or box["x"] + box["width"] <= 0 or box["x"] >= page.viewport_size["width"]:
-        toggle = page.locator("#nav-toggle")
-        if toggle.is_visible():
-            toggle.click()
     go(page, "dashboard")
     narrow = page.viewport_size["width"] < 700
     page.wait_for_selector("#dash-display-list .dash-display-card" if narrow

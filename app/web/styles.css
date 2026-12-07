@@ -35,7 +35,6 @@
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
   --gutter: var(--space-4);
-  --sidebar-w: 232px;
   /* Small-screen header: 44px control plus its padding, grown by the top inset. */
   --header-h: calc(max(0.75rem, var(--safe-t)) + 44px + 0.75rem + 1px);
   /* Light theme defaults */
@@ -182,67 +181,59 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   display: none;
 }
 
+/* Header: the title is for screen readers (every view prints its own heading) and the
+   connection state shows only when the feed is NOT live. While connected, the green dot on
+   the dock's Live icon is the whole story. */
 .app-header {
-  display: none;
-  align-items: center;
-  gap: 1rem;
-  padding: max(0.75rem, var(--safe-t)) max(1rem, var(--safe-r)) 0.75rem max(1rem, var(--safe-l));
-  background-color: var(--surface);
-  border-bottom: 1px solid var(--border);
-  min-height: 56px;
-  flex-wrap: wrap;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 0;
+  z-index: 120;
+  pointer-events: none;
 }
 
 .app-header h1 {
-  font-size: var(--fs-md);
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.nav-toggle {
-  display: none;
-  width: 44px;
-  height: 44px;
-  padding: 0.5rem;
-  background: none;
-  border: none;
-  cursor: pointer;
-  flex-direction: column;
+.header-status {
+  display: flex;
   justify-content: center;
-  gap: 0.375rem;
-  align-items: flex-start;
-}
-
-.nav-toggle span {
-  width: 24px;
-  height: 2px;
-  background-color: var(--text);
-  border-radius: 1px;
-  transition: all 0.3s;
-}
-
-.nav-toggle[aria-expanded="true"] span:nth-child(1) {
-  transform: rotate(45deg) translate(0.5rem, 0.75rem);
-}
-
-.nav-toggle[aria-expanded="true"] span:nth-child(2) {
-  opacity: 0;
-}
-
-.nav-toggle[aria-expanded="true"] span:nth-child(3) {
-  transform: rotate(-45deg) translate(0.5rem, -0.75rem);
+  padding-top: calc(var(--safe-t) + var(--space-2));
 }
 
 .connection-pill {
-  display: inline-block;
-  padding: 0.375rem 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--space-4);
   border-radius: var(--r-pill);
   font-size: var(--fs-sm);
   font-weight: 600;
   background-color: var(--good);
   color: var(--good-text);
   white-space: nowrap;
+  box-shadow: 0 6px 20px -8px var(--shadow);
+}
+
+/* Connected: present in the DOM (the socket code writes to it, screen readers hear it)
+   but not drawn. Anything else is drawn. */
+.connection-pill[data-state="connected"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  min-height: 0;
+  box-shadow: none;
 }
 
 .connection-pill.reconnecting {
@@ -252,11 +243,11 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 }
 
 /* A dead socket is not "reconnecting"; it is disconnected, and says so in the same
-   red the rest of the panel uses for a fault. The label is the only status the
-   header carries, so it must never claim "Live" before a socket exists. */
+   red the rest of the panel uses for a fault. */
 .connection-pill.connecting {
   background-color: var(--surface-alt);
   color: var(--text-dim);
+  border: 1px solid var(--border);
 }
 
 .connection-pill.down {
@@ -267,6 +258,10 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connection-pill.reconnecting { animation: none; }
 }
 
 /* Backend reachability. Shown only after a failed request or a websocket give-up; the
@@ -293,71 +288,11 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   min-height: 44px;
 }
 
-/* Sidebar */
-.sidebar {
-  position: fixed;
-  left: 0;
-  top: 0;
-  width: calc(var(--sidebar-w) + var(--safe-l));
-  height: 100vh;
-  height: 100dvh;
-  padding-left: var(--safe-l);
-  background-color: var(--surface);
-  border-right: 1px solid var(--border);
-  overflow-y: auto;
-  z-index: 100;
-}
-
-.sidebar-scroll {
-  /* Keep the first nav item clear of the iPad status bar / multitasking handle. */
-  padding: calc(1rem + var(--safe-t)) 0 1rem;
-}
-
-.nav-section {
-  margin-bottom: 1rem;
-}
-
-.nav-label {
-  padding: var(--space-2) var(--space-4);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
-  color: var(--text-dim);
-}
-
-.nav-list {
-  list-style: none;
-}
-
-.nav-link {
-  display: block;
-  padding: 0.75rem 1rem;
-  color: var(--text);
-  text-decoration: none;
-  transition: background-color 0.2s;
-  border-left: 3px solid transparent;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-}
-
-.nav-link:hover, .nav-link:focus {
-  background-color: var(--surface-hover);
-  outline: none;
-}
-
-.nav-link.active {
-  background-color: var(--surface-hover);
-  border-left-color: var(--accent);
-  color: var(--accent-ink);
-  font-weight: 600;
-}
-
-/* Main Content Area */
+/* Main content area: the dock floats over it, so the scroller keeps room for the dock. */
 .main {
   flex: 1;
   display: flex;
   flex-direction: column;
-  margin-left: calc(var(--sidebar-w) + var(--safe-l));
   min-width: 0;
   overflow: hidden;
 }
@@ -369,24 +304,28 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   -webkit-overflow-scrolling: touch;
 }
 
-.page {
+/* Five views, one visible. Older page sections live inside them as .page-block. */
+.view {
   display: none;
   min-height: 100%;
 }
 
-.page.active {
+.view.active {
   display: block;
 }
+
+.page-block + .page-block { margin-top: var(--space-6); }
 
 .page-content {
   max-width: 1240px;
   margin: 0 auto;
-  --pad-l: var(--gutter);
+  --pad-l: max(var(--gutter), var(--safe-l));
   --pad-r: max(var(--gutter), var(--safe-r));
-  /* With the header hidden (wide layout) the page itself meets the top edge, where
-   * iPadOS draws the status bar and the multitasking handle over the content. */
-  padding: calc(var(--space-6) + var(--safe-t)) var(--pad-r) calc(5rem + var(--safe-b)) var(--pad-l);
+  padding: calc(var(--space-5) + var(--safe-t)) var(--pad-r) var(--dock-clear) var(--pad-l);
 }
+
+/* The live view hands the width the sidebar used to take to the topology map. */
+.page-content.view-live { max-width: min(1760px, 100%); }
 
 .page-content h2 {
   margin: 0 0 var(--space-4);
@@ -395,158 +334,149 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
   letter-spacing: -0.01em;
 }
 
-/* Responsive: Tablet portrait (900px) */
-@media (max-width: 900px) {
-  .page-content { --pad-l: max(var(--gutter), var(--safe-l)); }
+.page-content h2.block-title { font-size: var(--fs-md); margin-top: var(--space-2); }
 
-  .sidebar {
-    position: fixed;
-    left: 0;
-    top: var(--header-h);
-    width: 100%;
-    height: calc(100vh - var(--header-h));
-    height: calc(100dvh - var(--header-h));
-    padding-left: 0;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-    transform: translateX(-100%);
-    transition: transform 0.3s;
-    z-index: 99;
-  }
-
-  .sidebar.open {
-    transform: translateX(0);
-  }
-
-  .sidebar-scroll {
-    padding-left: var(--safe-l);
-    padding-right: var(--safe-r);
-    padding-bottom: calc(var(--space-4) + var(--safe-b));
-  }
-
-  .app-header {
-    display: flex;
-  }
-
-  .nav-toggle {
-    display: flex;
-  }
-
-  /* The header already pushes the page down; no second offset. */
-  .main {
-    margin-left: 0;
-  }
+.page-content .group + .group {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
 }
 
-/* Wide layout: the sidebar owns the left edge, and the only header content left is the
-   connection state, which must stay visible. The page's own h2 carries the title. */
-@media (min-width: 901px) {
-  .app-header {
-    display: flex;
-    justify-content: flex-end;
-    min-height: 0;
-    margin-left: calc(var(--sidebar-w) + var(--safe-l));
-    padding: max(var(--space-2), var(--safe-t)) max(var(--space-4), var(--safe-r)) 0 var(--space-4);
-    background: none;
-    border: 0;
-  }
+.group > h4 { margin: 0 0 var(--space-3); font-size: var(--fs-base); font-weight: var(--fw-strong); }
 
-  .app-header h1 {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .page-content {
-    padding-top: var(--space-4);
-  }
-}
-
-/* Responsive: Mobile/iPad (700px) */
 @media (max-width: 700px) {
-  .sidebar-scroll {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1rem;
-    padding: 1rem;
-  }
-
-  .nav-section {
-    margin-bottom: 0;
-  }
-
-  .nav-link {
-    padding: 0.5rem 0.75rem;
-    min-height: 44px;
-  }
-
-  .tab-bar {
-    display: flex;
-  }
-
   .page-content {
     --gutter: var(--space-3);
-    padding: var(--space-5) var(--pad-r) calc(5rem + var(--safe-b)) var(--pad-l);
+    padding-top: calc(var(--space-5) + var(--safe-t));
   }
 }
 
-/* Responsive: Small mobile (480px) */
 @media (max-width: 480px) {
-  .page-content {
-    --gutter: var(--space-2);
-    padding: var(--space-4) var(--pad-r) calc(5rem + var(--safe-b)) var(--pad-l);
-  }
-
-  .page-content h2 {
-    font-size: 1.25rem;
-  }
+  .page-content { --gutter: var(--space-2); }
+  .page-content h2 { font-size: 1.25rem; }
 }
 
-/* Tab Bar */
+/* Glance strip: the status you read from across the room, above the controls. */
+.glance {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-6);
+  padding: 0 0 var(--space-5);
+}
+
+.glance-main { min-width: 0; }
+
+.glance-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-6);
+}
+
+.glance-stat { display: flex; flex-direction: column; gap: 2px; min-width: 5rem; }
+.glance-label { font-size: var(--fs-sm); color: var(--text-dim); }
+.glance-stat b {
+  font-size: 1.5rem;
+  line-height: 1.15;
+  font-weight: var(--fw-strong);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.live-hero { margin-bottom: var(--space-5); }
+.live-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+.btn-stream { min-height: 48px; min-width: 10rem; font-size: var(--fs-md); }
+.warnings-badge { min-height: 44px; gap: var(--space-2); display: inline-flex; align-items: center; }
+.warnings-badge[hidden] { display: none; }
+.warnings-badge .btn-icon { color: var(--warn); }
+
+/* ---- Dock -------------------------------------------------------------- */
+:root { --dock-h: 68px; --dock-gap: 12px; }
+.main, .app-layout { --dock-clear: calc(var(--dock-h) + var(--safe-b) + var(--dock-gap) + var(--space-5)); }
+
 .tab-bar {
   position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  display: none;
-  gap: 0;
-  background-color: var(--surface);
-  border-top: 1px solid var(--border);
-  padding: 0 var(--safe-l) var(--safe-b) var(--safe-r);
+  left: 50%;
+  bottom: var(--dock-gap);
+  transform: translateX(-50%);
+  width: min(calc(100% - 2 * var(--dock-gap) - var(--safe-l) - var(--safe-r)), 460px);
+  display: flex;
+  gap: 2px;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  border-radius: 28px;
+  background-color: var(--surface-alt);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 14px 34px -10px var(--shadow);
   z-index: 100;
-  min-height: 56px;
 }
 
 .tab-btn {
-  flex: 1;
-  padding: 0.5rem 0.25rem;
-  color: var(--text-dim);
-  text-decoration: none;
-  text-align: center;
-  border: none;
-  background: none;
-  cursor: pointer;
-  transition: color 0.2s;
-  min-height: 44px;
+  position: relative;
+  flex: 1 1 0;
+  min-width: 44px;
+  min-height: 56px;
+  padding: 6px 2px 5px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  word-break: break-word;
+  gap: 3px;
+  color: var(--text-dim);
+  text-decoration: none;
+  border-radius: 22px;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 140ms ease, transform 140ms ease;
 }
 
-.tab-btn:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+/* The lens: a lighter pill behind the current tab. */
+.tab-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset;
+  opacity: 0;
+  transform: scale(0.92);
+  transition: opacity 140ms ease, transform 140ms ease;
+  pointer-events: none;
 }
 
-.tab-btn.active {
-  color: var(--accent-ink);
-  border-top: 3px solid var(--accent);
+.tab-btn.active::before { opacity: 1; transform: none; }
+
+.tab-btn.active { color: var(--accent-ink); }
+body.is-dark .tab-btn.active { color: #fff; }
+body.is-dark .tab-btn::before { background: rgba(255, 255, 255, 0.16); }
+
+.tab-btn:active { transform: translateY(-1px) scale(1.03); }
+
+.tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.dock-icon-wrap { position: relative; display: inline-flex; line-height: 0; }
+.dock-icon { display: block; }
+.dock-label { position: relative; font-size: 11px; line-height: 1.1; font-weight: 600; letter-spacing: 0; }
+
+.dock-live-dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--good);
+  box-shadow: 0 0 0 2px var(--surface-alt);
+}
+
+.dock-live-dot[hidden] { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-btn, .tab-btn::before { transition: none; }
+  .tab-btn:active { transform: none; }
+}
+
+@media (min-width: 701px) {
+  .tab-bar { width: 440px; }
 }
 
 /* Cards */
@@ -561,7 +491,8 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 
 /* The first section under a page title sits straight on it; no rule above it. */
 .page-content > h2 + .card,
-.page-content > h2 + .banner-card { border-top: 0; padding-top: 0; }
+.page-content > h2 + .banner-card,
+.page-content > h2 + .page-block > .card:first-child { border-top: 0; padding-top: 0; }
 
 .card h3, .card h4 {
   margin-bottom: var(--space-3);
@@ -1207,7 +1138,7 @@ input[type="checkbox"][role="switch"]:disabled {
 /* Toast Notifications */
 #toast-container {
   position: fixed;
-  bottom: calc(70px + var(--safe-b));
+  bottom: calc(var(--dock-h) + var(--dock-gap) + var(--safe-b) + var(--space-3));
   right: max(1rem, var(--safe-r));
   z-index: 1001;
   display: flex;
@@ -1253,7 +1184,7 @@ input[type="checkbox"][role="switch"]:disabled {
 @media (max-width: 700px) {
   #toast-container {
     right: max(0.5rem, var(--safe-r));
-    bottom: calc(80px + var(--safe-b));
+    bottom: calc(var(--dock-h) + var(--dock-gap) + var(--safe-b) + var(--space-3));
     left: max(0.5rem, var(--safe-l));
   }
 
@@ -2133,7 +2064,6 @@ details:not([open]) > *:not(summary) {
   .btn-compact,
   .btn-small,
   .segmented-btn,
-  .nav-link,
   .tab-btn,
   .text-input,
   select {
@@ -2196,3 +2126,23 @@ details:not([open]) > *:not(summary) {
 @media (max-width: 700px) {
   .card-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Telemetry: temperatures grouped, one line each, full rows behind the group. */
+.temp-groups { display: flex; flex-direction: column; gap: var(--space-2); }
+.temp-group { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.temp-group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 48px;
+  padding: 0 var(--space-4);
+  cursor: pointer;
+  list-style: none;
+}
+.temp-group > summary::-webkit-details-marker { display: none; }
+.temp-group-name { font-weight: var(--fw-strong); }
+.temp-group-sum { color: var(--text-dim); font-variant-numeric: tabular-nums; font-size: var(--fs-base); }
+.temp-group.is-warm .temp-group-sum { color: var(--warn); }
+.temp-group > table { margin: 0 var(--space-4) var(--space-3); width: calc(100% - 2 * var(--space-4)); }
+#temperature-card[hidden] { display: none; }

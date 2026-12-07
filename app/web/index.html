@@ -70,48 +70,14 @@
         <span id="backend-banner-text">Cannot reach Sunbeam. Check that the laptop is awake and on the same network.</span>
         <button id="backend-retry" class="btn btn-secondary btn-compact" type="button">Retry</button>
       </div>
-      <!-- Header for small screens -->
+      <!-- Header: the page title is read by screen readers; the connection chip only shows when the feed is not live. -->
       <header class="app-header">
-        <button id="nav-toggle" class="nav-toggle" aria-label="Toggle navigation" aria-expanded="false">
-          <span></span><span></span><span></span>
-        </button>
-        <h1 class="app-title" id="page-title">Overview</h1>
+        <h1 class="app-title" id="page-title">Live</h1>
         <div class="header-status">
           <div id="connection-pill" class="connection-pill connecting" role="status" aria-live="polite">Connecting…</div>
         </div>
       </header>
 
-      <!-- Sidebar navigation -->
-      <aside id="sidebar" class="sidebar" role="navigation" aria-label="Main navigation">
-        <div class="sidebar-scroll">
-          <nav class="nav-section">
-            <p class="nav-label">Operate</p>
-            <ul class="nav-list">
-              <li><a href="#" data-page="dashboard" class="nav-link">Dashboard</a></li>
-              <li><a href="#" data-page="overview" class="nav-link active">Overview</a></li>
-              <li><a href="#" data-page="display" class="nav-link">Display</a></li>
-              <li><a href="#" data-page="streaming" class="nav-link">Streaming</a></li>
-              <li><a href="#" data-page="pairing" class="nav-link">Pairing</a></li>
-            </ul>
-          </nav>
-          <nav class="nav-section">
-            <p class="nav-label">Devices</p>
-            <ul class="nav-list">
-              <li><a href="#" data-page="input" class="nav-link">Input</a></li>
-              <li><a href="#" data-page="network" class="nav-link">Network</a></li>
-              <li><a href="#" data-page="ipad" class="nav-link">iPad</a></li>
-              <li><a href="#" data-page="telemetry" class="nav-link">Telemetry</a></li>
-            </ul>
-          </nav>
-          <nav class="nav-section" aria-label="Settings">
-            <ul class="nav-list">
-              <li><a href="#" data-page="settings" class="nav-link">Settings</a></li>
-            </ul>
-          </nav>
-        </div>
-      </aside>
-
-      <!-- Main content area -->
       <div id="touch-banner" class="touch-banner" hidden>
         <div class="touch-banner-text">
           <strong>Touch profile is active</strong>
@@ -134,9 +100,30 @@
       </div>
       <main id="main" class="main" role="main">
         <div id="pages" class="pages">
-          <!-- Mission control Dashboard -->
-          <section id="page-dashboard" class="page" data-page="dashboard">
-            <div class="page-content dash">
+          <div id="view-live" class="view page-content view-live active" data-view="live">
+            <h2 class="view-title">Live</h2>
+            <section class="live-hero" id="page-overview" data-block="overview" aria-label="Stream">
+              <div class="glance">
+                <div class="glance-main">
+                  <p class="overview-label">Stream</p>
+                  <p class="overview-value" id="status-stream-live">—</p>
+                  <p class="overview-where" id="status-resolution">—</p>
+                </div>
+                <div class="glance-stats" aria-label="Live numbers">
+                  <div class="glance-stat"><span class="glance-label">Device</span><b id="live-device">—</b></div>
+                  <div class="glance-stat"><span class="glance-label">Frame rate</span><b id="live-fps">—</b></div>
+                  <div class="glance-stat"><span class="glance-label">Latency</span><b id="live-latency">—</b></div>
+                </div>
+              </div>
+              <div class="live-actions">
+                <button id="btn-stream-toggle" class="btn btn-primary btn-stream" data-command="stream.start">Start stream</button>
+                <button id="warnings-badge" class="btn btn-secondary warnings-badge" type="button" aria-haspopup="dialog" aria-controls="warnings-sheet" hidden>
+                  <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+                  <span id="warnings-badge-text">0 warnings</span>
+                </button>
+              </div>
+            </section>
+            <section id="page-dashboard" class="page-block dash" data-block="dashboard">
               <div class="dash-head">
                 <div>
                   <h2>Live path</h2>
@@ -248,42 +235,103 @@
                   </table>
                 </div>
               </section>
-            </div>
-          </section>
-          <!-- Overview Page -->
-          <section id="page-overview" class="page" data-page="overview">
-            <div class="page-content">
-              <h2>Overview</h2>
-
-              <div class="overview-hero">
-                <div class="overview-state">
-                  <p class="overview-label">Stream</p>
-                  <p class="overview-value" id="status-stream-live">—</p>
-                  <p class="overview-where" id="status-resolution">—</p>
+            </section>
+          </div>
+          <div id="view-display" class="view page-content" data-view="display">
+            <h2 class="view-title">Display</h2>
+            <section id="page-display" class="page-block" data-block="display">
+              <div class="glance" aria-label="Display now">
+                <div class="glance-main">
+                  <p class="overview-label">Display mode</p>
+                  <p class="overview-value" id="display-glance-mode">—</p>
+                  <p class="overview-where" id="display-glance-size">—</p>
                 </div>
-                <button id="btn-stream-toggle" class="btn btn-primary" data-command="stream.start">Start stream</button>
               </div>
 
-              <dl class="meta-list">
-                <div><dt>Application</dt><dd id="status-app-name">—</dd></div>
-                <div><dt>Version</dt><dd id="status-app-version">—</dd></div>
-                <div><dt>Host</dt><dd id="status-app-host">—</dd></div>
-                <div><dt>Sunshine</dt><dd id="status-sunshine">—</dd></div>
-                <div><dt>Display mode</dt><dd id="status-display-mode">—</dd></div>
-              </dl>
-
-              <div class="card" id="warnings-card" style="display: none;" aria-live="polite">
-                <h3>Warnings</h3>
-                <ul id="warnings-list" class="list-unstyled"></ul>
+              <div class="card" id="screens-card">
+                <h3>Screens</h3>
+                <div class="group" id="display-mode-group">
+                  <h4>Display mode</h4>
+                <div class="form-group">
+                  <div class="segmented-group" id="display-mode-segmented" role="group" aria-label="Display mode">
+                    <button class="segmented-btn" data-value="extended">Both</button>
+                    <button class="segmented-btn" data-value="only">iPad only</button>
+                  </div>
+                  <p class="note-line" id="display-mode-note">—</p>
+                  <button id="display-start-session" class="btn btn-primary btn-compact" type="button" hidden>Start session</button>
+                  <p class="text-faint" id="display-mode-limit"></p>
+                  <p class="text-faint">Stopping the stream restores the laptop screen.</p>
+                </div>
+                </div>
+                <div class="group" id="virtual-screen-group">
+                  <h4>Virtual screen</h4>
+                <div class="detail-grid">
+                  <div class="detail"><span>Size in force</span><b id="display-size">—</b></div>
+                  <div class="detail"><span>Chosen by</span><b id="display-size-source">—</b></div>
+                  <div class="detail"><span>Mode</span><b id="display-mode-value">—</b></div>
+                </div>
+                <div class="form-group">
+                  <label for="display-resolution-select">Change size</label>
+                  <select id="display-resolution-select" class="select-input"></select>
+                  <p class="note-line" id="display-resolution-note">—</p>
+                </div>
+                </div>
+                <div class="group" id="panel-output-group">
+                  <h4>Panel output</h4>
+                <div class="form-group">
+                  <label for="display-target-select" id="display-target-label">Panel to switch off in Only mode</label>
+                  <select id="display-target-select" class="select-input"></select>
+                  <p class="note-line" id="display-target-note">—</p>
+                </div>
+                </div>
+                <div class="group" id="display-profile-group">
+                  <h4>Profile</h4>
+                <div class="status-grid">
+                  <div class="status-item">
+                    <span class="label">Profile</span>
+                    <span id="display-profile-current" class="value">—</span>
+                  </div>
+                </div>
+                </div>
               </div>
 
-            </div>
-          </section>
+              <div class="card" id="touch-session-card">
+                <h3>Touch and session</h3>
+                <div class="group" id="session-card">
+                  <h4>Session</h4>
+                <div class="detail-grid">
+                  <div class="detail"><span>Virtual screen</span><b id="session-output">—</b></div>
+                </div>
+                <div class="form-group">
+                  <button id="session-end" class="btn btn-primary btn-compact" type="button">End session</button>
+                  <p class="note-line" id="session-end-note">Also puts the laptop panel back.</p>
+                </div>
+                </div>
+                <div class="group" id="touch-settings-card">
+                  <h4>Touch profile</h4>
+                <label class="toggle">
+                  <span class="toggle-label">Touch profile in iPad-only mode</span>
+                  <button type="button" class="toggle-switch" id="toggle-touch-profile"
+                          role="switch" aria-label="Touch profile in iPad-only mode"></button>
+                </label>
+                <p class="note-line" id="touch-settings-note" title="Applies a touch-first KDE configuration only while the iPad is the sole display; your desktop configuration comes back the moment that stops being true.">
+                  Off by default. Applies only while the iPad is the only display.
+                </p>
+                <div class="status-item">
+                  <span class="label">Active profile</span>
+                  <span id="touch-active-profile" class="value">—</span>
+                </div>
+                <div class="status-item">
+                  <span class="label">Streamed input</span>
+                  <span id="touch-input-devices" class="value">—</span>
+                </div>
+                <div class="status-item">
+                  <span class="label">Your desktop backup</span>
+                  <span id="touch-backup-path" class="value">—</span>
+                </div>
+                </div>
+              </div>
 
-          <!-- Display Page -->
-          <section id="page-display" class="page" data-page="display">
-            <div class="page-content">
-              <h2>Display</h2>
               <div class="card" id="second-device-card">
                 <h3>Second device</h3>
                 <label class="toggle">
@@ -322,147 +370,22 @@
                   <p class="note-line" id="second-device-error" hidden></p>
                 </div>
               </div>
-
-              <div class="card">
-                <h3>Display Mode</h3>
-                <div class="form-group">
-                  <div class="segmented-group" id="display-mode-segmented" role="group" aria-label="Display mode">
-                    <button class="segmented-btn" data-value="extended">Both</button>
-                    <button class="segmented-btn" data-value="only">iPad only</button>
-                  </div>
-                  <p class="note-line" id="display-mode-note">—</p>
-                  <button id="display-start-session" class="btn btn-primary btn-compact" type="button" hidden>Start session</button>
-                  <p class="text-faint" id="display-mode-limit"></p>
-                  <p class="text-faint">Stopping the stream restores the laptop screen.</p>
+            </section>
+          </div>
+          <div id="view-network" class="view page-content" data-view="network">
+            <h2 class="view-title">Network</h2>
+            <section id="page-network" class="page-block" data-block="network">
+              <div class="glance" aria-label="Network now">
+                <div class="glance-main">
+                  <p class="overview-label">Path to client</p>
+                  <p class="overview-value" id="network-glance-path">—</p>
+                  <p class="overview-where" id="network-glance-note">—</p>
+                </div>
+                <div class="glance-stats" aria-label="Network numbers">
+                  <div class="glance-stat"><span class="glance-label">Latency</span><b id="network-glance-latency">—</b></div>
+                  <div class="glance-stat"><span class="glance-label">Internet</span><b id="network-glance-internet">—</b></div>
                 </div>
               </div>
-
-              <div class="card" id="session-card">
-                <h3>Session</h3>
-                <div class="detail-grid">
-                  <div class="detail"><span>Virtual screen</span><b id="session-output">—</b></div>
-                </div>
-                <div class="form-group">
-                  <button id="session-end" class="btn btn-primary btn-compact" type="button">End session</button>
-                  <p class="note-line" id="session-end-note">Also puts the laptop panel back.</p>
-                </div>
-              </div>
-
-              <div class="card">
-                <h3>Virtual screen</h3>
-                <div class="detail-grid">
-                  <div class="detail"><span>Size in force</span><b id="display-size">—</b></div>
-                  <div class="detail"><span>Chosen by</span><b id="display-size-source">—</b></div>
-                  <div class="detail"><span>Mode</span><b id="display-mode-value">—</b></div>
-                </div>
-                <div class="form-group">
-                  <label for="display-resolution-select">Change size</label>
-                  <select id="display-resolution-select" class="select-input"></select>
-                  <p class="note-line" id="display-resolution-note">—</p>
-                </div>
-              </div>
-
-              <div class="card">
-                <h3>Panel output</h3>
-                <div class="form-group">
-                  <label for="display-target-select" id="display-target-label">Panel to switch off in Only mode</label>
-                  <select id="display-target-select" class="select-input"></select>
-                  <p class="note-line" id="display-target-note">—</p>
-                </div>
-              </div>
-
-              <div class="card">
-                <h3>Profile</h3>
-                <div class="status-grid">
-                  <div class="status-item">
-                    <span class="label">Profile</span>
-                    <span id="display-profile-current" class="value">—</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- Streaming Page -->
-          <section id="page-streaming" class="page" data-page="streaming">
-            <div class="page-content">
-              <h2>Streaming</h2>
-
-              <div class="card" id="restart-banner" style="display: none;">
-                <div class="banner banner-warn">
-                  <p>Restart required for changes to take effect.</p>
-                  <button id="btn-restart-sunshine" class="btn btn-warn" data-command="sunshine.restart">Restart Now</button>
-                </div>
-              </div>
-
-              <form id="sunshine-form" class="form-group">
-                <div id="sunshine-fields"></div>
-              </form>
-            </div>
-          </section>
-
-          <!-- Pairing Page -->
-          <section id="page-pairing" class="page" data-page="pairing">
-            <div class="page-content">
-              <h2>Pairing</h2>
-
-              <div class="card">
-                <h3>Current PIN</h3>
-                <div class="pin-display">
-                  <div class="pin-box">
-                    <span id="pin-code" class="pin-code">—</span>
-                  </div>
-                  <button id="btn-copy-pin" class="btn btn-secondary" aria-label="Copy PIN">Copy</button>
-                  <p class="text-dim" id="pin-expires">Expires in —</p>
-                </div>
-              </div>
-
-              <div class="card">
-                <h3>Pair Another Device</h3>
-                <p class="text-dim">Open <b id="pair-address">—</b> on that device and enter the PIN above. Every device that pairs appears in the list below and can be revoked at any time.</p>
-              </div>
-
-              <div class="card" id="pair-second-card" hidden>
-                <h3>Second device</h3>
-                <p class="note-line" id="pair-second-note"></p>
-                <div class="form-row">
-                  <label for="pair-second-pin">Digits shown on that device</label>
-                  <input id="pair-second-pin" type="text" inputmode="numeric" autocomplete="one-time-code"
-                         pattern="[0-9]*" maxlength="8" placeholder="PIN">
-                </div>
-                <button id="pair-second-approve" class="btn btn-primary">Approve device</button>
-              </div>
-
-              <div class="card">
-                <h3>Known Clients</h3>
-                <div id="clients-list" class="clients-list"></div>
-                <button id="btn-prune-clients" class="btn btn-secondary btn-small" style="margin-top: 0.75rem;">Forget stale devices</button>
-              </div>
-            </div>
-          </section>
-
-          <!-- Input Page -->
-          <section id="page-input" class="page" data-page="input">
-            <div class="page-content">
-              <h2>Input</h2>
-
-              <div class="card">
-                <h3>Gesture Bindings</h3>
-                <div id="gestures-list"></div>
-              </div>
-
-              <div class="card">
-                <h3>Profile Toggles</h3>
-                <div id="profile-toggles"></div>
-              </div>
-            </div>
-          </section>
-
-          <!-- Network Page -->
-          <section id="page-network" class="page" data-page="network">
-            <div class="page-content">
-              <h2>Network</h2>
-
               <div class="card" id="network-card">
                 <div class="card-head">
                   <h3>Connection</h3>
@@ -701,22 +624,22 @@
                   <ol class="speed-history-list" id="speed-history-list"></ol>
                 </details>
               </div>
-
-              <div class="card">
-                <h3>Sunshine Network Settings</h3>
-                <form id="network-sunshine-form" class="form-group"></form>
+            </section>
+          </div>
+          <div id="view-devices" class="view page-content" data-view="devices">
+            <h2 class="view-title">Devices</h2>
+            <section id="page-ipad" class="page-block" data-block="ipad">
+              <div class="glance" aria-label="Devices now">
+                <div class="glance-main">
+                  <p class="overview-label">iPad</p>
+                  <p class="overview-value" id="devices-glance-name">—</p>
+                  <p class="overview-where" id="devices-glance-note">—</p>
+                </div>
+                <div class="glance-stats" aria-label="iPad numbers">
+                  <div class="glance-stat"><span class="glance-label">Battery</span><b id="devices-glance-battery">—</b></div>
+                  <div class="glance-stat"><span class="glance-label">Clients</span><b id="devices-glance-clients">—</b></div>
+                </div>
               </div>
-
-            </div>
-          </section>
-
-          <!-- Telemetry Page -->
-          <section id="page-ipad" class="page" data-page="ipad">
-            <div class="page-content">
-            <div class="page-head">
-              <h2 title="Read over the cable: battery, storage, profiles, crash logs and lock state. Values update as the device is read.">iPad</h2>
-            </div>
-
             <div class="card">
               <div class="card-head"><h3>Device</h3><span class="badge" id="ipad-badge">checking</span></div>
               <div class="detail-grid">
@@ -742,7 +665,8 @@
                 <p class="note-line" id="ipad-storage-text">—</p>
               </div>
             </div>
-
+              <details class="settings-details" id="ipad-more">
+                <summary>Profiles, logs and crash reports</summary>
             <div class="card">
               <div class="card-head"><h3>Profiles</h3></div>
               <p class="note-line">Sideloaded apps stop launching when their profile lapses.</p>
@@ -763,13 +687,73 @@
               <p class="note-line">Copied off the device.</p>
               <div id="ipad-crashes" class="clients-list"></div>
             </div>
-            </div>
-          </section>
+              </details>
+            </section>
+            <section id="page-pairing" class="page-block" data-block="pairing">
+              <h2 class="block-title">Pairing</h2>
+              <div class="card">
+                <h3>Current PIN</h3>
+                <div class="pin-display">
+                  <div class="pin-box">
+                    <span id="pin-code" class="pin-code">—</span>
+                  </div>
+                  <button id="btn-copy-pin" class="btn btn-secondary" aria-label="Copy PIN">Copy</button>
+                  <p class="text-dim" id="pin-expires">Expires in —</p>
+                </div>
+              </div>
 
-          <section id="page-telemetry" class="page" data-page="telemetry">
-            <div class="page-content">
-              <h2>Telemetry</h2>
+              <div class="card">
+                <h3>Pair Another Device</h3>
+                <p class="text-dim">Open <b id="pair-address">—</b> on that device and enter the PIN above. Every device that pairs appears in the list below and can be revoked at any time.</p>
+              </div>
 
+              <div class="card" id="pair-second-card" hidden>
+                <h3>Second device</h3>
+                <p class="note-line" id="pair-second-note"></p>
+                <div class="form-row">
+                  <label for="pair-second-pin">Digits shown on that device</label>
+                  <input id="pair-second-pin" type="text" inputmode="numeric" autocomplete="one-time-code"
+                         pattern="[0-9]*" maxlength="8" placeholder="PIN">
+                </div>
+                <button id="pair-second-approve" class="btn btn-primary">Approve device</button>
+              </div>
+
+              <div class="card">
+                <h3>Known Clients</h3>
+                <div id="clients-list" class="clients-list"></div>
+                <button id="btn-prune-clients" class="btn btn-secondary btn-small" style="margin-top: 0.75rem;">Forget stale devices</button>
+              </div>
+            </section>
+            <section id="page-input" class="page-block" data-block="input">
+              <h2 class="block-title">Input</h2>
+              <div class="card">
+                <h3>Gesture Bindings</h3>
+                <div id="gestures-list"></div>
+              </div>
+
+              <div class="card">
+                <h3>Profile Toggles</h3>
+                <div id="profile-toggles"></div>
+              </div>
+            </section>
+          </div>
+          <div id="view-more" class="view page-content" data-view="more">
+            <h2 class="view-title">More</h2>
+            <section id="page-streaming" class="page-block" data-block="streaming">
+              <h2 class="block-title">Streaming</h2>
+              <div class="card" id="restart-banner" style="display: none;">
+                <div class="banner banner-warn">
+                  <p>Restart required for changes to take effect.</p>
+                  <button id="btn-restart-sunshine" class="btn btn-warn" data-command="sunshine.restart">Restart Now</button>
+                </div>
+              </div>
+
+              <form id="sunshine-form" class="form-group">
+                <div id="sunshine-fields"></div>
+              </form>
+            </section>
+            <section id="page-telemetry" class="page-block" data-block="telemetry">
+              <h2 class="block-title">Telemetry</h2>
               <div class="card">
                 <h3>Target</h3>
                 <div class="segmented-group" id="telemetry-target-segmented" role="group" aria-label="Telemetry target">
@@ -782,6 +766,11 @@
               <div class="card">
                 <h3>Connections</h3>
                 <div id="connections-matrix" class="connections-matrix"></div>
+              </div>
+
+              <div class="card" id="temperature-card">
+                <h3>Temperatures</h3>
+                <div id="telemetry-groups" class="temp-groups" hidden></div>
               </div>
 
               <div class="card">
@@ -799,15 +788,9 @@
               <div class="card">
                 <button id="btn-export-telemetry" class="btn btn-secondary btn-block" data-command="telemetry.export">Export CSV</button>
               </div>
-            </div>
-          </section>
-
-          <!-- Settings Page -->
-          <section id="page-settings" class="page" data-page="settings">
-            <div class="page-content">
-              <h2>Settings</h2>
-
-              <!-- General -->
+            </section>
+            <section id="page-settings" class="page-block" data-block="settings">
+              <h2 class="block-title">Settings</h2>
               <div class="card">
                 <h3>General</h3>
                 <div class="form-group">
@@ -832,6 +815,16 @@
               </div>
 
               <!-- Appearance -->
+              <div class="card" id="about-card">
+                <h3>About</h3>
+              <dl class="meta-list">
+                <div><dt>Application</dt><dd id="status-app-name">—</dd></div>
+                <div><dt>Version</dt><dd id="status-app-version">—</dd></div>
+                <div><dt>Host</dt><dd id="status-app-host">—</dd></div>
+                <div><dt>Sunshine</dt><dd id="status-sunshine">—</dd></div>
+                <div><dt>Display mode</dt><dd id="status-display-mode">—</dd></div>
+              </dl>
+              </div>
               <div class="card">
                 <h3>Appearance</h3>
                 <div id="theme-selector"></div>
@@ -868,31 +861,6 @@
                 </div>
               </div>
 
-              <!-- Touch profile -->
-              <div class="card" id="touch-settings-card">
-                <h3>Touch profile</h3>
-                <label class="toggle">
-                  <span class="toggle-label">Touch profile in iPad-only mode</span>
-                  <button type="button" class="toggle-switch" id="toggle-touch-profile"
-                          role="switch" aria-label="Touch profile in iPad-only mode"></button>
-                </label>
-                <p class="note-line" id="touch-settings-note" title="Applies a touch-first KDE configuration only while the iPad is the sole display; your desktop configuration comes back the moment that stops being true.">
-                  Off by default. Applies only while the iPad is the only display.
-                </p>
-                <div class="status-item">
-                  <span class="label">Active profile</span>
-                  <span id="touch-active-profile" class="value">—</span>
-                </div>
-                <div class="status-item">
-                  <span class="label">Streamed input</span>
-                  <span id="touch-input-devices" class="value">—</span>
-                </div>
-                <div class="status-item">
-                  <span class="label">Your desktop backup</span>
-                  <span id="touch-backup-path" class="value">—</span>
-                </div>
-              </div>
-
               <!-- Profiles -->
               <div class="card">
                 <h3>Profiles</h3>
@@ -913,9 +881,8 @@
                 </div>
               </div>
 
-              <!-- Advanced -->
-              <div class="card">
-                <h3>Advanced</h3>
+              <details class="settings-details card" id="audit-details">
+                <summary>Audit log</summary>
                 <div class="form-group">
                   <div class="status-item">
                     <span class="label">Audit Log</span>
@@ -931,31 +898,45 @@
                     <tbody id="audit-tbody"></tbody>
                   </table>
                 </div>
-              </div>
-
-              <!-- Disconnect -->
+              </details>
               <div class="card">
                 <button id="btn-disconnect" class="btn btn-danger btn-block">Disconnect This Device</button>
               </div>
-            </div>
-          </section>
+            </section>
+          </div>
         </div>
       </main>
 
-      <!-- Bottom tab bar for small screens -->
-      <nav id="tab-bar" class="tab-bar" role="tablist" aria-label="Quick navigation">
-        <a href="#" data-page="dashboard" role="tab" class="tab-btn" aria-label="Dashboard">Dashboard</a>
-        <a href="#" data-page="overview" role="tab" class="tab-btn active" aria-label="Overview">Overview</a>
-        <a href="#" data-page="display" role="tab" class="tab-btn" aria-label="Display">Display</a>
-        <a href="#" data-page="streaming" role="tab" class="tab-btn" aria-label="Streaming">Streaming</a>
-        <a href="#" data-page="settings" role="tab" class="tab-btn" aria-label="Settings">Settings</a>
+      <!-- Floating dock: the only navigation, at every width. -->
+      <nav id="tab-bar" class="tab-bar dock" aria-label="Main navigation">
+        <a href="#" data-page="live" class="tab-btn active" id="dock-live" aria-current="page">
+          <span class="dock-icon-wrap"><svg class="dock-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><span class="dock-live-dot" id="dock-live-dot" hidden></span></span>
+          <span class="dock-label">Live</span>
+        </a>
+        <a href="#" data-page="display" class="tab-btn" id="dock-display">
+          <span class="dock-icon-wrap"><svg class="dock-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg></span>
+          <span class="dock-label">Display</span>
+        </a>
+        <a href="#" data-page="network" class="tab-btn" id="dock-network">
+          <span class="dock-icon-wrap"><svg class="dock-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg></span>
+          <span class="dock-label">Network</span>
+        </a>
+        <a href="#" data-page="devices" class="tab-btn" id="dock-devices">
+          <span class="dock-icon-wrap"><svg class="dock-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="16" height="20" x="4" y="2" rx="2" ry="2"/><line x1="12" x2="12.01" y1="18" y2="18"/></svg></span>
+          <span class="dock-label">Devices</span>
+        </a>
+        <a href="#" data-page="more" class="tab-btn" id="dock-more">
+          <span class="dock-icon-wrap"><svg class="dock-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></span>
+          <span class="dock-label">More</span>
+        </a>
       </nav>
     </div>
 
-    <!-- Dashboard node detail drawer -->
+    <!-- Bottom sheet: node and link details from the topology -->
     <div id="dash-drawer-scrim" class="dash-drawer-scrim" hidden></div>
-    <aside id="dash-drawer" class="dash-drawer" role="dialog" aria-modal="true"
+    <aside id="dash-drawer" class="dash-drawer sheet" role="dialog" aria-modal="true"
            aria-labelledby="dash-drawer-title" hidden>
+      <div class="sheet-grabber" aria-hidden="true"></div>
       <div class="dash-drawer-head">
         <div>
           <h3 id="dash-drawer-title">Details</h3>
@@ -965,6 +946,26 @@
                 aria-label="Close details">×</button>
       </div>
       <div class="dash-drawer-body" id="dash-drawer-body"></div>
+    </aside>
+
+    <!-- Bottom sheet: warnings -->
+    <div id="warnings-scrim" class="dash-drawer-scrim" hidden></div>
+    <aside id="warnings-sheet" class="dash-drawer sheet" role="dialog" aria-modal="true"
+           aria-labelledby="warnings-sheet-title" hidden>
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="dash-drawer-head">
+        <div>
+          <h3 id="warnings-sheet-title">Warnings</h3>
+          <p id="warnings-sheet-subtitle"></p>
+        </div>
+        <button id="warnings-sheet-close" class="dash-drawer-close" type="button"
+                aria-label="Close warnings">×</button>
+      </div>
+      <div class="dash-drawer-body">
+        <div id="warnings-card" aria-live="polite">
+          <ul id="warnings-list" class="list-unstyled"></ul>
+        </div>
+      </div>
     </aside>
 
     <!-- Modal Overlay -->

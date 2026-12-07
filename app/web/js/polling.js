@@ -44,7 +44,7 @@
 
     async refreshLive() {
       this.liveTimer = null;
-      if (!this.liveActive || this.currentPage !== 'telemetry' || !this.token
+      if (!this.liveActive || !this.isPageActive('telemetry') || !this.token
           || document.visibilityState !== 'visible') {
         return;   // paused; visibilitychange starts the chain again on return
       }

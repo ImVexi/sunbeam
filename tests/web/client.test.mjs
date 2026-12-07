@@ -212,7 +212,7 @@ async function run() {
     check("sunshine settings rendered", sunSelects.length >= 2, `${sunSelects.length} selects`);
 
     // The PIN is rendered when the Pairing page is on screen, not on every state push.
-    const pairingLink = Array.from(doc.querySelectorAll("[data-page]")).find(n => n.dataset.page === "pairing");
+    const pairingLink = Array.from(doc.querySelectorAll("[data-page]")).find(n => n.dataset.page === "devices");
     if (pairingLink) {
       pairingLink.dispatchEvent(new window.Event("click", { bubbles: true }));
       await sleep(30);
@@ -226,15 +226,20 @@ async function run() {
     await sleep(60);
     const doc = window.document;
     const navs = Array.from(doc.querySelectorAll("[data-page]"));
-    check("navigation has entries", navs.length >= 8, `${navs.length} nav items`);
-    for (const label of ["display", "streaming", "pairing", "input", "network", "telemetry", "settings"]) {
-      const link = navs.find((n) => n.dataset.page === label);
+    check("navigation is a dock of five", navs.length === 5, `${navs.length} nav items`);
+    // Every older page name still resolves to a view, and its block exists inside it.
+    const viewOf = { display: "display", streaming: "more", pairing: "devices", input: "devices",
+                     network: "network", telemetry: "more", settings: "more", dashboard: "live",
+                     overview: "live", ipad: "devices" };
+    for (const label of Object.keys(viewOf)) {
+      const link = navs.find((n) => n.dataset.page === viewOf[label]);
       check(`nav target exists: ${label}`, Boolean(link));
       if (link) {
         link.dispatchEvent(new window.Event("click", { bubbles: true }));
         await sleep(10);
         const section = doc.getElementById(`page-${label}`) || doc.querySelector(`[data-page-section="${label}"]`);
         check(`page section present: ${label}`, Boolean(section));
+        check(`view shown for ${label}`, doc.getElementById(`view-${viewOf[label]}`).classList.contains("active"));
       }
     }
   }
@@ -272,7 +277,7 @@ async function run() {
     await sleep(60);
     const doc = window.document;
     
-    const telemetryLink = Array.from(doc.querySelectorAll("[data-page]")).find(n => n.dataset.page === "telemetry");
+    const telemetryLink = Array.from(doc.querySelectorAll("[data-page]")).find(n => n.dataset.page === "more");
     if (telemetryLink) {
       telemetryLink.dispatchEvent(new window.Event("click", { bubbles: true }));
       await sleep(20);

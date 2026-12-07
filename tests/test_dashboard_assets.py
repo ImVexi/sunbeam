@@ -15,13 +15,14 @@ INDEX = (WEB / "index.html").read_text(encoding="utf-8")
 
 
 def dashboard_markup() -> str:
-    return INDEX.split('id="page-dashboard"', 1)[1].split("<!-- Overview Page -->", 1)[0]
+    return INDEX.split('id="page-dashboard"', 1)[1].split('id="view-display"', 1)[0]
 
 
 def test_dashboard_page_is_registered_once_and_has_a_section():
     assert INDEX.count('id="page-dashboard"') == 1
-    assert INDEX.count('data-page="dashboard"') == 3  # section + sidebar + phone tab
-    assert INDEX.count('aria-label="Dashboard"') == 1  # phone tab entry
+    # The dashboard is a block of the Live view; the dock reaches it through "live".
+    assert INDEX.count('data-block="dashboard"') == 1
+    assert INDEX.count('data-page="live"') == 1  # the dock item
     section = dashboard_markup()
     assert 'id="dash-svg"' in section
     assert 'id="dash-canvas"' in section

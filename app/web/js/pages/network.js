@@ -123,17 +123,6 @@
       const reason = document.getElementById('network-path-reason');
       if (reason) reason.textContent = network.path?.reason || '';
 
-      const sunshineForm = document.getElementById('network-sunshine-form');
-      if (sunshineForm) {
-        sunshineForm.innerHTML = '';
-        const rows = (this.state?.sunshine?.rows || []).filter(row => row.group === 'network');
-        if (!rows.length) {
-          sunshineForm.innerHTML = '<p class="text-dim">Sunshine reports no network settings.</p>';
-        } else {
-          rows.forEach(row => sunshineForm.appendChild(this.renderSunshineField(row)));
-        }
-      }
-
       const hotspot = network.hotspot || {};
       const config = hotspot.config || {};
       const plan = hotspot.plan || {};

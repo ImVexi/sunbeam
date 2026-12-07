@@ -143,6 +143,8 @@
       document.addEventListener('keydown', event => {
         if (event.key === 'Escape' && this.dashSelection) this.closeDashboardDrawer();
       });
+      this.attachSheetGestures(document.getElementById('dash-drawer'),
+        () => this.closeDashboardDrawer());
 
       const svg = document.getElementById('dash-svg');
       if (svg) {
@@ -1567,7 +1569,7 @@
       const badge = document.getElementById('dash-preview-on');
       const flag = document.getElementById('dash-preview-flag');
       const watching = Number(preview.watching || 0) > 0;
-      const onPage = this.currentPage === 'dashboard' && !document.hidden;
+      const onPage = this.isPageActive('dashboard') && !document.hidden;
       const active = enabled && this.dashPreviewWanted && onPage && !this.dashPreviewError;
 
       if (box) {
@@ -1602,9 +1604,9 @@
       if (this.dashPreviewTimer) return;
       const tick = async () => {
         this.dashPreviewTimer = 0;
-        if (!this.dashPreviewWanted || this.currentPage !== 'dashboard' || document.hidden) return;
+        if (!this.dashPreviewWanted || !this.isPageActive('dashboard') || document.hidden) return;
         await this.fetchDashboardPreview();
-        if (this.dashPreviewWanted && this.currentPage === 'dashboard' && !document.hidden) {
+        if (this.dashPreviewWanted && this.isPageActive('dashboard') && !document.hidden) {
           this.dashPreviewTimer = setTimeout(tick, 1000);
         }
       };
@@ -1660,26 +1662,16 @@
     openDashboardDrawer(id) {
       this.dashSelection = id;
       this.renderDashboardDrawer();
-      const drawer = document.getElementById('dash-drawer');
-      const scrim = document.getElementById('dash-drawer-scrim');
-      if (drawer) {
-        drawer.hidden = false;
-        drawer.classList.add('open');
-      }
-      if (scrim) scrim.hidden = false;
+      this.openSheet(document.getElementById('dash-drawer'),
+                     document.getElementById('dash-drawer-scrim'));
       const close = document.getElementById('dash-drawer-close');
       if (close && close.focus) close.focus();
     },
 
     closeDashboardDrawer() {
       this.dashSelection = null;
-      const drawer = document.getElementById('dash-drawer');
-      const scrim = document.getElementById('dash-drawer-scrim');
-      if (drawer) {
-        drawer.hidden = true;
-        drawer.classList.remove('open');
-      }
-      if (scrim) scrim.hidden = true;
+      this.closeSheet(document.getElementById('dash-drawer'),
+                      document.getElementById('dash-drawer-scrim'));
     },
 
     renderDashboardDrawer() {
