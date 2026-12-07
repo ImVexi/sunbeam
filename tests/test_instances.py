@@ -85,7 +85,8 @@ def test_config_rendering(tmp_path):
     assert conf["adapter_name"] == "/dev/dri/renderD128"
     prep = json.loads(conf["global_prep_cmd"])
     assert prep[0]["do"] == "/u/vdisplay start --name Sunbeam-1 --position left"
-    assert prep[0]["undo"] == "/u/vdisplay stop --name Sunbeam-1"
+    # Sunshine runs "undo" on client disconnect; the unit, not the prep, owns the output.
+    assert prep[0]["undo"] == ""
     assert "eDP-1" not in mgr.conf_path(1).read_text()
     assert row["unit"] == "sunshine-sunbeam@1.service" and row["active"] is True
     assert ["systemctl", "--user", "enable", "--now", "sunshine-sunbeam@1.service"] in fake.calls
