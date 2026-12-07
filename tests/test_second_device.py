@@ -101,7 +101,7 @@ def test_row_state_starting_waiting_connected_error(tmp_path):
     box["client"] = "Pixel 8"
     row = mgr.list()[0]
     assert row["state"] == "connected" and row["client"] == "Pixel 8"
-    assert row["name"] == mgr.sunshine_name(1) == "box (second screen 1)"
+    assert row["name"] == mgr.sunshine_name(1) == "box-second-screen-1"
     fake.active.clear()
     row = mgr.list()[0]
     assert row["state"] == "error" and row["reason"]

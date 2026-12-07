@@ -162,7 +162,9 @@ def second_screen_name(hostname: str, slot: int) -> str:
     to whichever instance registers second, so the two entries could not be told
     apart in Moonlight's list - picking the wrong one mirrored the first device.
     """
-    return f"{hostname} (second screen {int(slot)})"
+    # Dashes only: Sunshine sanitises the mDNS instance name by dropping anything that
+    # is not alphanumeric or a dash, so brackets or spaces would be cut off there.
+    return f"{hostname}-second-screen-{int(slot)}"
 
 
 def render_conf(slot: int, main_conf: Dict[str, str], *, hostname: str, runtime_dir: str,
