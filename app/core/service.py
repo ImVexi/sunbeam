@@ -741,7 +741,11 @@ class AppService:
         from app.core import displays
 
         result = displays.apply_layout(self.displays_state(), positions,
-                                       apply=bool(payload.get("apply", True)))
+                                       apply=bool(payload.get("apply", True)),
+                                       verify=lambda: displays.annotate_usage(
+                                           self.display_probe().read(force=True),
+                                           instances=[],
+                                           stream=self.stream_state()))
         self.display_probe().invalidate()
         if result.get("applied"):
             self._notify("displays.layout", applied=True)

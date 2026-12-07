@@ -352,7 +352,8 @@ def annotate_usage(payload: Mapping, *, instances: Optional[Sequence[Mapping]] =
 
 
 def apply_layout(state: Mapping, positions: Mapping[str, str], *,
-                 runner: Optional[Runner] = None, apply: bool = True) -> dict:
+                 runner: Optional[Runner] = None, apply: bool = True,
+                 verify: Optional[Callable[[], Mapping]] = None) -> dict:
     """Move virtual outputs to a side of the panel, with KWin's non-negative rule.
 
     ``positions`` maps a real connector name (``Virtual-Monitor``) to one of
@@ -456,6 +457,35 @@ def apply_layout(state: Mapping, positions: Mapping[str, str], *,
                 "layout": [item.to_dict() for item in placements],
                 "panel": panel_placement.to_dict(),
                 "reason": "kscreen-doctor rejected the layout: " + (output.strip()[:200] or f"exit {rc}")}
+    # Exit status is not evidence: KWin answers 0 and ignores a move it does not like.
+    # When the plan needed the laptop screen out of the origin and the compositor would
+    # not move it, the display and the panel now sit on the same coordinates — measured
+    # by everything downstream as "mirroring". Put the display beside the panel instead
+    # and say so, rather than reporting success for a layout that did not happen.
+    if translated and verify is not None:
+        time.sleep(0.4)
+        after = verify() or {}
+        rows = {row.get("name"): row for row in after.get("outputs") or []}
+        moved_panel = rows.get(panel_placement.name) or {}
+        if (int(moved_panel.get("x") or -1), int(moved_panel.get("y") or -1)) != \
+                (panel_placement.x, panel_placement.y):
+            fallback = {"name": placements[0].name, "width": placements[0].width,
+                        "height": placements[0].height,
+                        "scale": 1.0, "position": "right"}
+            try:
+                fallback_panel, fallback_items = layout_mod.plan_with_panel(
+                    int(panel.get("width") or 0), int(panel.get("height") or 0),
+                    [fallback], panel_name=str(panel.get("name") or "panel"))
+            except ValueError:
+                fallback_panel, fallback_items = None, []
+            if fallback_panel is not None:
+                run(["kscreen-doctor", *[p.kscreen_arg() for p in fallback_items]])
+            return {"applied": False, "argv": list(argv),
+                    "layout": [item.to_dict() for item in placements],
+                    "panel": panel_placement.to_dict(),
+                    "reason": "this desktop keeps the laptop screen at 0,0, so a display "
+                              "cannot go to its left or above it; it was put back on the "
+                              "right instead"}
     return {"applied": True, "argv": list(argv),
             "layout": [item.to_dict() for item in placements],
             "panel": panel_placement.to_dict(), "reason": ""}
