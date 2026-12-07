@@ -423,7 +423,20 @@ def apply_layout(state: Mapping, positions: Mapping[str, str], *,
                 "layout": [item.to_dict() for item in placements],
                 "panel": panel_placement.to_dict(),
                 "reason": "dry run: nothing was applied"}
-    rc, output = (runner or _default_runner)(argv)
+    run = runner or _default_runner
+    # KWin drops a reposition that would overlap anything at the moment it is applied,
+    # and it drops it silently: the call still exits 0. Moving a display from the right
+    # side to the left asks for exactly that (the panel and the display both want 0,0 in
+    # the middle of the change), which is how a virtual display ended up disabled and the
+    # client fell back to a mirror of the panel. Park the movers clear of everything
+    # first, then apply the real layout once the space they want is empty.
+    parked = [item for item in placements
+              if _overlaps_anything(item, panel, outputs)]
+    if parked:
+        parking = _parking_args(parked, panel_placement, outputs)
+        if parking:
+            run(["kscreen-doctor", *parking])
+    rc, output = run(argv)
     if rc != 0:
         return {"applied": False, "argv": list(argv),
                 "layout": [item.to_dict() for item in placements],
@@ -432,6 +445,42 @@ def apply_layout(state: Mapping, positions: Mapping[str, str], *,
     return {"applied": True, "argv": list(argv),
             "layout": [item.to_dict() for item in placements],
             "panel": panel_placement.to_dict(), "reason": ""}
+
+
+def _overlaps_anything(item, panel, outputs) -> bool:
+    """True when `item`'s target box sits on top of an output that is still there."""
+    for row in outputs:
+        if row.get("name") == item.name or not row.get("enabled"):
+            continue
+        x = int(row.get("x") or 0)
+        y = int(row.get("y") or 0)
+        w = int(row.get("width") or 0)
+        h = int(row.get("height") or 0)
+        if (item.x < x + w and x < item.x + item.width
+                and item.y < y + h and y < item.y + item.height):
+            return True
+    return False
+
+
+def _parking_args(items, panel_placement, outputs) -> list:
+    """kscreen-doctor args that move `items` into free space on the right, one by one.
+
+    Parking does not need to be tidy: the real layout follows immediately. It only has to
+    be somewhere no other output occupies, so the final move cannot be dropped.
+    """
+    edge = 0
+    for row in list(outputs):
+        x = int(row.get("x") or 0)
+        w = int(row.get("width") or 0)
+        edge = max(edge, x + w)
+    edge = max(edge, panel_placement.x + panel_placement.width)
+    args = []
+    for index, item in enumerate(items):
+        name = item.name
+        prefix = "" if name.startswith(("Virtual-", "eDP", "HDMI", "DP", "panel")) else "Virtual-"
+        x = edge + index * (item.width + 16)
+        args.append(f"output.{prefix}{name}.position.{x},0")
+    return args
 
 
 def _side_from_geometry(panel: Mapping, row: Mapping) -> str:

@@ -944,8 +944,10 @@
       if (!plan.ok) return;
       const width = this.dashboardMapSize().width;
       const height = this.dashboardMapSize().height;
-      const frame = this.computeSceneFrame({ ...scene, bounds: plan.bounds },
-        width, height, this.dashTopology || { nodes: [] });
+      // Ghosts are drawn in the map's own coordinate system, not the plan's bounds: a
+      // plan that grows to the left shifts that box's origin, and the preview then draws
+      // the dragged display on top of the one it is being placed beside.
+      const frame = this.computeSceneFrame(scene, width, height, this.dashTopology || { nodes: [] });
       plan.boxes.forEach(box => {
         const rect = frame.fit.rect(box);
         layer.appendChild(svgEl('rect', {
