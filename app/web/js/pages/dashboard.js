@@ -1422,7 +1422,7 @@
       if (note) {
         note.textContent = scene && !scene.available
           ? 'Display geometry unavailable: ' + (scene.reason || 'not reported')
-          : 'Every row opens the same detail as the map.';
+          : '';
       }
     },
 

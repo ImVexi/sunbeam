@@ -303,7 +303,10 @@
 
 .dash-display-off .dash-display-name,
 .dash-display-off .dash-display-meta {
-  opacity: 0.55;
+  /* Dim by colour, not opacity: 55% white on the map surface was 2.5:1 at 11px, and this
+     label is how you identify the screen. The dashed frame already says "off". */
+  fill: var(--text-dim);
+  opacity: 1;
 }
 
 .dash-display-screen {
@@ -1155,7 +1158,9 @@
 /* ---- responsive -------------------------------------------------------- */
 
 @media (max-width: 1180px) {
-  .dash-map { margin-right: calc(-1 * var(--pad-r)); }
+  /* Full width without eating the right gutter: the negative margin used to run the
+     map flush to the screen edge while everything else kept 16px. */
+  .dash-map { margin-right: 0; }
   .dash-layout > .dash-side { grid-column: 1; grid-row: auto; }
   .dash-layout {
     grid-template-columns: minmax(0, 1fr);

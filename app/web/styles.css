@@ -1220,7 +1220,8 @@ input[type="checkbox"][role="switch"]:disabled {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--r-md);
   background-color: var(--surface-alt);
-  border: 0;
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.28);
   min-width: 200px;
   animation: slideIn 0.3s ease;
   pointer-events: auto;
@@ -1311,6 +1312,9 @@ input[type="checkbox"][role="switch"]:disabled {
 /* Select Input */
 .select-input {
   cursor: pointer;
+  /* A select whose background matches the page reads as two stray hairlines when it has
+     no value; give every select a visible surface. */
+  background-color: var(--surface-alt);
 }
 
 /* Input with inline feedback */
