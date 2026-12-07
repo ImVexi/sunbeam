@@ -1454,8 +1454,29 @@
       try { stored = global.localStorage.getItem('sunbeam_dash_preview'); } catch (err) { /* private mode */ }
       this.dashPreviewWanted = stored === '1';
       box.checked = this.dashPreviewWanted;
-      box.addEventListener('change', () => {
+      box.addEventListener('change', async () => {
         this.dashPreviewWanted = box.checked;
+        // The switch is the whole control: when the host has previews off, turning it
+        // on here switches them on there (host or its own link only; the server checks).
+        const hostOn = !!(this.state && this.state.preview && this.state.preview.enabled);
+        if (box.checked !== hostOn) {
+          try {
+            const response = await fetch('/api/preview/allow', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json',
+                         'Authorization': `Bearer ${this.token}` },
+              body: JSON.stringify({ enabled: box.checked }),
+            });
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok || !body.ok) {
+              this.dashPreviewError = body.error || `Could not change previews (HTTP ${response.status}).`;
+            } else if (this.state && this.state.preview) {
+              this.state.preview.enabled = body.enabled === true;
+            }
+          } catch (err) {
+            this.dashPreviewError = 'Could not reach the host to change previews.';
+          }
+        }
         try {
           global.localStorage.setItem('sunbeam_dash_preview', box.checked ? '1' : '0');
         } catch (err) { /* private mode */ }
@@ -1481,8 +1502,9 @@
       const active = enabled && this.dashPreviewWanted && onPage && !this.dashPreviewError;
 
       if (box) {
-        box.disabled = !enabled;
-        box.title = enabled ? '' : 'Previews are off on this host.';
+        box.disabled = false;
+        box.checked = this.dashPreviewWanted && enabled;
+        box.title = '';
       }
       // Server-side truth: shown while any dashboard is actually receiving frames.
       if (badge) badge.hidden = !watching;
@@ -1490,8 +1512,8 @@
       if (card) card.hidden = !active;
       if (note) {
         if (!enabled) {
-          note.textContent = 'Off on this host. Set previews_enabled=true in remote.json '
-            + 'to allow a private 1 fps thumbnail.';
+          note.textContent = this.dashPreviewError
+            || 'Off. Turn on Screen preview to see a private 1 fps thumbnail.';
         } else if (!this.dashPreviewWanted) {
           note.textContent = 'Off. Nothing is captured until you turn this on.';
         } else if (this.dashPreviewError) {

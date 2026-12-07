@@ -557,20 +557,25 @@ def test_preview_is_opt_in_and_stops_when_the_dashboard_closes(browser, panel):
         panel.server._preview_broker = None
 
 
-def test_preview_stays_off_when_the_host_disables_it(browser, panel):
+def test_preview_switch_turns_host_previews_on(browser, panel):
+    """With previews off on the host, the switch is still live: ticking it asks the
+    host to turn them on (the host decides; the loopback test page is allowed)."""
+    panel.server.previews_enabled = False
+    panel.server._invalidate_state()
     with open_panel(browser, panel) as (page, probe):
+        page.evaluate("() => localStorage.setItem('sunbeam_dash_preview', '0')")
         go(page, "dashboard")
-        page.wait_for_function(
-            "() => Boolean(document.getElementById('dash-preview'))"
-            " && document.getElementById('dash-preview').disabled", timeout=5000)
-        assert page.locator("#dash-preview").is_disabled()
-        page.locator("#dash-preview").click(force=True)
-        page.wait_for_timeout(1200)
+        page.wait_for_function("() => Boolean(document.getElementById('dash-preview'))", timeout=5000)
+        page.wait_for_function("() => !document.getElementById('dash-preview').checked", timeout=5000)
+        assert page.locator("#dash-preview").is_enabled()
         assert not page.locator("#dash-preview-card").is_visible()
-        assert not page.locator("#dash-preview-on").is_visible(), \
-            "no preview is being watched, so the badge must be gone"
-        assert "Off on this host" in page.locator("#dash-preview-note").inner_text()
-        probe.assert_clean("preview disabled")
+        with page.expect_request(lambda r: r.url.endswith("/api/preview/allow")
+                                 and r.method == "POST") as req:
+            page.locator("#dash-preview").click()
+        assert '"enabled":true' in (req.value.post_data or "").replace(" ", "")
+        page.wait_for_timeout(300)
+        assert panel.server.previews_enabled is True
+    panel.server.previews_enabled = False
 
 
 @pytest.mark.parametrize("viewport", [(1440, 900), (1180, 820)], ids=["desktop", "ipad"])

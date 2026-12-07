@@ -14,6 +14,7 @@ API routes:
   POST /api/pair/code          -> rotate pairing code
   GET  /api/pair/code          -> get current code (loopback only)
   GET  /api/preview            -> opt-in JPEG thumbnail of one output
+  POST /api/preview/allow      -> switch host-side previews on/off (host/own link only)
   GET  /ws                     -> websocket stream
   GET  /                       -> static files
 
@@ -1078,6 +1079,28 @@ class RemoteServer:
         except Exception:  # noqa: BLE001 - a broken link probe must not open the gate
             return False
 
+    async def _handle_preview_allow(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
+        """POST /api/preview/allow {enabled} -> turn host-side previews on or off.
+
+        The dashboard's own switch. Only a paired session on the host or its own
+        cable/hotspot link may flip it - the same gate the frames themselves use - so a
+        device on the general LAN can never switch a screen preview on.
+        """
+        await self._check_auth(request)
+        if not self.preview_allowed_from(request):
+            return aiohttp.web.json_response(
+                {"ok": False,
+                 "error": "previews can only be switched on from the host or its own cable or hotspot link"},
+                status=403)
+        try:
+            data = await self._json_object(request)
+        except (json.JSONDecodeError, ValueError):
+            return aiohttp.web.json_response({"ok": False, "error": "invalid JSON"}, status=400)
+        self.previews_enabled = bool(data.get("enabled"))
+        self._save_remote_config()
+        self._invalidate_state()
+        return aiohttp.web.json_response({"ok": True, "enabled": self.previews_enabled})
+
     async def _handle_preview(self, request: aiohttp.web.Request) -> aiohttp.web.Response:
         """GET /api/preview?output=<name> -> one low-rate JPEG thumbnail."""
         client = await self._check_auth(request)
@@ -1691,6 +1714,7 @@ class RemoteServer:
         self._app.router.add_post("/api/pair/code", self._handle_pair_code_post)
         self._app.router.add_get("/api/pair/code", self._handle_pair_code_get)
         self._app.router.add_get("/api/preview", self._handle_preview)
+        self._app.router.add_post("/api/preview/allow", self._handle_preview_allow)
         self._app.router.add_get("/api/state", self._handle_state)
         self._app.router.add_get("/api/link", self._handle_link)
         self._app.router.add_post("/api/command", self._handle_command)

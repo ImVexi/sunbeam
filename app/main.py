@@ -788,6 +788,20 @@ class Controller:
 
         if plan.argv:
             _run_quiet(plan.argv)
+        # The stream's prep command lays the desktop out from vdisplay.conf, not from
+        # this controller. Without saving the choice there, Extended in the app lasted
+        # until the next connect, which put the desktop back to the saved Solo layout.
+        if name in ("extended", "only"):
+            try:
+                from app.core.vdisplay import VDisplay
+
+                VDisplay().mode(name)
+            except Exception as exc:  # noqa: BLE001 - layout already applied above
+                # Saved before vdisplay looks for an output; with no stream running there
+                # is nothing to lay out yet, which is not a failure.
+                if "no virtual output" not in str(exc):
+                    self.last_error = f"display mode not saved for the next stream: {exc}"
+                    return
         self.last_error = ""
 
     def start_stream(self):
