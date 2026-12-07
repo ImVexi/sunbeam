@@ -1586,3 +1586,44 @@ body.is-glass .dash-side {
                        border-left: 1px solid var(--border); }
   .dash-side > .card:first-child { border-left: 0; }
 }
+
+/* ==== Spacing fixes ======================================================
+   Chips: real inner padding and one height, so a number never touches the pill edge
+   and a chip with no number is not shorter than its neighbours. */
+.dash-chips { align-items: center; gap: var(--space-2); }
+.dash-chip,
+body.is-glass .dash-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  min-height: 34px;
+  padding: 0 14px;
+  line-height: 1;
+  border-radius: 999px;
+}
+.dash-chip b { margin-right: 0; font-size: 1.1rem; line-height: 1; }
+.dash-chip.is-live::before { margin-right: 0; vertical-align: 0; }
+
+/* Rail sections keep an inner margin at every width; the narrow layout puts them side
+   by side, so each one carries its own left and right padding. */
+.dash-side { padding: 0 var(--space-5); }
+.dash-side > .card,
+body.is-glass .dash-side > .card { padding: var(--space-4) 0; }
+@media (max-width: 1180px) {
+  .dash-side,
+  body.is-glass .dash-side { padding: 0; }
+  .dash-side > .card,
+  body.is-glass .dash-side > .card {
+    padding: var(--space-4) var(--space-5);
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+  .dash-side > .card:first-child,
+  body.is-glass .dash-side > .card:first-child { border-left: 0; }
+}
+@media (max-width: 700px) {
+  .dash-side > .card,
+  body.is-glass .dash-side > .card { flex-basis: 100%; border-left: 0; border-top: 1px solid var(--border); }
+  .dash-side > .card:first-child,
+  body.is-glass .dash-side > .card:first-child { border-top: 0; }
+}
