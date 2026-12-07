@@ -267,7 +267,8 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 }
 
 .sidebar-scroll {
-  padding: 1rem 0;
+  /* Keep the first nav item clear of the iPad status bar / multitasking handle. */
+  padding: calc(1rem + env(safe-area-inset-top, 0px)) 0 1rem;
 }
 
 .nav-section {
@@ -339,7 +340,9 @@ button, input, select, textarea, label, [role="tab"], [role="button"] {
 .page-content {
   max-width: 980px;
   margin: 0 auto;
-  padding: 2rem max(1rem, env(safe-area-inset-right)) calc(5rem + max(0, env(safe-area-inset-bottom))) max(1rem, env(safe-area-inset-left));
+  /* With the header hidden (wide layout) the page itself meets the top edge, where
+   * iPadOS draws the status bar and the multitasking handle over the content. */
+  padding: calc(2rem + env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right)) calc(5rem + max(0, env(safe-area-inset-bottom))) max(1rem, env(safe-area-inset-left));
 }
 
 .page-content h2 {

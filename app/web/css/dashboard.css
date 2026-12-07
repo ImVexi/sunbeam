@@ -30,6 +30,8 @@
 }
 
 .dash-head-controls {
+  grid-column: 1;
+  justify-content: flex-start;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -78,8 +80,11 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: var(--dash-gap);
-  align-items: stretch;
+  align-items: start;
 }
+
+/* The side column spans the map row and the options row under it. */
+.dash-layout > .dash-side { grid-column: 2; grid-row: 1 / span 2; }
 
 .dash-stage {
   min-width: 0;
@@ -1114,6 +1119,7 @@
 /* ---- responsive -------------------------------------------------------- */
 
 @media (max-width: 1180px) {
+  .dash-layout > .dash-side { grid-column: 1; grid-row: auto; }
   .dash-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1164,6 +1170,7 @@
   }
 
   .dash-head { order: 1; }
+  .dash-controls { order: 5; }
   .dash-table-card { order: 3; }
   .dash-side { order: 4; }
 

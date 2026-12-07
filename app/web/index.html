@@ -143,17 +143,6 @@
                   <h2>Mission control</h2>
                   <p class="dash-sub" id="dash-summary">Waiting for the first snapshot…</p>
                 </div>
-                <div class="dash-head-controls">
-                  <label class="dash-toggle" for="dash-motion">
-                    <input type="checkbox" id="dash-motion">
-                    Animate traffic
-                  </label>
-                  <label class="dash-toggle" for="dash-preview">
-                    <input type="checkbox" id="dash-preview">
-                    Screen preview
-                  </label>
-                  <span id="dash-preview-on" class="dash-preview-badge" hidden>Preview on</span>
-                </div>
               </div>
 
               <div class="dash-layout">
@@ -191,6 +180,20 @@
                     <span><i class="swatch stream"></i> streaming</span>
                     <span class="dash-legend-motion">particles = measured throughput</span>
                   </div>
+                </div>
+
+                <!-- Options sit below the map: the top edge of an iPad is covered by the
+                     status bar and the multitasking handle, so nothing tappable goes there. -->
+                <div class="dash-head-controls dash-controls" aria-label="Dashboard options">
+                  <label class="dash-toggle" for="dash-motion">
+                    <input type="checkbox" id="dash-motion">
+                    Animate traffic
+                  </label>
+                  <label class="dash-toggle" for="dash-preview">
+                    <input type="checkbox" id="dash-preview">
+                    Screen preview
+                  </label>
+                  <span id="dash-preview-on" class="dash-preview-badge" hidden>Preview on</span>
                 </div>
 
                 <aside class="dash-side">
