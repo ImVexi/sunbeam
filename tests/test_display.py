@@ -115,86 +115,12 @@ def _manager(outputs, argv_seen=None, connectors=None):
     return manager
 
 
-def test_only_mode_takes_the_panel_off_the_bus(real_output):
-    """Solo must not rely on kscreen: it reports success and changes nothing."""
-    state = parse_kscreen_doctor_output(FIXTURE.read_text())
-    for output in state:
-        if output.name == "eDP-1":
-            output.enabled = True
-    manager = _manager(state)
-    plan = manager.plan_mode(DisplayMode.ONLY, state)
-
-    assert "output.eDP-1.disable" not in plan.argv, "kscreen cannot disable the last panel"
-    assert plan.panel_ops[0][-2:] == ["eDP-1", "off"]
-    assert plan.panel_ops[1][-1] == "4"
 
 
-def test_only_mode_is_noop_when_already_correct(real_output):
-    # Already solo: the panel is off the bus, so there is nothing to do at all.
-    state = parse_kscreen_doctor_output(FIXTURE.read_text())
-    for output in state:
-        if output.name == "eDP-1":
-            output.enabled = False
-    connectors = [
-        Connector("eDP-1", "/sys/class/drm/card0-eDP-1", "disconnected", "disabled"),
-    ]
-    manager = _manager(state, connectors=connectors)
-    plan = manager.plan_mode(DisplayMode.ONLY, state)
-    assert plan.argv == []
-    assert plan.panel_ops == []
 
 
-def test_extended_mode_puts_the_ipad_to_the_right_of_the_panel(real_output):
-    """The panel is pinned at 0,0 by KWin; moving it is refused. The virtual moves."""
-    manager = _manager(real_output)
-    plan = manager.plan_mode(DisplayMode.EXTENDED, real_output)
-    panel = next(o for o in real_output if o.name == "eDP-1")
-    assert f"output.Virtual-virtual-xdp-kde-.position.{panel.width},0" in plan.argv
-    assert "output.eDP-1.priority.1" in plan.argv
-    assert not any("output.eDP-1.position" in a for a in plan.argv)
-    assert "output.Virtual-virtual-xdp-kde-.priority.2" in plan.argv
 
 
-def test_extended_mode_offset_follows_the_panel_width_not_a_constant(real_output):
-    state = parse_kscreen_doctor_output(FIXTURE.read_text())
-    for output in state:
-        if output.name == "eDP-1":
-            output.width = 2560
-    manager = _manager(state)
-    plan = manager.plan_mode(DisplayMode.EXTENDED, state)
-    assert "output.Virtual-virtual-xdp-kde-.position.2560,0" in plan.argv
-
-
-def test_scale_above_one_is_corrected(real_output):
-    state = parse_kscreen_doctor_output(FIXTURE.read_text())
-    state[0].scale = 2.0
-    manager = _manager(state)
-    plan = manager.plan_mode(DisplayMode.ONLY, state)
-    assert "output.Virtual-virtual-xdp-kde-.scale.1.0" in plan.argv
-
-
-def test_idle_mode_restores_panel(real_output):
-    manager = _manager(real_output)
-    plan = manager.plan_mode(DisplayMode.IDLE, real_output)
-    assert "output.eDP-1.enable" in plan.argv
-    assert "output.eDP-1.priority.1" in plan.argv
-
-
-def test_idle_mode_moves_a_displaced_panel_back_to_origin():
-    text = "Output: 1 eDP-1 x\n\tenabled\n\tpriority 2\n\tGeometry: 2360,0 1536x960\n"
-    state = parse_kscreen_doctor_output(text)
-    manager = _manager(state)
-    plan = manager.plan_mode(DisplayMode.IDLE, state)
-    assert "output.eDP-1.position.0,0" in plan.argv
-    assert "output.eDP-1.priority.1" in plan.argv
-
-
-def test_no_virtual_output_means_no_stream():
-    state = parse_kscreen_doctor_output(FIXTURE.read_text())
-    state = [o for o in state if not is_portal_output(o)]
-    manager = _manager(state)
-    assert manager.is_stream_live() is False
-    assert manager.plan_mode(DisplayMode.ONLY, state).argv == []
 
 
 def test_orphan_virtual_outputs_are_disabled():
@@ -253,17 +179,3 @@ def test_ansi_colour_codes_are_stripped():
     assert output.geometry == "0,0 1920x1080"
 
 
-def test_restore_after_solo_finds_the_panel_even_when_kscreen_dropped_it():
-    """Solo removes eDP-1 from kscreen entirely; recovery must still know the name."""
-    state = parse_kscreen_doctor_output(
-        "Output: 1 Virtual-Monitor abc\n\tenabled\n\tpriority 1\n\tGeometry: 0,0 2360x1640\n"
-    )
-    connectors = [Connector("eDP-1", "/sys/class/drm/card0-eDP-1", "disconnected", "disabled")]
-    manager = _manager(state, connectors=connectors)
-
-    plan = manager.plan_mode(DisplayMode.IDLE, state)
-
-    # The panel is off the bus, so KScreen cannot lay it out yet: the connector must
-    # come back first, then a second planning pass sets position and priority.
-    assert ["connector", "eDP-1", "on"] == plan.panel_ops[0][-3:]
-    assert plan.argv == []

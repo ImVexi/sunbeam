@@ -132,6 +132,12 @@ class VDisplay:
             return {}
         return values
 
+    def saved_mode(self) -> str:
+        """The saved layout choice: 'extended', 'only' or 'mirror'. vdisplay.conf is the
+        only place it lives; the script defaults to extended when the key is absent."""
+        mode = self.read_conf().get("mode", "").strip()
+        return mode if mode in ("extended", "only", "mirror") else "extended"
+
     def current_size(self) -> str:
         """'WxH' as configured, or empty when nothing has been chosen yet."""
         conf = self.read_conf()
@@ -193,7 +199,7 @@ class VDisplay:
         return self.apply(request)
 
     def mode(self, name: str) -> str:
-        if name not in ("extended", "only", "mirror"):
+        if name not in ("extended", "only", "mirror", "idle"):
             raise VDisplayError(f"unknown mode: {name}")
         return self._call("mode", name)
 

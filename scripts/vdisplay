@@ -348,10 +348,10 @@ recreate() {
 # removes it from the compositor's view and is reversible with no restart.
 panel_paths() {
     local d bl
-    for d in /sys/class/drm/card*-eDP-* /sys/class/drm/card*-LVDS-* /sys/class/drm/card*-DSI-*; do
+    for d in ${VD_SYSFS:-/sys}/class/drm/card*-eDP-* ${VD_SYSFS:-/sys}/class/drm/card*-LVDS-* ${VD_SYSFS:-/sys}/class/drm/card*-DSI-*; do
         [ -f "$d/status" ] && { echo "$d"; break; }
     done
-    for bl in /sys/class/backlight/*; do
+    for bl in "${VD_SYSFS:-/sys}"/class/backlight/*; do
         [ -d "$bl" ] && { echo "$bl"; break; }
     done
 }
@@ -414,7 +414,7 @@ panel_on() {
         blname=""
     fi
     [ -n "$name" ] || return 0
-    d="/sys/class/drm/$name"
+    d="${VD_SYSFS:-/sys}/class/drm/$name"
     conn="${name#card*-}"
     valid_connector_name "$conn" || { vd_log "panel on: invalid connector '$conn'"; return 1; }
     if [ "$(cat "$d/status" 2>/dev/null)" != "connected" ]; then
@@ -552,11 +552,101 @@ named_reflow() {
     done
 }
 
+# --- the one function that lays the desktop out ------------------------------
+# conf `mode` is the only saved choice (extended | only | mirror). Everything that
+# changes the layout - `vdisplay mode`, start, connect resize, reconcile - ends here.
+# It is idempotent and correct from any starting state, and it never leaves the
+# laptop with zero enabled outputs.
+
+effective_mode() {
+    # Pure decision: (saved mode, virtual output present?) -> what to enact.
+    # No virtual output means nothing to be "solo" on, so the panel stays on whatever
+    # was saved (lock-out guard). `idle` is the same: panel only.
+    local saved="${1:-extended}" have_virtual="${2:-0}"
+    case "$saved" in extended|only|mirror|idle) ;; *) saved=extended ;; esac
+    if [ "$have_virtual" != "1" ] || [ "$saved" = idle ]; then
+        echo panel; return 0
+    fi
+    echo "$saved"
+}
+
+panel_connector_name() {
+    # Connector name straight from DRM, valid even while KScreen does not list it.
+    local d; d="$(panel_paths | sed -n 1p)"
+    [ -n "$d" ] || return 0
+    d="$(basename "$d")"; echo "${d#card*-}"
+}
+
+out_state() {
+    # "enabled|disabled|absent X,Y WxH priority"
+    # A virtual output prints neither word ("disable unsupported"), so it is enabled
+    # unless KScreen says "disabled".
+    kdo -o | awk -v want="$1" '/^Output: [0-9]+ /{n=$3; e="enabled"; pr="?"}
+        n==want && /^\tdisabled/{e="disabled"}
+        n==want && /priority/{pr=$2}
+        n==want && /Geometry:/{print e" "$2" "$3" "pr; found=1; exit}
+        END{if(!found) print "absent"}'
+}
+
+panel_connected() {
+    local d; d="$(panel_paths | sed -n 1p)"
+    [ -n "$d" ] && [ "$(cat "$d/status" 2>/dev/null)" = "connected" ]
+}
+
+ensure_panel_listed() {
+    # After panel_on, KScreen takes a moment to list the connector again. Returns the
+    # output name, or nothing if it never came back (caller must not guess a name).
+    local p="" _
+    for _ in $(seq 1 40); do
+        p="$(panel)"
+        [ -n "$p" ] && { echo "$p"; return 0; }
+        sleep 0.25
+    done
+    return 0
+}
+
+layout_satisfied() {
+    # Read-only check: is the desktop already how `mode` wants it? Makes repeated calls
+    # (and the guard's drift check) no-ops. VD_SOFT=1 ignores the virtual output's
+    # position so a hand-arranged layout is not fought every tick.
+    local mode="$1" v="$2" p="$3" vs ps
+    vs="$(out_state "$v")"
+    case "$mode" in
+        panel) [ -n "$p" ] && case "$(out_state "$p")" in "enabled 0,0 "*" 1") panel_connected ;; *) false ;; esac ;;
+        only)
+            case "$vs" in "enabled 0,0 "*" 1") ;; *) return 1 ;; esac
+            ! panel_connected && case "$(out_state "${p:-none}")" in absent|disabled*) true ;; *) false ;; esac ;;
+        extended|mirror)
+            [ -n "$p" ] || return 1
+            panel_connected || return 1
+            ps="$(out_state "$p")"
+            case "$ps" in "enabled 0,0 "*" 1") ;; *) return 1 ;; esac
+            case "$vs" in enabled*) ;; *) return 1 ;; esac
+            [ "$mode" = mirror ] && { case "$vs" in "enabled 0,0 "*) return 0 ;; *) return 1 ;; esac; }
+            case "$vs" in *" 2") ;; *) return 1 ;; esac
+            [ "${VD_SOFT:-0}" = 1 ] && return 0
+            local want pw; pw="$(echo "$ps" | awk '{split($3,a,"x"); print a[1]}')"
+            case "${VD_POSITION:-$(conf_or position right)}" in
+                left|above) return 0 ;;   # side placement needs the size maths; always re-place
+                *) case "$vs" in "enabled ${pw},0 "*) return 0 ;; *) return 1 ;; esac ;;
+            esac ;;
+    esac
+}
+
 apply_layout() {
-    local v p mode pw vw
-    v="$(vname)"; p="$(panel)"
-    mode="$(conf_get mode)"; mode="${mode:-extended}"
-    [ -n "$v" ] || { echo "no virtual output" >&2; return 1; }
+    local v p saved mode pw vw
+    saved="$(conf_get mode)"; saved="${saved:-extended}"
+    [ "${VD_FORCE_PANEL:-0}" = 1 ] && saved=idle
+    v="$(vname)"
+    mode="$(effective_mode "$saved" "$([ -n "$v" ] && echo 1 || echo 0)")"
+    p="$(panel)"
+    if layout_satisfied "$mode" "$v" "$p"; then
+        vd_log "apply_layout($saved->$mode): already in place"
+        [ "$mode" = only ] && { kde_profile_on >/dev/null 2>&1 9>&- & }
+        echo "layout=$mode (unchanged)"
+        return 0
+    fi
+    vd_log "apply_layout($saved->$mode): v=${v:-none} p=${p:-none}"
 
     size_of() {
         # Geometry line is "Geometry: X,Y WxH" - field 3 is the size, field 2 is the origin.
@@ -567,30 +657,30 @@ apply_layout() {
         kdo -o | awk -v want="$1" '/^Output: [0-9]+ /{n=$3}
             n==want && /Geometry:/{print $2; exit}'
     }
-    local psize; psize="$(size_of "$p")"
-    pw="${psize%%x*}"
-    [ -n "$pw" ] || pw=1920
 
     case "$mode" in
+        panel)
+            # No virtual output (or idle): the panel is the only screen there can be.
+            panel_on
+            p="$(ensure_panel_listed)"
+            if [ -n "$p" ]; then
+                kdo "output.${p}.enable" >/dev/null 2>&1 || true
+                kdo "output.${p}.priority.1" >/dev/null 2>&1 || true
+                kdo "output.${p}.position.0,0" >/dev/null 2>&1 || true
+            fi
+            ;;
         extended)
             panel_on
-            # Comfort scale first, so the panel's logical width below is the one the
-            # virtual output is positioned against — otherwise the iPad sits at the old
-            # offset and leaves a strip of dead desktop between them.
+            p="$(ensure_panel_listed)"
+            [ -n "$p" ] || { echo "panel did not come back" >&2; return 1; }
             local pscale; pscale="$(conf_or scale 1)"
             [ "$pscale" != "1" ] && kdo "output.${p}.scale.${pscale}" >/dev/null 2>&1 || true
-            sleep 1
+            kdo "output.${p}.enable" "output.${v}.enable" >/dev/null 2>&1 || true
+            # Panel is pinned at 0,0 / priority 1; only the virtual output is placed.
+            kdo "output.${p}.position.0,0" >/dev/null 2>&1 || true
+            kdo "output.${p}.priority.1" "output.${v}.priority.2" >/dev/null 2>&1 || true
             psize="$(size_of "$p")"; pw="${psize%%x*}"
             [ -n "$pw" ] || pw=1920
-            # The panel refuses to move: it is pinned at 0,0, and only the virtual output
-            # accepts a position. So panel stays primary at the origin and the iPad goes
-            # to its right. Verified by the desktop bounding box growing to panel+virtual.
-            kdo "output.${p}.enable" >/dev/null 2>&1 || true
-            kdo "output.${p}.priority.1" "output.${v}.priority.2" >/dev/null 2>&1 || true
-            # One position change only: issuing 0,0 first and then the real offset in quick
-            # succession makes KWin drop the second, silently. Retry once if it did not take.
-            # VD_POSITION picks the side: right of the panel (default), left of it, or
-            # above it. Left/above use the virtual output's own logical size.
             local want vsz vlw vlh
             vsz="$(size_of "$v")"; vlw="${vsz%%x*}"; vlh="${vsz#*x}"
             case "${VD_POSITION:-$(conf_or position right)}" in
@@ -598,24 +688,34 @@ apply_layout() {
                 above) want="0,-${vlh:-0}" ;;
                 *)     want="${pw},0" ;;
             esac
-            place() { kdo "output.${v}.position.$1" >/dev/null 2>&1 || true; sleep 1; }
+            # One position change only; KWin silently drops a second quick one.
+            place() { kdo "output.${v}.position.$1" >/dev/null 2>&1 || true; sleep "${VD_SETTLE:-1}"; }
             place "$want"
             case "$(pos_of "$v")" in "${want%%,*},"*) ;; *) place "$want" ;; esac
             named_reflow
             ;;
         mirror)
             panel_on
-            kdo "output.${p}.enable" >/dev/null 2>&1 || true
+            p="$(ensure_panel_listed)"
+            [ -n "$p" ] || { echo "panel did not come back" >&2; return 1; }
+            kdo "output.${p}.enable" "output.${v}.enable" >/dev/null 2>&1 || true
             kdo "output.${v}.position.0,0" >/dev/null 2>&1 || true
             kdo "output.${p}.priority.1" "output.${v}.priority.2" >/dev/null 2>&1 || true
             ;;
         only)
-            # Virtual must be alive and enabled BEFORE the panel is dimmed, otherwise the
-            # desktop has nowhere to live.
+            # Virtual must be enabled and positioned BEFORE the panel goes dark. If it is
+            # not provably enabled, the panel stays lit: never zero enabled outputs.
             kdo "output.${v}.enable" >/dev/null 2>&1 || true
             kdo "output.${v}.position.0,0" >/dev/null 2>&1 || true
             kdo "output.${v}.priority.1" >/dev/null 2>&1 || true
-            panel_off
+            case "$(out_state "$v")" in
+                enabled*) panel_off ;;
+                *) vd_log "apply_layout: virtual $v not enabled; keeping the panel on"
+                   echo "virtual output not enabled; panel kept on" >&2
+                   panel_on; return 1 ;;
+            esac
+            # Re-assert after the panel is gone: the origin is only free now.
+            kdo "output.${v}.position.0,0" "output.${v}.priority.1" >/dev/null 2>&1 || true
             ;;
     esac
     verify_layout "$mode" "$v" "$p"
@@ -774,6 +874,9 @@ reconcile() {
     if stream_active; then
         touch "$HOME/.config/sunshine/vd-guard-hold" 2>/dev/null || true
         rm -f "$HOME/.config/sunshine/vd-orphan.since"
+        # Same single enactor as everything else; a no-op when nothing drifted. Soft: the
+        # virtual output's position is not fought mid-session.
+        VD_SOFT=1 apply_layout >/dev/null 2>&1 || true
         exit 0
     fi
 
@@ -782,7 +885,8 @@ reconcile() {
         # Nothing live and nothing left behind: the common case, every ten seconds.
         if [ ! -f "$HOME/.config/sunshine/vd-panel.state" ] \
            && [ ! -f "$HOME/.config/sunshine/kde-profile-active" ] \
-           && [ ! -f "$HOME/.config/sunshine/vd-guard-hold" ]; then
+           && [ ! -f "$HOME/.config/sunshine/vd-guard-hold" ] \
+           && panel_connected; then
             # Marker lost but the touch look still on screen with nothing streaming:
             # put the everyday desktop back instead of leaving the touch theme for good.
             solo_name="$(conf_or kde_profile '')"
@@ -1239,11 +1343,6 @@ case "$cmd" in
         ui_scale=1
         [ "${1:-}" = "--ui" ] && ui_scale="$T_SCALE"
         [ "$T_SCALE_EXPLICIT" = 1 ] && ui_scale="$T_SCALE"
-        # Solo mode legitimately disables the panel, so the override has to be set before any
-        # layout work happens - recreate() applies layout itself.
-        if [ "$(conf_get mode)" = "only" ]; then
-            export VDISPLAY_ALLOW_PANEL_OFF=1
-        fi
         v="$(vname)"
         if [ -z "$v" ]; then
             # Mode comes from resolve_target (args > manual > profile > env > saved >
@@ -1281,10 +1380,6 @@ case "$cmd" in
         # stream, so the panel-off guard must not refuse here - that refusal is exactly what
         # left the panel lit while the client asked for solo.
         touch "$HOME/.config/sunshine/vd-guard-hold"
-        if [ "$(conf_get mode)" = "only" ] && [ "${laid:-0}" != "1" ]; then
-            export VDISPLAY_ALLOW_PANEL_OFF=1
-            apply_layout || true
-        fi
         # Sunshine treats any non-zero exit as a failed prep and aborts the connection.
         # That is why the first attempt failed and the second - with the output already
         # present - worked. The contract is "the output exists", nothing more.
@@ -1382,13 +1477,24 @@ UNIT2
         fi
         ;;
     mode)
-        m="${1:?extended|only|mirror}"
+        m="${1:?extended|only|mirror|idle}"
+        case "$m" in extended|only|mirror|idle) ;; *) echo "unknown mode: $m" >&2; exit 2 ;; esac
         take_lock 20 || true
         _t0="$(now_ms)"
-        conf_set mode "$m"
-        apply_layout
+        # conf `mode` is the single saved choice. `idle` is not a choice: it means "no
+        # session, panel on" and must not overwrite what the next stream should use.
+        [ "$m" = idle ] || conf_set mode "$m"
+        if [ "$m" = idle ]; then
+            VD_FORCE_PANEL=1 apply_layout
+        else
+            apply_layout
+        fi
         vd_log "mode($m): $(( $(now_ms) - _t0 )) ms"
         echo "mode=$m"
+        ;;
+    decide)
+        # Read-only: the decision table behind apply_layout (used by the tests).
+        effective_mode "${1:-extended}" "${2:-0}"
         ;;
     live)
         # Empty output means no virtual monitor is registered. Exit 0 either way: the

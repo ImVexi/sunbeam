@@ -1283,6 +1283,7 @@ class AppService:
 
         return {
             "mode": getattr(c, "display_mode", "idle"),
+            "saved_mode": self._saved_display_mode(),
             "live": live,
             "target": getattr(c, "display_target", ""),
             "targets": targets,
@@ -2503,6 +2504,14 @@ class AppService:
     def _stream_stop(self, payload):
         self.controller.stop_stream()
         return None
+
+    def _saved_display_mode(self) -> str:
+        try:
+            from app.core.vdisplay import VDisplay
+
+            return VDisplay().saved_mode()
+        except Exception:
+            return ""
 
     def _display_mode(self, payload):
         mode = str(payload.get("mode", ""))

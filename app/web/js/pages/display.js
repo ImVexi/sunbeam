@@ -12,13 +12,15 @@
 
       // Mode segmented, plus what the chosen mode actually means.
       const mode = display.mode || 'idle';
+      // The buttons show the saved choice (vdisplay.conf) even with no session, and are
+      // never disabled: a tap while idle is saved and applies when the stream starts. A
+      // disabled button swallowed the tap whenever the state briefly read idle.
+      const chosen = mode === 'idle' ? (display.saved_mode || '') : mode;
       document.querySelectorAll('#display-mode-segmented .segmented-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.value === mode);
-        // With no session there is no virtual screen to arrange. The buttons say why
-        // through `title` and the note, and a Start session button takes their place.
-        btn.disabled = mode === 'idle';
+        btn.classList.toggle('active', btn.dataset.value === chosen);
+        btn.disabled = false;
         btn.title = mode === 'idle'
-          ? 'Start a session first: there is no virtual screen to arrange yet.'
+          ? 'No session yet: the choice is saved and applies when the stream starts.'
           : '';
       });
       const startBtn = document.getElementById('display-start-session');

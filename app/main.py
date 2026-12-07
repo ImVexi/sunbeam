@@ -188,8 +188,23 @@ class Controller:
 
     @property
     def display_mode(self):
-        """Get current display mode."""
+        """Current display mode. While a stream is live this is vdisplay.conf's saved
+        mode, read from disk each time, so memory can never disagree with it."""
+        if not self.runner and getattr(self, "_stream_live", False):
+            saved = self.saved_display_mode
+            if saved:
+                return saved
         return self._display_mode
+
+    @property
+    def saved_display_mode(self):
+        """The persisted Extended/Solo choice (vdisplay.conf), or '' when none."""
+        try:
+            from app.core.vdisplay import VDisplay
+
+            return VDisplay().saved_mode()
+        except Exception:  # noqa: BLE001
+            return ""
 
     @display_mode.setter
     def display_mode(self, value):
@@ -333,12 +348,9 @@ class Controller:
             live_h = portal.height if portal is not None and portal.height else 0
             self._resolution = f"{live}x{live_h}" if live else configured
             self.stream_live = portal is not None
-            if portal is None:
-                self.display_mode = DisplayMode.IDLE.value
-            elif panel is not None and panel.enabled:
-                self.display_mode = DisplayMode.EXTENDED.value
-            else:
-                self.display_mode = DisplayMode.ONLY.value
+            # The saved choice is vdisplay.conf's; KScreen's enabled flags are not read
+            # back as a mode (a dark panel is absent from KScreen and read as "extended").
+            self.display_mode = virtual.saved_mode() if portal is not None else "idle"
 
             status_out = _run_quiet(["nmcli", "device", "show"])
             addr_out = _run_quiet(["ip", "-4", "addr", "show"])
@@ -739,70 +751,28 @@ class Controller:
         self.last_error = ""
 
     def set_display_mode(self, name):
-        """Apply a display mode: connector work first, layout second.
+        """Save and enact a display mode. Python never lays the desktop out itself.
 
-        The privileged writes have to land before `kscreen-doctor` runs. A panel that
-        still holds priority 1 makes the compositor refuse the virtual output's
-        priority change, which is how solo ended up looking like it did nothing.
+        `vdisplay mode X` writes the choice to vdisplay.conf (the only saved state) and
+        runs apply_layout, the one function that switches the panel at the connector and
+        arranges KScreen. Whether a virtual output exists is vdisplay's call: with none,
+        it keeps the panel on and the choice applies when a stream starts.
         """
         if name not in ("extended", "only", "idle"):
             self.last_error = f"Invalid display mode: {name}"
             return
-        self.display_mode = name
+        self._display_mode = name
         if self.runner:
             self.runner("set_display_mode", name)
             return
-
-        # Save the choice and let vdisplay lay the desktop out first. vdisplay powers the
-        # panel back on for Extended even when KScreen no longer lists it (Solo turned it
-        # off at the connector), which the plan below cannot see. Doing this last meant an
-        # early return left the panel dark and the saved mode still on Solo.
-        saved_error = ""
-        if name in ("extended", "only"):
-            try:
-                from app.core.vdisplay import VDisplay
-
-                VDisplay().mode(name)
-            except Exception as exc:  # noqa: BLE001 - the plan below still runs
-                if "no virtual output" not in str(exc):
-                    saved_error = f"display mode not saved for the next stream: {exc}"
-
-        from app.core.display import DisplayManager, DisplayMode
-
-        manager = DisplayManager()
         try:
-            plan = manager.plan_mode(DisplayMode(name), target=self._display_target or None)
-        except Exception as exc:
-            self.last_error = f"mode change failed: {exc}"
+            from app.core.vdisplay import VDisplay
+
+            VDisplay().mode(name)
+        except Exception as exc:  # noqa: BLE001 - reported, never silent
+            self.last_error = f"display mode not applied: {exc}"
             return
-
-        for op in plan.panel_ops:
-            _run_quiet(op, timeout=15)
-
-        # Exit status proves nothing here; read the machine back.
-        connector_op = next((op for op in plan.panel_ops if "connector" in op), None)
-        if connector_op is not None:
-            index = connector_op.index("connector")
-            from app.core.connectors import verify_state
-
-            ok, detail = verify_state(connector_op[index + 1], connector_op[index + 2])
-            if not ok:
-                self.last_error = f"display did not change: {detail}"
-                return
-
-        if plan.panel_ops:
-            # The connector list changed, so re-read it: a panel that just came back
-            # is not in the plan we built a moment ago, and it needs its position and
-            # priority set now that KScreen can see it again.
-            try:
-                plan = manager.plan_mode(DisplayMode(name), target=self._display_target or None)
-            except Exception as exc:
-                self.last_error = f"layout after display change failed: {exc}"
-                return
-
-        if plan.argv:
-            _run_quiet(plan.argv)
-        self.last_error = saved_error
+        self.last_error = ""
 
     def start_stream(self):
         """Start Sunshine as a user service."""
@@ -833,20 +803,17 @@ class Controller:
         self._restore_local_display()
 
     def _restore_local_display(self):
-        """Put the laptop back to a normal single-screen layout after a stream."""
-        from app.core.display import DisplayManager, DisplayMode
+        """After a stream: no virtual output, so the panel must be on (mode `idle`).
 
-        manager = DisplayManager()
+        `idle` is applied by vdisplay without touching the saved Extended/Solo choice.
+        """
         try:
-            plan = manager.plan_mode(DisplayMode.IDLE, target=self._display_target or None)
-        except Exception as exc:
+            from app.core.vdisplay import VDisplay
+
+            VDisplay().mode("idle")
+        except Exception as exc:  # noqa: BLE001
             self.last_error = f"display restore failed: {exc}"
-            return
-        for op in plan.panel_ops:
-            _run_quiet(op, timeout=15)
-        if plan.argv:
-            _run_quiet(plan.argv)
-        self.display_mode = DisplayMode.IDLE.value
+        self._display_mode = "idle"
 
     def copy_to_clipboard(self, text):
         """Copy text to the system clipboard (Wayland-safe: no X11 assumptions)."""
