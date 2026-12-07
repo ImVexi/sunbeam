@@ -87,25 +87,45 @@
 .dash-layout > .dash-side { grid-column: 2; grid-row: 1 / span 2; }
 
 .dash-stage {
+
   min-width: 0;
+
   padding: 0;
-  overflow: hidden;
+
+  border: 0;
+
+  overflow: visible;
+
   display: flex;
+
   flex-direction: column;
+
+  margin: 0;
+
 }
 
 .dash-stage-head {
+
   display: flex;
+
   align-items: flex-start;
+
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px 10px;
-  border-bottom: 1px solid var(--border);
+
+  gap: var(--space-4);
+
+  padding: 0 0 var(--space-3);
+
+  border: 0;
+
 }
 
 .dash-stage-head h3 {
-  margin: 0 0 3px;
-  font-size: 1rem;
+
+  margin: 0;
+
+  font-size: var(--fs-md);
+
 }
 
 .dash-arrange-note {
@@ -118,15 +138,17 @@
 }
 
 .dash-map {
+
   position: relative;
+
   flex: 1 1 auto;
+
   min-height: clamp(340px, 44vh, 540px);
-  background:
-    radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--accent) 6%, transparent) 0%, transparent 62%),
-    repeating-linear-gradient(0deg, transparent 0 39px, color-mix(in srgb, var(--border) 42%, transparent) 39px 40px),
-    repeating-linear-gradient(90deg, transparent 0 39px, color-mix(in srgb, var(--border) 42%, transparent) 39px 40px),
-    var(--surface);
+
+  background: var(--surface);
+
   overflow: hidden;
+
 }
 
 #dash-svg {
@@ -148,14 +170,23 @@
 /* ---- legend ------------------------------------------------------------ */
 
 .dash-legend {
+
   display: flex;
+
   flex-wrap: wrap;
+
   align-items: center;
-  gap: 8px 14px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
-  color: var(--text-faint);
-  font-size: 0.78rem;
+
+  gap: var(--space-2) var(--space-4);
+
+  padding: var(--space-3) 0 0;
+
+  border: 0;
+
+  color: var(--text-dim);
+
+  font-size: var(--fs-sm);
+
 }
 
 .dash-legend span {
@@ -166,11 +197,13 @@
 }
 
 .dash-legend-title {
+
   color: var(--text-dim);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-size: 0.68rem;
+
+  font-weight: var(--fw-strong);
+
+  font-size: var(--fs-sm);
+
 }
 
 .dash-legend-title:not(:first-child) {
@@ -600,19 +633,31 @@
 /* ---- side panels ------------------------------------------------------- */
 
 .dash-side {
+
   display: flex;
+
   flex-direction: column;
-  gap: var(--dash-gap);
+
+  gap: 0;
+
   min-width: 0;
+
 }
 
 .dash-side .card {
+
   margin: 0;
+
+  padding: var(--space-4) 0 var(--space-5);
+
 }
 
 .dash-side h3 {
-  margin: 0 0 10px;
-  font-size: 0.95rem;
+
+  margin: 0 0 var(--space-3);
+
+  font-size: var(--fs-base);
+
 }
 
 .dash-session-facts {
@@ -623,11 +668,15 @@
 }
 
 .dash-session-fact {
-  padding: 8px 9px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-alt);
+
+  padding: 0;
+
+  border: 0;
+
+  background: none;
+
   min-width: 0;
+
 }
 
 .dash-session-fact dt {
@@ -741,14 +790,21 @@
 }
 
 .dash-preview-image {
+
   display: block;
+
   width: 100%;
+
   max-width: 320px;
+
   height: auto;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+
+  border-radius: var(--r-sm);
+
   background: var(--surface-alt);
-  margin: 8px 0;
+
+  margin: var(--space-2) 0;
+
 }
 
 .dash-timeline-empty,
@@ -776,10 +832,15 @@
 }
 
 .dash-finding {
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--surface-alt);
+
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+
+  border-radius: 0;
+
+  background: none;
+
   border-left: 3px solid var(--accent);
+
 }
 
 .dash-finding-warning {
@@ -805,10 +866,15 @@
 }
 
 .dash-display-card {
-  border: 1px solid var(--border);
-  border-radius: var(--dash-radius);
-  background: var(--surface);
-  padding: 12px 14px;
+
+  border: 0;
+
+  border-top: 1px solid var(--border);
+
+  background: none;
+
+  padding: var(--space-3) 0;
+
 }
 
 .dash-display-card h3 {
@@ -888,7 +954,9 @@
 /* ---- table ------------------------------------------------------------- */
 
 .dash-table-card {
-  padding: 14px 16px 6px;
+
+  padding: var(--space-4) 0 0;
+
 }
 
 .dash-table-head {
@@ -929,12 +997,19 @@
 }
 
 .dash-table th {
-  color: var(--text-faint);
-  font-weight: 600;
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+
+  color: var(--text-dim);
+
+  font-weight: var(--fw-strong);
+
+  font-size: var(--fs-sm);
+
   white-space: nowrap;
+
+  background: none;
+
+  border-bottom: 1px solid var(--border-strong);
+
 }
 
 .dash-table td:nth-child(4),
@@ -968,21 +1043,35 @@
 /* ---- notice ------------------------------------------------------------ */
 
 .dash-notice {
+
   position: absolute;
+
   left: 50%;
-  bottom: 12px;
+
+  bottom: var(--space-3);
+
   transform: translateX(-50%);
+
   max-width: min(560px, calc(100% - 24px));
+
   margin: 0;
-  padding: 8px 14px;
-  border-radius: 8px;
+
+  padding: var(--space-2) var(--space-4);
+
+  border-radius: var(--r-md);
+
   border: 1px solid var(--border-strong);
-  background: var(--surface);
+
+  background: var(--surface-alt);
+
   color: var(--text);
-  font-size: 0.82rem;
+
+  font-size: var(--fs-base);
+
   line-height: 1.4;
-  box-shadow: 0 8px 24px var(--shadow);
+
   z-index: 2;
+
 }
 
 .dash-notice[hidden] {
@@ -1008,19 +1097,31 @@
 }
 
 .dash-drawer {
+
   position: fixed;
+
   top: 0;
+
   right: 0;
+
   bottom: 0;
+
   width: min(460px, 100%);
+
   background: var(--surface);
-  border-left: 1px solid var(--border);
-  box-shadow: -18px 0 40px var(--shadow);
+
+  border-left: 1px solid var(--border-strong);
+
   z-index: 901;
+
   display: flex;
+
   flex-direction: column;
+
   transform: translateX(100%);
+
   transition: transform 180ms ease;
+
 }
 
 .dash-drawer.open {
@@ -1092,10 +1193,15 @@
 }
 
 .dash-spark svg {
+
   width: 100%;
+
   height: 44px;
-  background: var(--surface-alt);
-  border-radius: 6px;
+
+  background: none;
+
+  border-bottom: 1px solid var(--border);
+
 }
 
 .dash-spark-line {
@@ -1119,6 +1225,7 @@
 /* ---- responsive -------------------------------------------------------- */
 
 @media (max-width: 1180px) {
+  .dash-map { margin-right: calc(-1 * var(--pad-r)); }
   .dash-layout > .dash-side { grid-column: 1; grid-row: auto; }
   .dash-layout {
     grid-template-columns: minmax(0, 1fr);
