@@ -19,7 +19,7 @@ pytest.importorskip("playwright.sync_api",
                     reason="Playwright is installed only in the browser venv")
 
 from tests.browser.test_panel import (  # noqa: E402
-    SHOTS, assert_no_refresh_controls, go, open_panel, build_state,
+    BASE, SHOTS, assert_no_refresh_controls, go, open_panel, build_state,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -241,7 +241,7 @@ def test_reduced_motion_stops_the_canvas(browser, panel):
                                       color_scheme="dark", reduced_motion="reduce")
         page = context.new_page()
         try:
-            page.goto(f"http://127.0.0.1:8799/", wait_until="domcontentloaded")
+            page.goto(f"{BASE}/", wait_until="domcontentloaded")
             page.locator("#app").wait_for(state="visible", timeout=15000)
             page.wait_for_function("() => Boolean(window.Sunbeam && Sunbeam.parts.state)",
                                    timeout=15000)

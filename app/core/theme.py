@@ -91,6 +91,20 @@ LIGHT = {
 BUILTIN = {
     "graphite": {"name": "Graphite", "base": "dark", "dark": True, "colors": DARK, "radius": 12},
     "paper": {"name": "Paper", "base": "light", "dark": False, "colors": LIGHT, "radius": 12},
+    "glass": {
+        "name": "Glass", "base": "dark", "dark": True, "radius": 18, "glass": True,
+        # Surfaces carry alpha so whatever sits behind them shows through the blur. The
+        # text and status colours stay opaque: a translucent label is unreadable on a
+        # bright wallpaper, and this theme is meant for a wallpaper.
+        "colors": {
+            "bg": "#101218", "surface": "#ffffff20", "surfaceAlt": "#ffffff2b",
+            "surfaceHover": "#ffffff3d", "border": "#ffffff3d", "borderStrong": "#ffffff5c",
+            "text": "#f5f7fb", "textDim": "#c3c9d6", "textFaint": "#a7aebd",
+            "accent": "#8fb8ff", "accentText": "#0a0d13",
+            "good": "#7ee2a8", "warn": "#f0be74", "bad": "#f293a3",
+            "shadow": "#00000080",
+        },
+    },
 }
 
 _HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
@@ -109,11 +123,13 @@ class Theme:
     radius: float = 12.0
     dark: bool = True
     builtin: bool = False
+    glass: bool = False
 
     def to_map(self) -> Dict[str, object]:
         """Shape the QML consumes."""
         data: Dict[str, object] = {"id": self.id, "name": self.name, "radius": self.radius,
-                                   "dark": self.dark, "builtin": self.builtin}
+                                   "dark": self.dark, "builtin": self.builtin,
+                                   "glass": self.glass}
         for key, value in self.colors.items():
             data[key] = value
         return data
@@ -210,13 +226,15 @@ class ThemeManager:
         if not 0 <= radius <= 24:
             raise ThemeError(f"{source}: radius must be between 0 and 24")
         return Theme(id=raw.get("id") or name.lower().replace(" ", "-"), name=name,
-                     colors=colors, radius=radius, dark=(base_id == "dark"), builtin=False)
+                     colors=colors, radius=radius, dark=(base_id == "dark"), builtin=False,
+                     glass=bool(raw.get("glass")))
 
     # -- selection -----------------------------------------------------------
 
     def available(self) -> List[Dict[str, object]]:
         """Everything selectable, built-ins first."""
-        items = [{"id": key, "name": value["name"], "builtin": True, "dark": value["dark"]}
+        items = [{"id": key, "name": value["name"], "builtin": True, "dark": value["dark"],
+                  "glass": bool(value.get("glass"))}
                  for key, value in BUILTIN.items()]
         items.append({"id": "system", "name": "Follow system", "builtin": True,
                       "dark": self.preferred_scheme == "dark"})
@@ -236,7 +254,8 @@ class ThemeManager:
         if wanted in BUILTIN:
             entry = BUILTIN[wanted]
             return Theme(id=wanted, name=entry["name"], colors=dict(entry["colors"]),
-                         radius=float(entry["radius"]), dark=entry["dark"], builtin=True)
+                         radius=float(entry["radius"]), dark=entry["dark"], builtin=True,
+                         glass=bool(entry.get("glass")))
         if wanted in self._custom:
             return self._custom[wanted]
         return self.resolve_default()

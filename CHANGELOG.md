@@ -9,6 +9,25 @@ All notable changes to this project are documented here. The format follows
 Consolidates the audit work: cleanup, CI, security, display recovery, networking,
 UI, performance, and documentation.
 
+### Added
+
+- **Glass theme.** A third built-in theme with translucent surfaces and a frosted blur,
+  selectable from Settings in the web panel and in the desktop app. The theme supplies only
+  colours; the blur lives in one CSS block keyed off `body.is-glass`, and the flag travels
+  with the theme so a custom theme file can ask for it with `"glass": true`. Panels fall back
+  to solid surfaces when the system asks for reduced transparency.
+
+### Fixed
+
+- **A refused display move no longer sticks in the saved layout.** When the compositor
+  accepts a move and does not perform it, the slot's saved side is put back and the reason
+  is shown, instead of a control that says "left" over a display that is on the right.
+- **Abandoned pairing sessions now expire on every extra instance**, not only the main one.
+  A session left over from a cancelled attempt made the client answer with no PIN at all,
+  which reads as pairing being broken.
+- **Browser tests pick a free loopback port** instead of 8799, so another listener on the
+  machine no longer fails the suite at fixture time.
+
 ### Known limitation: no display can go left of (or above) the laptop screen
 
 On the reference machine, KWin 6.8.3 with libkscreen 6.8.3, an Intel Arc 140V on the `xe`

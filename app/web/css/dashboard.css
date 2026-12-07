@@ -1276,3 +1276,134 @@
 
 /* Screens you can drag own the touch; the rest of the map still scrolls the page. */
 .dash-display.is-draggable { touch-action: none; -webkit-user-select: none; user-select: none; }
+
+/* ---- Glass theme -------------------------------------------------------
+   The theme only supplies translucent colours; the blur is here, in one place,
+   because backdrop-filter cannot be expressed as a colour token. Everything is
+   gated on body.is-glass so the flat themes keep their edges. */
+body.is-glass {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(46rem 32rem at 6% -12%, #4f7cffb3, transparent 60%),
+    radial-gradient(40rem 28rem at 96% -4%, #b45cffb3, transparent 62%),
+    radial-gradient(56rem 40rem at 48% 116%, #2ee6ff8c, transparent 64%),
+    radial-gradient(30rem 30rem at 82% 46%, #ff6ec733, transparent 70%);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+body.is-glass .app-header,
+body.is-glass .sidebar,
+body.is-glass .modal,
+body.is-glass .dash-drawer,
+body.is-glass .card,
+body.is-glass .banner-card,
+body.is-glass .dash-arrange-note,
+body.is-glass .connections-matrix,
+body.is-glass .dash-map {
+  background-color: var(--surface);
+  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  backdrop-filter: blur(32px) saturate(200%);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 0 #ffffff1f inset, 0 18px 48px -24px var(--shadow);
+}
+
+body.is-glass .app-header {
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  border-radius: 0;
+}
+
+body.is-glass .sidebar {
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 0;
+  border-radius: 0;
+  box-shadow: 1px 0 0 var(--border) inset;
+}
+
+body.is-glass .dash-drawer {
+  border-radius: calc(var(--radius) + 6px) 0 0 calc(var(--radius) + 6px);
+  border-right: 0;
+}
+
+body.is-glass .modal {
+  border-radius: calc(var(--radius) + 4px);
+  box-shadow: 0 1px 0 #ffffff26 inset, 0 40px 90px -30px #000000cc;
+}
+
+/* Cards stop being ruled sections and become panes. */
+body.is-glass .card {
+  border-top: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-5);
+  margin-bottom: var(--space-4);
+}
+
+body.is-glass .page-content > h2 + .card,
+body.is-glass .page-content > h2 + .banner-card { border-top: 1px solid var(--border); padding-top: var(--space-5); }
+
+/* Controls get the same treatment, one step brighter than the pane they sit on. */
+body.is-glass button,
+body.is-glass .btn,
+body.is-glass .chip,
+body.is-glass .dash-chip {
+  background-color: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+}
+
+body.is-glass button:hover,
+body.is-glass .btn:hover,
+body.is-glass .chip:hover { background-color: var(--surface-hover); }
+
+body.is-glass input,
+body.is-glass select,
+body.is-glass textarea {
+  background-color: #ffffff14;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--radius) - 4px);
+  color: var(--text);
+}
+
+body.is-glass :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Safari draws the sticky header blur only with a compositing hint. */
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  body.is-glass .app-header { will-change: backdrop-filter; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  body.is-glass,
+  body.is-glass .app-header,
+  body.is-glass .sidebar,
+  body.is-glass .modal,
+  body.is-glass .card,
+  body.is-glass .dash-drawer {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background-color: #12161f;
+    background-image: none;
+  }
+}
+
+/* The specular wash across the top of each pane is what separates glass from a dark
+   rectangle with a border. Kept as a pseudo-element so it never intercepts a tap. */
+body.is-glass .card,
+body.is-glass .modal { position: relative; }
+
+body.is-glass .card::after,
+body.is-glass .modal::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, #ffffff2e, #ffffff08 38%, transparent 62%);
+  pointer-events: none;
+}

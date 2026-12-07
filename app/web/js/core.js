@@ -153,6 +153,12 @@
 
         // Update theme-color meta tag for browser chrome
         document.getElementById('theme-color-meta').setAttribute('content', theme.accent);
+
+        // A glass theme needs the page to know: the blur itself is CSS, applied to every
+        // surface at once, and there is no per-colour way to ask for it.
+        const glass = theme.glass === true;
+        document.body.classList.toggle('is-glass', glass);
+        document.body.classList.toggle('is-dark', theme.dark !== false);
       }
 
       // Update all pages

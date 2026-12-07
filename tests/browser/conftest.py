@@ -1,7 +1,7 @@
 """Shared fixtures for the real-browser suite.
 
-``panel`` runs the real RemoteServer against FakeService on port 8799 (never the
-live 8787); ``browser`` launches one Chromium for the whole session. Both skip
+``panel`` runs the real RemoteServer against FakeService on a free loopback port
+(never the live 8787); ``browser`` launches one Chromium for the whole session. Both skip
 cleanly when Playwright or its browser is absent.
 """
 

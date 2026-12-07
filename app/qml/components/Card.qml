@@ -14,6 +14,19 @@ Rectangle {
     border.color: controller.theme.border
     border.width: 1
 
+    // The hairline along the top edge is what makes a translucent pane read as glass
+    // rather than as a grey box.
+    Rectangle {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 1
+        height: 1
+        radius: card.radius
+        color: "#ffffff33"
+        visible: controller.theme.glass === true
+    }
+
     ColumnLayout {
         id: layout
         anchors.left: parent.left

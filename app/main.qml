@@ -14,6 +14,32 @@ ApplicationWindow {
     title: "Sunbeam"
     color: controller.theme.bg
 
+    background: Rectangle {
+        color: controller.theme.bg
+
+        // A glass theme draws translucent panes; without something behind them the
+        // translucency just reads as a washed-out flat colour.
+        Rectangle {
+            anchors.fill: parent
+            visible: controller.theme.glass === true
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "#3b6dfa55" }
+                GradientStop { position: 0.55; color: "#00000000" }
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: controller.theme.glass === true
+            gradient: Gradient {
+                orientation: Gradient.Vertical
+                GradientStop { position: 0.0; color: "#00000000" }
+                GradientStop { position: 1.0; color: "#22d3ee40" }
+            }
+        }
+    }
+
     property int page: controller.startPage
 
     Component.onCompleted: controller.refresh()

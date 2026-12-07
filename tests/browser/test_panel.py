@@ -12,7 +12,7 @@ Requirements (see ``docs/research/browser-testing.md``)::
     <venv>/bin/python -m pip install pytest playwright
     <venv>/bin/python -m playwright install chromium
 
-The server listens on 127.0.0.1:8799 only, never 8787 (the live panel).
+The server listens on a free 127.0.0.1 port only, never 8787 (the live panel).
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import contextlib
 import copy
 import json
 import os
+import socket
 import re
 import threading
 import time
@@ -36,7 +37,21 @@ pytest.importorskip(
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-PORT = 8799
+
+
+def _free_port() -> int:
+    """Whatever the kernel hands out.
+
+    A fixed port collides with anything else listening on this machine (a proxy, another
+    run), and the whole suite then fails at fixture time for a reason that has nothing to
+    do with the code under test.
+    """
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+PORT = int(os.environ.get("SUNBEAM_TEST_PORT") or _free_port())
 BASE = f"http://127.0.0.1:{PORT}"
 SHOTS = ROOT / "docs" / "screenshots"
 
@@ -579,12 +594,37 @@ def test_preview_switch_turns_host_previews_on(browser, panel):
     panel.server.previews_enabled = False
 
 
+def test_glass_theme_blurs_its_surfaces(browser, panel):
+    """The glass theme is the only one that asks the page for a blur, so the CSS hook and
+    the theme flag have to agree or the theme renders as flat grey."""
+    from app.core.theme import BUILTIN
+
+    entry = BUILTIN["glass"]
+    active = {"id": "glass", "name": "Glass", "radius": entry["radius"], "dark": True,
+              "glass": True, **entry["colors"]}
+    panel.service.payload["theme"] = {"active": active, "available": [], "selection": "glass"}
+    try:
+        with open_panel(browser, panel, viewport=(1440, 900), color_scheme="dark") as (page, probe):
+            page.wait_for_selector("body.is-glass", timeout=5000)
+            filter_value = page.evaluate(
+                "getComputedStyle(document.querySelector('.card')).backdropFilter")
+            assert "blur" in filter_value
+            go(page, "dashboard")
+            page.wait_for_timeout(400)
+            SHOTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(SHOTS / "testdata-dashboard-desktop-glass.png"),
+                            full_page=True)
+        assert not probe.console, probe.console
+    finally:
+        panel.service.payload["theme"] = {"active": {}, "available": [], "selection": ""}
+
+
 @pytest.mark.parametrize("viewport", [(1440, 900), (1180, 820)], ids=["desktop", "ipad"])
 @pytest.mark.parametrize("scheme", ["dark", "light"])
 def test_screenshots(browser, panel, viewport, scheme):
     """Save a PNG of every page in both viewports and both themes.
 
-    These files are TEST DATA: a fake backend on 127.0.0.1:8799, not a real host.
+    These files are TEST DATA: a fake backend on 127.0.0.1, not a real host.
     """
     from app.core.theme import DARK, LIGHT
 

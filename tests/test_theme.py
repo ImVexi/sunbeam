@@ -5,6 +5,7 @@ import json
 import pytest
 
 from app.core.theme import (
+    BUILTIN,
     DARK,
     LIGHT,
     REQUIRED_COLORS,
@@ -176,3 +177,22 @@ def test_theme_map_exposes_colours_for_qml(manager):
     for key in REQUIRED_COLORS:
         assert key in data
     assert data["id"] == manager.resolve().id
+
+
+def test_the_builtin_glass_theme_exists_and_is_flagged_for_the_web_layer():
+    ids = set(BUILTIN)
+    assert "glass" in ids
+    glass = BUILTIN["glass"]
+    assert glass["glass"] is True
+    # Surfaces must be translucent or the blur has nothing to do.
+    assert len(glass["colors"]["surface"]) == 9, "surface must be #RRGGBBAA"
+    assert len(glass["colors"]["border"]) == 9
+
+
+def test_selecting_glass_survives_a_reload(tmp_path):
+    manager = ThemeManager(tmp_path)
+    assert manager.select("glass") is True
+    reloaded = ThemeManager(tmp_path)
+    active = reloaded.resolve()
+    assert active.id == "glass" and active.glass is True
+    assert active.to_map()["glass"] is True
