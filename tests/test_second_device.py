@@ -63,7 +63,7 @@ def test_add_gives_the_slot_a_web_login_sunbeam_knows(tmp_path):
     creds = json.loads(mgr.creds_path(1).read_text())
     assert creds["username"] == "admin" and len(creds["password"]) >= 16
     assert st["username"] == "admin"
-    assert st["password"] == hashlib.sha256((creds["password"] + st["salt"]).encode()).hexdigest().upper()
+    assert st["password"] == I.sunshine_password_hash(creds["password"], st["salt"])
     assert stat.S_IMODE(os.stat(mgr.creds_path(1)).st_mode) == 0o600
 
 
@@ -76,7 +76,7 @@ def test_add_reuses_main_web_login_when_known(tmp_path):
     creds = json.loads(mgr.creds_path(1).read_text())
     st = json.loads(mgr.state_path(1).read_text())
     assert creds == {"username": "owner", "password": "s3cret-pass"}
-    assert st["password"] == hashlib.sha256(("s3cret-pass" + st["salt"]).encode()).hexdigest().upper()
+    assert st["password"] == I.sunshine_password_hash("s3cret-pass", st["salt"])
 
 
 def test_remove_purge_forgets_the_slot_login(tmp_path):
@@ -333,3 +333,12 @@ def test_layout_guard_also_fixes_a_detached_slot_output(tmp_path):
         {"name": "Virtual-Sunbeam-1", "x": 6012, "y": 0, "width": 1280, "height": 720, "enabled": True}]}
     svc._slot_layout_guard()
     assert calls == [{1: "right"}]
+
+
+def test_password_hash_matches_what_sunshine_wrote_itself():
+    # Live check on the laptop: the hash `sunshine --creds` wrote equals the REVERSED digest bytes.
+    pw = "X" * 20
+    import hashlib
+    d = hashlib.sha256((pw + "SALT1234SALT1234").encode()).digest()
+    assert I.sunshine_password_hash(pw, "SALT1234SALT1234") == d[::-1].hex().upper()
+    assert I.sunshine_password_hash(pw, "SALT1234SALT1234") != d.hex().upper()

@@ -142,7 +142,7 @@ Web panel and desktop app: **Display → Second device → "Separate screen for 
   (`instances.layout.set`) and state: off / starting / waiting / connected / error + reason.
 * Web login: `add` gives the slot a Sunshine web login Sunbeam holds (`~/.config/sunbeam/sunshine-web-slot1.json`,
   0600; same user/password as the main one when `sunshine-web.json` exists, else random). Written as
-  `username/salt/password` (uppercase sha256(password+salt)) into the slot's `sunshine_state.json` before start.
+  `username/salt/password` (sha256(password+salt), digest bytes reversed, uppercase hex) into the slot's `sunshine_state.json` before start.
 * Pairing: stock Moonlight generates its PIN on the client, and Sunshine never prints it, so Sunbeam
   cannot read it. Sunbeam polls the slot's web API (`:48090/api/pin`), lists the pending request
   ("roth (10.0.0.222) is asking to pair") on Display and Pairing, and the owner types the digits the

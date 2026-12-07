@@ -82,6 +82,13 @@ def parse_ss_ports(text: str) -> set:
     return ports
 
 
+def sunshine_password_hash(password: str, salt: str) -> str:
+    """Sunshine's stored web password: sha256(password + salt), hex of the digest bytes in
+    REVERSE order, uppercase (util::hex(hash, rev=false) in the fork prints the array backwards;
+    verified against `sunshine --creds`)."""
+    return hashlib.sha256((password + salt).encode()).digest()[::-1].hex().upper()
+
+
 def find_overlaps(outputs) -> List[Tuple[str, str]]:
     """Pairs of enabled outputs whose logical rectangles overlap (touching is fine)."""
     boxes = []
@@ -353,7 +360,7 @@ class InstanceManager:
 
         A fresh Sunshine has no web login, and its pairing API answers nothing without
         one. Sunshine keeps the login at the top level of ``sunshine_state.json``
-        (``username``, ``salt``, ``password`` = uppercase sha256 of password+salt). If the
+        (``username``, ``salt``, ``password`` = see :func:`sunshine_password_hash`). If the
         main instance's login is known to Sunbeam (``sunshine-web.json``) the slot gets the
         same user and password; otherwise a random password is generated. Either way the
         pair is saved 0600 in ``sunshine-web-slot<n>.json`` for the pairing watcher.
@@ -376,7 +383,7 @@ class InstanceManager:
         if generated:
             password = secrets.token_urlsafe(15)
         salt = secrets.token_hex(8).upper()
-        digest = hashlib.sha256((password + salt).encode()).hexdigest().upper()
+        digest = sunshine_password_hash(password, salt)
         path = self.state_path(n)
         try:
             state = json.loads(path.read_text())
