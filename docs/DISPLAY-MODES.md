@@ -46,3 +46,21 @@ kscreen/connector plan (`DisplayManager.plan_mode` was removed).
    was silently dropped.
 4. `apply_layout` resolved the panel name *before* powering it on (empty name after solo),
    and returned failure with no virtual output.
+
+## Why "left" and "above" are refused
+
+KWin pins the built-in panel at `0,0` and keeps it primary. Measured on this machine
+(KWin 6.8.3, libkscreen 6.8.3): every setting on the panel is accepted — scale, mode,
+enable — but `output.eDP-1.position.<x>,<y>` is dropped with exit 0 and no journal line.
+The same call on a virtual output moves it. Priority writes (`priority.N`, `primary`) are
+dropped as well, so the panel cannot be demoted out of the origin either.
+
+Anything that places a display to the left of, or above, the panel therefore needs the
+panel to move, and that request cannot be honoured. The layout code asks for it, measures
+where the outputs actually ended up, and refuses the move in plain words rather than
+leaving both outputs on `0,0` — that overlap is what downstream reads as mirroring.
+
+The KDE display panel will happily draw and store a layout like this; the stored layouts
+live in `~/.config/kwinoutputconfig.json` under `setups` and are replayed at login. Entries
+naming outputs that no longer exist leave the panel non-primary for a while after login,
+so that file is kept to one entry that matches the real machine.
