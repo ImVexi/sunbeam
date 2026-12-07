@@ -183,7 +183,19 @@ def bind_hosts(host: str, addresses: Optional[List[str]] = None) -> List[str]:
             if is_client_link_address(address) and address not in hosts:
                 hosts.append(address)
         return hosts
-    return [LOOPBACK_HOST, host] if value != LOOPBACK_HOST else [LOOPBACK_HOST]
+    if value == LOOPBACK_HOST:
+        return [LOOPBACK_HOST]
+    # A named address (the home LAN) never shuts out Sunbeam's own client links: a device
+    # on the hotspot or the USB cable must still reach the panel it was handed. Pinning
+    # the host to the LAN once made the hotspot address stop answering entirely.
+    hosts = [LOOPBACK_HOST]
+    for item in (part.strip() for part in host.split(",")):
+        if item and item not in hosts:
+            hosts.append(item)
+    for address in addresses if addresses is not None else local_ipv4_addresses():
+        if is_client_link_address(address) and address not in hosts:
+            hosts.append(address)
+    return hosts
 
 
 def app_version() -> str:
@@ -286,7 +298,9 @@ def allowed_host_addresses(host: str = "auto") -> Set[str]:
     elif value in AUTO_HOSTS:
         addresses.update(a for a in local_ipv4_addresses() if is_client_link_address(a))
     else:
-        addresses.add(value)
+        # Same set bind_hosts listens on: the named address(es) plus the client links.
+        addresses.update(part.strip() for part in value.split(",") if part.strip())
+        addresses.update(a for a in local_ipv4_addresses() if is_client_link_address(a))
     return addresses
 
 

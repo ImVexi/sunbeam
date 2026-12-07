@@ -152,3 +152,10 @@ def test_every_registered_command_is_published_to_interfaces():
     }
     missing = sorted(registered - described - host_only)
     assert not missing, f"registered but never published: {missing}"
+
+
+def test_a_named_lan_host_still_serves_the_hotspot_and_cable():
+    """Pinning the panel to the home LAN made 10.42.0.1 stop answering: a device on the
+    hotspot could not open the panel at all."""
+    hosts = bind_hosts("10.0.0.121", ["127.0.0.1", "10.0.0.121", "10.42.0.1", "192.168.1.5"])
+    assert hosts == ["127.0.0.1", "10.0.0.121", "10.42.0.1"]
