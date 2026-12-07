@@ -320,3 +320,15 @@ def test_touch_on_a_draggable_screen_does_not_scroll_the_page(browser, panel):
             assert result["claimed"] is True
             assert result["other"] is False
             probe.assert_clean("touch drag")
+
+
+def test_pairing_page_carries_a_pin_field_for_the_second_host(browser, panel):
+    """A request aimed at the second host is approved where the user sees it."""
+    with scenario(panel, load("panel-one-virtual")):
+        with open_panel(browser, panel) as (page, probe):
+            page.evaluate("() => Sunbeam.parts.navigateTo('pairing')")
+            page.wait_for_timeout(400)
+            field = page.locator("#pair-second-pin")
+            assert field.count() == 1
+            assert page.locator("#pair-second-card").is_hidden()
+            probe.assert_clean("second host pair field")

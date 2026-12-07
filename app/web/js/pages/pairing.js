@@ -5,6 +5,27 @@
   const ns = global.Sunbeam || (global.Sunbeam = {});
   ns.parts = ns.parts || {};
   Object.assign(ns.parts, {
+    /** Approve a pairing request aimed at the second host, from the Pairing page. */
+    bindSecondPair() {
+      if (this._secondPairBound) return;
+      const button = document.getElementById('pair-second-approve');
+      const field = document.getElementById('pair-second-pin');
+      if (!button || !field) return;
+      this._secondPairBound = true;
+      button.addEventListener('click', async () => {
+        const slotRow = ((this.state?.pairing || {}).slots || []).find(r => (r.pending || []).length);
+        const waiting = (slotRow?.pending || [])[0];
+        const pin = field.value.trim();
+        if (!waiting) { field.focus(); return; }
+        if (!pin && !slotRow?.pin_known) { field.focus(); return; }
+        const result = await this.postCommand('pairing.pin', { slot: Number(slotRow.slot), pin, name: waiting.name || '' });
+        document.getElementById('pair-second-note').textContent = result && result.ok === false
+          ? `Not approved: ${result.error || 'unknown'}`
+          : 'Approved. The device connects in a moment.';
+        field.value = '';
+      });
+    },
+
     async loadPairingPage(force = false) {
       const s = this.state;
       if (!s) return;
@@ -22,9 +43,12 @@
         if (slotRows.length) {
           const w = slotRows[0].pending[0];
           document.getElementById('pair-second-note').textContent =
-            `${w.name || 'A device'} (${w.address || 'unknown address'}) is asking to pair with ${slotRows[0].name}.`;
+            `${w.name || 'A device'} (${w.address || 'unknown address'}) is asking to pair with ${slotRows[0].name}. ` +
+            'Type the digits it is showing, then approve.';
         }
       }
+
+      this.bindSecondPair();
 
       const address = document.getElementById('pair-address');
       if (address) {

@@ -611,3 +611,4 @@ def test_screenshots(browser, panel, viewport, scheme):
         assert not probe.console, probe.console
     finally:
         panel.service.payload["theme"] = {"active": {}, "available": [], "selection": ""}
+
