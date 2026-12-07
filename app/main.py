@@ -753,6 +753,20 @@ class Controller:
             self.runner("set_display_mode", name)
             return
 
+        # Save the choice and let vdisplay lay the desktop out first. vdisplay powers the
+        # panel back on for Extended even when KScreen no longer lists it (Solo turned it
+        # off at the connector), which the plan below cannot see. Doing this last meant an
+        # early return left the panel dark and the saved mode still on Solo.
+        saved_error = ""
+        if name in ("extended", "only"):
+            try:
+                from app.core.vdisplay import VDisplay
+
+                VDisplay().mode(name)
+            except Exception as exc:  # noqa: BLE001 - the plan below still runs
+                if "no virtual output" not in str(exc):
+                    saved_error = f"display mode not saved for the next stream: {exc}"
+
         from app.core.display import DisplayManager, DisplayMode
 
         manager = DisplayManager()
@@ -788,21 +802,7 @@ class Controller:
 
         if plan.argv:
             _run_quiet(plan.argv)
-        # The stream's prep command lays the desktop out from vdisplay.conf, not from
-        # this controller. Without saving the choice there, Extended in the app lasted
-        # until the next connect, which put the desktop back to the saved Solo layout.
-        if name in ("extended", "only"):
-            try:
-                from app.core.vdisplay import VDisplay
-
-                VDisplay().mode(name)
-            except Exception as exc:  # noqa: BLE001 - layout already applied above
-                # Saved before vdisplay looks for an output; with no stream running there
-                # is nothing to lay out yet, which is not a failure.
-                if "no virtual output" not in str(exc):
-                    self.last_error = f"display mode not saved for the next stream: {exc}"
-                    return
-        self.last_error = ""
+        self.last_error = saved_error
 
     def start_stream(self):
         """Start Sunshine as a user service."""
