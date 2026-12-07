@@ -311,3 +311,25 @@ def test_qml_display_page_has_the_switch_and_approve():
     for needle in ("Separate screen for a second device", "setSecondDevice", "setSecondDevicePosition",
                    "approveSecondDevice", "controller.secondDevice.name"):
         assert needle in text
+
+
+def test_find_detached_flags_an_output_parked_away_from_the_rest():
+    a = {"name": "eDP-1", "x": 0, "y": 0, "width": 1536, "height": 960, "enabled": True}
+    far = {"name": "Virtual-Sunbeam-1", "x": 6012, "y": 0, "width": 1280, "height": 720, "enabled": True}
+    beside = dict(far, x=1536)
+    assert I.find_detached([a, far]) == ["eDP-1", "Virtual-Sunbeam-1"]
+    assert I.find_detached([a, beside]) == []
+    assert I.find_detached([a]) == []
+
+
+def test_layout_guard_also_fixes_a_detached_slot_output(tmp_path):
+    svc, mgr, _ = make_service(tmp_path)
+    mgr.add(slot=1)
+    calls = []
+    mgr.set_layout = lambda positions, apply=True: calls.append(positions) or {"applied": True}
+    svc.display_probe = lambda: SimpleNamespace(invalidate=lambda: None)
+    svc.displays_state = lambda: {"outputs": [
+        {"name": "eDP-1", "x": 0, "y": 0, "width": 1536, "height": 960, "enabled": True},
+        {"name": "Virtual-Sunbeam-1", "x": 6012, "y": 0, "width": 1280, "height": 720, "enabled": True}]}
+    svc._slot_layout_guard()
+    assert calls == [{1: "right"}]

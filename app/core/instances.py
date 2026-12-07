@@ -100,6 +100,27 @@ def find_overlaps(outputs) -> List[Tuple[str, str]]:
     return bad
 
 
+def find_detached(outputs) -> List[str]:
+    """Enabled outputs that neither touch nor overlap any other enabled output (a gap of
+    dead desktop, or parked far away, where the pointer can never reach them)."""
+    boxes = []
+    for o in outputs or []:
+        if not o.get("enabled", True) or not o.get("connected", True):
+            continue
+        try:
+            boxes.append((str(o["name"]), int(o["x"]), int(o["y"]), int(o["width"]), int(o["height"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    lone = []
+    if len(boxes) < 2:
+        return lone
+    for a in boxes:
+        if not any(not (a[1] > b[1] + b[3] or b[1] > a[1] + a[3] or a[2] > b[2] + b[4] or b[2] > a[2] + a[4])
+                   for b in boxes if b is not a):
+            lone.append(a[0])
+    return lone
+
+
 def _default_run(argv: List[str]) -> Tuple[int, str]:
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=30)

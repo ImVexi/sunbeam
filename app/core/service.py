@@ -495,9 +495,9 @@ class AppService:
         slots = mgr._load()["slots"]
         if not slots:
             return
-        from app.core.instances import find_overlaps
+        from app.core.instances import find_detached, find_overlaps
         outputs = (self.displays_state() or {}).get("outputs") or []
-        if not find_overlaps(outputs):
+        if not find_overlaps(outputs) and not find_detached(outputs):
             return
         if now - self.__dict__.get("_guard_fixed_at", 0.0) < 12.0:
             return

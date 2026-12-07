@@ -141,6 +141,7 @@
       if (!row) return;
 
       document.getElementById('second-device-name').textContent = row.name || '—';
+      document.getElementById('second-device-short').textContent = (row.name || '').replace(/-\d+$/, '');
       const addrs = (row.addresses || []);
       const addrBox = document.getElementById('second-device-addresses');
       addrBox.textContent = addrs.length

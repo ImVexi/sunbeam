@@ -53,7 +53,7 @@ Item {
             FormRow {
                 visible: controller.secondDevice.name !== ""
                 label: "Pick this host in Moonlight"
-                description: "On the second device. Or add it by address, below."
+                description: "On the second device. It may first show as \"<host> #2\" until Moonlight reads its name. Or add it by address, below."
                 Text {
                     text: controller.secondDevice.name
                     color: controller.theme.text
