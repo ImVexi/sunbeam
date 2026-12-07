@@ -961,7 +961,9 @@
         layer.appendChild(svgEl('text', {
           x: rect.x + rect.width / 2, y: rect.y - 8,
           class: 'dash-snap-label', 'text-anchor': 'middle',
-        }, 'Drop ' + side + ' of the laptop screen'));
+        }, (side === 'right'
+              ? 'Drop right of the laptop screen'
+              : 'Not supported here: this desktop keeps the laptop screen at 0,0, so it will go right')));
       }
     },
 
