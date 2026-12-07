@@ -342,3 +342,8 @@ test('an open panel is drawn on the link it connects over, under its live name',
   assert.equal(node.sublabel, 'panel open · Hotspot');
   assert.ok(!topo.nodes.some(item => item.id === 'idle:wlan0'));
 });
+
+test('with session data, an idle link shows one card, not an extra anonymous endpoint', () => {
+  const topo = D.deriveTopology(LIVE([], [ETH, HOTSPOT]));
+  assert.ok(!topo.nodes.some(node => node.id === 'client:unidentified'));
+});

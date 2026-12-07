@@ -1401,6 +1401,15 @@ body.is-glass button:hover,
 body.is-glass .btn:hover,
 body.is-glass .chip:hover { background-color: var(--surface-hover); }
 
+/* Toned buttons keep their meaning as tinted glass. The plain-glass rule above stripped
+   the amber fill and left dark --warn-text on a dark pane: "Stop stream" went unreadable. */
+body.is-glass .btn-primary { background-color: color-mix(in srgb, var(--accent) 55%, transparent); color: #fff; border-color: color-mix(in srgb, var(--accent) 70%, #fff 10%); }
+body.is-glass .btn-warn    { background-color: color-mix(in srgb, var(--warn) 42%, transparent);   color: #fff; border-color: color-mix(in srgb, var(--warn) 65%, transparent); }
+body.is-glass .btn-danger  { background-color: color-mix(in srgb, var(--bad) 45%, transparent);    color: #fff; border-color: color-mix(in srgb, var(--bad) 65%, transparent); }
+body.is-glass .btn-primary:hover { background-color: color-mix(in srgb, var(--accent) 68%, transparent); }
+body.is-glass .btn-warn:hover    { background-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+body.is-glass .btn-danger:hover  { background-color: color-mix(in srgb, var(--bad) 58%, transparent); }
+
 body.is-glass input,
 body.is-glass select,
 body.is-glass textarea {

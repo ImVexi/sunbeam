@@ -297,7 +297,10 @@
         text(link.kind) === 'ethernet';
     };
 
-    const hasUnidentified = links.some(link => !isUplinkLink(link)) && clients.length === 0;
+    // With live session data the links speak for themselves ("Nothing connected" on an
+    // idle link); the anonymous endpoint is only for snapshots without that data.
+    const hasUnidentified = !Array.isArray(s.sessions) &&
+      links.some(link => !isUplinkLink(link)) && clients.length === 0;
     const clientIds = clients.map(client => client.id);
     if (hasUnidentified) {
       nodes.push({
