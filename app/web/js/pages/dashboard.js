@@ -629,6 +629,10 @@
           role: 'button',
           'aria-label': this.describeEdge(edge),
         });
+        // Hover/long-press text for links whose on-map label did not fit beside the line.
+        group.appendChild(svgEl('title', {}, edge.iface + ' · ' + (edge.speedLabel === 'not available'
+          ? 'speed not reported' : edge.speedLabel) +
+          (edge.throughputMeasured ? ' · ' + D.formatBps(edge.total_bps) : '')));
         group.appendChild(svgEl('path', {
           d: pathD, class: 'dash-edge-hit', fill: 'none',
         }));
@@ -785,22 +789,37 @@
       return { x: left, y: top, width: right - left, height: bottom - top };
     },
 
-    /* Place an edge's label at the first sample along the curve where its text box
-     * collides with no node, display or earlier label. No label beats an overlap. */
+    /* Place an edge's label beside its own link, never on it: the box must clear the
+     * curve itself (sampled), every node/display and every earlier label. Each sample
+     * along the curve tries right, left, above, then below the line. No label beats an
+     * overlap, and the full text is still in the edge's aria-label and the table. */
     findLabelSpot(a, b, offset, primary, secondary, used, occupied, width, height) {
       const chars = Math.max(String(primary || '').length, String(secondary || '').length);
-      const boxW = Math.min(240, Math.max(70, chars * 6.1));
+      const boxW = Math.min(240, Math.max(70, chars * 6.6));
       const boxH = secondary ? 30 : 16;
-      const samples = [0.5, 0.42, 0.58, 0.36, 0.64, 0.3, 0.7];
+      const gap = 8;
+      const curve = [];
+      for (let i = 0; i <= 40; i += 1) curve.push(D.bezierAt(a, b, i / 40, offset));
+      const hitsCurve = box => curve.some(p => p.x > box.x - 3 && p.x < box.x + box.width + 3 &&
+        p.y > box.y - 3 && p.y < box.y + box.height + 3);
+      const samples = [0.5, 0.42, 0.58, 0.36, 0.64, 0.3, 0.7, 0.24, 0.76, 0.18, 0.82, 0.12, 0.88];
       for (let i = 0; i < samples.length; i += 1) {
-        const t = samples[i];
-        const point = D.bezierAt(a, b, t, offset);
-        const box = { x: point.x - boxW / 2, y: point.y - 15, width: boxW, height: boxH };
-        if (box.x < 4 || box.x + box.width > width - 4) continue;
-        if (box.y < 24 || box.y + box.height > height - 8) continue;
-        if (occupied.some(other => D.rectOverlap(box, other, 2))) continue;
-        if (used.some(other => D.rectOverlap(box, other, 2))) continue;
-        return { x: point.x, y: point.y - 6, box };
+        const point = D.bezierAt(a, b, samples[i], offset);
+        const spots = [
+          { x: point.x + gap, y: point.y - boxH / 2 },
+          { x: point.x - gap - boxW, y: point.y - boxH / 2 },
+          { x: point.x - boxW / 2, y: point.y - gap - boxH },
+          { x: point.x - boxW / 2, y: point.y + gap },
+        ];
+        for (let j = 0; j < spots.length; j += 1) {
+          const box = { x: spots[j].x, y: spots[j].y, width: boxW, height: boxH };
+          if (box.x < 4 || box.x + box.width > width - 4) continue;
+          if (box.y < 24 || box.y + box.height > height - 8) continue;
+          if (hitsCurve(box)) continue;
+          if (occupied.some(other => D.rectOverlap(box, other, 2))) continue;
+          if (used.some(other => D.rectOverlap(box, other, 2))) continue;
+          return { x: box.x + box.width / 2, y: box.y + 11, box };
+        }
       }
       return null;
     },
