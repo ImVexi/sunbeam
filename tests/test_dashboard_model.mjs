@@ -266,3 +266,58 @@ test('settleBox keeps client boxes apart and inside the stage', () => {
   assert.equal(D.rectOverlap(box, occupied[0], 0), false);
   assert.ok(box.x >= bounds.x && box.y >= bounds.y);
 });
+
+const LIVE = (sessions, links, apple) => ({
+  network: {
+    links,
+    internet: { kind: 'ethernet', interface: 'enp0', reason: '' },
+  },
+  uplinks: { active: 'enp0', interfaces: { enp0: { link_up: true, has_internet: true } } },
+  sunshine: { clients: ['Vexpod'] },
+  apple: apple || { present: false },
+  sessions,
+});
+const ETH = { interface: 'enp0', kind: 'ethernet', state: 'in-use', has_route: true };
+const HOTSPOT = { interface: 'wlan0', kind: 'wifi', state: 'idle', has_route: false };
+const CABLE = { interface: 'usb0', kind: 'usb', state: 'in-use', has_route: false };
+
+test('a paired client that is not streaming gets no link', () => {
+  const topo = D.deriveTopology(LIVE([], [ETH, HOTSPOT]));
+  const ipad = topo.nodes.find(node => node.label === 'Vexpod');
+  assert.ok(ipad);
+  assert.equal(ipad.sublabel, 'paired · not streaming');
+  assert.ok(!topo.edges.some(edge => edge.target === ipad.id));
+  const wifi = topo.edges.find(edge => edge.iface === 'wlan0');
+  assert.equal(wifi.target, 'idle:wlan0');
+  assert.equal(wifi.health, 'standby');
+});
+
+test('unplugging the cable removes the USB edge entirely', () => {
+  const plugged = D.deriveTopology(LIVE([], [ETH, CABLE], { present: true, device: { name: 'Vexpod' } }));
+  assert.ok(plugged.edges.some(edge => edge.iface === 'usb0'));
+  const unplugged = D.deriveTopology(LIVE([], [ETH]));
+  assert.ok(!unplugged.edges.some(edge => edge.iface === 'usb0'));
+  assert.ok(!unplugged.nodes.some(node => /USB/.test(node.sublabel || '')));
+});
+
+test('a stream over the hotspot attaches the client to the hotspot link', () => {
+  const topo = D.deriveTopology(LIVE(
+    [{ client: 'Vexpod', address: '10.42.0.23', interface: 'wlan0', kind: 'hotspot', label: 'Hotspot', slot: 0 }],
+    [ETH, HOTSPOT]));
+  const edge = topo.edges.find(item => item.iface === 'wlan0');
+  const node = topo.nodes.find(item => item.id === edge.target);
+  assert.equal(node.label, 'Vexpod');
+  assert.equal(node.sublabel, 'streaming over Hotspot');
+});
+
+test('a stream over the home network keeps the uplink and adds a client edge', () => {
+  const topo = D.deriveTopology(LIVE(
+    [{ client: 'Vexpod', address: '10.0.0.50', interface: 'enp0', kind: 'lan', label: 'Home network', slot: 1 }],
+    [ETH, HOTSPOT]));
+  const onEth = topo.edges.filter(item => item.iface === 'enp0');
+  assert.ok(onEth.some(item => item.target === 'uplink:enp0'));
+  const clientEdge = onEth.find(item => item.target !== 'uplink:enp0');
+  const node = topo.nodes.find(item => item.id === clientEdge.target);
+  assert.equal(node.sublabel, 'streaming over Home network');
+  assert.equal(node.detail.Host, 'second screen 1');
+});

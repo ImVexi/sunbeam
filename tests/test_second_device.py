@@ -450,3 +450,26 @@ def test_find_detached_tolerates_a_one_pixel_rounding_gap():
     a = {"name": "Virtual-Monitor", "x": 1536, "y": 0, "width": 1097, "height": 617, "enabled": True}
     b = {"name": "Virtual-Sunbeam-1", "x": 2634, "y": 0, "width": 1920, "height": 1080, "enabled": True}
     assert I.find_detached([a, b]) == []
+
+
+def test_client_sessions_name_the_link_each_stream_is_routed_over(tmp_path):
+    from types import SimpleNamespace as NS
+    svc, mgr, _ = make_service(tmp_path)
+    mgr.add(slot=1)
+    svc.stream_state = lambda: {"session": {"client": "roth", "address": "10.42.0.23"}}
+    slot_events = NS(snapshot=lambda: {"session": {"client": "Vexpod", "address": "10.0.0.50"}})
+    mgr._events_for = lambda n: slot_events
+    routes = {"10.42.0.23": "wlan0", "10.0.0.50": "enp0"}
+    svc._route_device = lambda addr: routes.get(addr, "")
+    svc.connections = lambda: [{"interface": "wlan0", "kind": "wifi"},
+                               {"interface": "enp0", "kind": "ethernet"}]
+    svc.hotspot = NS(status=lambda: NS(active=True, interface="wlan0"))
+    rows = svc.client_sessions()
+    assert {(r["client"], r["kind"], r["slot"]) for r in rows} == {
+        ("roth", "hotspot", 0), ("Vexpod", "lan", 1)}
+
+
+def test_client_sessions_is_empty_with_nothing_streaming(tmp_path):
+    svc, mgr, _ = make_service(tmp_path)
+    svc.stream_state = lambda: {"session": None}
+    assert svc.client_sessions() == []

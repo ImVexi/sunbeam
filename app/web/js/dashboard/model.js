@@ -22,6 +22,8 @@
   const MAX_EDGES = 15;
   const MAX_TIMELINE = 40;
 
+  const LINK_LABELS = { usb: 'USB cable', wifi: 'Wi-Fi', ethernet: 'Ethernet', hotspot: 'Hotspot' };
+
   function num(value) {
     if (value === null || value === undefined || value === '') return null;
     const parsed = Number(value);
@@ -372,6 +374,63 @@
       if (node) node.sublabel = 'not available';
     }
 
+    // When the backend reports live sessions with the interface each one is routed over,
+    // that is the only thing allowed to attach a client to a link. Guessing from "one
+    // client is paired" drew a cable to an iPad that was not plugged in.
+    const sessions = Array.isArray(s.sessions) ? s.sessions : null;
+    const idleTarget = (iface, kind) => {
+      const id = 'idle:' + iface;
+      if (!nodes.some(node => node.id === id)) {
+        nodes.push({
+          id,
+          group: 'client',
+          kind: 'client',
+          label: 'Nothing connected',
+          sublabel: (LINK_LABELS[kind] || kind || 'link') + ' · ' + iface,
+          status: 'idle',
+          detail: {
+            'Kind': 'Client link',
+            'Interface': iface,
+            'Device': 'No device is streaming over this link.',
+          },
+        });
+        clientIds.push(id);
+      }
+      return id;
+    };
+    const sessionTarget = (session) => {
+      const name = text(session.client) || 'Moonlight client';
+      const how = text(session.label) || 'link not reported';
+      let node = clients.find(client => client.label.toLowerCase() === name.toLowerCase());
+      if (!node) {
+        node = {
+          id: 'client:moonlight:' + name,
+          group: 'client',
+          kind: 'client',
+          label: name,
+          sublabel: 'Moonlight client',
+          detail: { 'Kind': 'Moonlight client', 'Name': name },
+        };
+        clients.push(node);
+        nodes.push(node);
+        clientIds.push(node.id);
+      }
+      node.status = 'streaming';
+      node.sublabel = 'streaming over ' + how;
+      node.detail['Link'] = how + (session.interface ? ' (' + session.interface + ')' : '');
+      node.detail['Address'] = text(session.address) || 'not reported';
+      if (session.slot) node.detail['Host'] = 'second screen ' + session.slot;
+      return node.id;
+    };
+    if (sessions) {
+      const streaming = new Set(sessions.map(item => text(item.client).toLowerCase()));
+      clients.forEach(node => {
+        if (node.status === 'paired' && !streaming.has(node.label.toLowerCase())) {
+          node.sublabel = 'paired · not streaming';
+        }
+      });
+    }
+
     const edges = [];
     const linkNodes = links.slice(0, MAX_EDGES);
     const clientOnly = clientIds.filter(id => id !== 'client:unidentified');
@@ -381,9 +440,23 @@
       const uplink = isUplinkLink(link);
       let target;
       let association = 'reported';
+      const onLink = sessions ? sessions.filter(item => text(item.interface) === iface) : [];
       if (uplink) {
         target = nodes.some(node => node.id === 'uplink:' + iface)
           ? 'uplink:' + iface : uplinkNodes[0];
+      } else if (sessions) {
+        if (onLink.length) {
+          target = sessionTarget(onLink[0]);
+          association = onLink.length > 1
+            ? onLink.length + ' streams on this link' : 'stream routed over this link';
+        } else if (text(link.kind) === 'usb' && apple.present === true) {
+          target = clients.find(client => client.detail && client.detail['Attached'])
+            ? clients.find(client => client.detail['Attached']).id : 'ipad';
+          association = 'device on the cable';
+        } else {
+          target = idleTarget(iface, text(link.kind));
+          association = 'nothing streaming';
+        }
       } else if (clientOnly.length === 1) {
         target = clientOnly[0];
       } else if (clientOnly.length > 1) {
@@ -395,7 +468,10 @@
         target = 'client:unidentified';
       }
       if (!target) return;
-      const health = link.is_candidate ? 'standby' : linkHealth(link, uplinkMap[iface]);
+      const idle = association === 'nothing streaming';
+      const health = link.is_candidate || idle
+        ? { state: 'standby', reason: idle ? 'Nothing is streaming over this link.' : '' }
+        : linkHealth(link, uplinkMap[iface]);
       const candidate = Boolean(link.is_candidate) ||
         (uplink && iface !== activeUplink && iface !== internetIface);
       const candidateReason = candidate
@@ -437,6 +513,46 @@
         },
       });
     });
+
+    // A stream over the home network shares its interface with the uplink. Draw the
+    // client its own edge on that interface so the map shows how it is connected.
+    if (sessions) {
+      sessions.forEach((session, index) => {
+        const iface = text(session.interface);
+        const link = linkNodes.find(item => text(item.interface) === iface);
+        if (!link || !isUplinkLink(link)) return;
+        const target = sessionTarget(session);
+        const traffic = throughputFor(s, iface);
+        edges.push({
+          id: 'session:' + iface + ':' + index,
+          source: 'host',
+          target,
+          iface,
+          kind: text(link.kind) || 'unknown',
+          state: text(link.state) || 'unknown',
+          health: 'up',
+          healthReason: 'Stream routed over this link.',
+          speed_mbps: num(link.speed_mbps),
+          speedLabel: formatMbps(link.speed_mbps),
+          rx_bps: traffic.rx_bps,
+          tx_bps: traffic.tx_bps,
+          total_bps: traffic.total_bps,
+          throughputMeasured: traffic.measured,
+          throughputBucket: throughputBucket(traffic.total_bps),
+          candidate: false,
+          association: 'stream routed over this link',
+          detail: {
+            'Interface': iface,
+            'Type': text(session.label) || text(link.kind) || 'unknown',
+            'Client address': text(session.address) || 'not reported',
+            'Throughput': traffic.measured
+              ? formatBps(traffic.rx_bps) + ' in / ' + formatBps(traffic.tx_bps) + ' out'
+              : 'not available',
+            'Client association': 'stream routed over this link',
+          },
+        });
+      });
+    }
 
     // Uplink candidates known to the uplink table but absent from the interface
     // list still get an edge, because the interface is real even though its

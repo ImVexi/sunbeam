@@ -161,6 +161,9 @@
         disconnected: 'Disconnected'
       };
       pill.textContent = labels[status] || status;
+      // With the feed down, everything on screen is a snapshot of the past. Say so on the
+      // map itself, so a cable drawn there is not read as still plugged in.
+      document.body.classList.toggle('is-stale', status !== 'connected');
       pill.classList.remove('live', 'reconnecting', 'down', 'connecting');
       pill.classList.add(status === 'connected' ? 'live' : status);
       pill.setAttribute('data-state', status);

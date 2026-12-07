@@ -215,6 +215,8 @@ class SunshineEvents:
             })
             session["session_id"] = event.get("session_id")
             session["started_at"] = ts
+            # Older fork builds do not send it; an empty address means "link unknown".
+            session["address"] = str(event.get("address") or "")
             self._session = session
             self._pending_launch = None
         elif kind == "session.stop":

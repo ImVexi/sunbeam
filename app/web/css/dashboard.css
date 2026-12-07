@@ -1407,3 +1407,21 @@ body.is-glass .modal::after {
   background: linear-gradient(180deg, #ffffff2e, #ffffff08 38%, transparent 62%);
   pointer-events: none;
 }
+
+/* Feed down: the map is a picture of the past. Fade it and say so. */
+body.is-stale .dash-map { position: relative; }
+body.is-stale .dash-map > * { opacity: 0.4; filter: grayscale(0.7); transition: opacity 0.2s; }
+body.is-stale .dash-map::after {
+  content: "Not live: reconnecting to the host";
+  position: absolute;
+  top: var(--space-3, 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--warn);
+  color: var(--warn-text, #000);
+  font-size: 0.85rem;
+  font-weight: 600;
+  pointer-events: none;
+}

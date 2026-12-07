@@ -1490,6 +1490,7 @@ class AppService:
                                        "outputs": [], "panel": "", "panel_enabled": False}),
             "usb": self._section("usb", usb_collector.as_payload, {}),
             "client_links": self._section("client_links", self._client_link_payload, {}),
+            "sessions": self._section("sessions", self.client_sessions, []),
             "sunshine": self._section("sunshine", self._sunshine_section, {
                 "rows": [], "config_path": "", "pin": "", "clients": [],
                 "restart_pending": self._restart_pending,
@@ -1698,6 +1699,76 @@ class AppService:
                 "reachable": row.get("state") != "idle" or bool(row.get("rx_bps") or row.get("tx_bps")),
             })
         return links
+
+    @staticmethod
+    def _route_device(address: str) -> str:
+        """The interface the kernel would use to reach `address`, or ""."""
+        if not address:
+            return ""
+        try:
+            out = subprocess.run(["ip", "route", "get", address], capture_output=True,
+                                 text=True, timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        match = re.search(r"\bdev\s+(\S+)", out or "")
+        return match.group(1) if match else ""
+
+    def client_sessions(self) -> List[dict]:
+        """Every live stream, with the link it actually runs over.
+
+        The address comes from the Sunshine fork's session.start event; the interface is
+        what the kernel routes that address through. Nothing here is inferred from which
+        device is plugged in, so an unplugged cable cannot keep a session drawn on it.
+        """
+        found: List[dict] = []
+
+        def add(session: Optional[dict], slot: int) -> None:
+            if not session:
+                return
+            address = str(session.get("address") or "")
+            iface = self._route_device(address) if address else ""
+            found.append({"client": str(session.get("client") or ""), "address": address,
+                          "interface": iface, "slot": slot})
+
+        try:
+            add((self.stream_state() or {}).get("session"), 0)
+        except Exception:
+            pass
+        mgr = getattr(self, "_instances", None)
+        if mgr is not None:
+            for row in self._safe_slot_rows(mgr):
+                ev = mgr._events_for(int(row["slot"])) if hasattr(mgr, "_events_for") else None
+                snap = ev.snapshot() if ev is not None and hasattr(ev, "snapshot") else {}
+                add((snap or {}).get("session"), int(row["slot"]))
+
+        if not found:
+            return found
+        kinds = {row.get("interface"): row for row in self.connections()}
+        status = self.hotspot.status()
+        ap = status.interface if status.active else None
+        for item in found:
+            row = kinds.get(item["interface"]) or {}
+            kind = row.get("kind") or ""
+            if item["interface"] and item["interface"] == ap:
+                item["kind"], item["label"] = "hotspot", "Hotspot"
+            elif kind == "usb":
+                item["kind"], item["label"] = "usb", "USB cable"
+            elif kind == "wifi":
+                item["kind"], item["label"] = "wifi", "Wi-Fi"
+            elif kind == "ethernet":
+                item["kind"], item["label"] = "lan", "Home network"
+            elif item["interface"]:
+                item["kind"], item["label"] = kind or "other", item["interface"]
+            else:
+                item["kind"], item["label"] = "unknown", "link not reported"
+        return found
+
+    @staticmethod
+    def _safe_slot_rows(mgr) -> List[dict]:
+        try:
+            return [{"slot": int(k)} for k in (mgr._load().get("slots") or {})]
+        except Exception:
+            return []
 
     # Drivers that only exist for a USB cable between two machines. An Ethernet port
     # carries the home LAN too, so it is not on this list.
