@@ -170,8 +170,9 @@ def bind_hosts(host: str, addresses: Optional[List[str]] = None) -> List[str]:
     """Addresses to listen on for a configured `host` value.
 
     ``auto`` (the default) is loopback plus the addresses of Sunbeam's own client links.
-    ``all`` restores the historical all-interfaces bind, and any other value is used
-    verbatim as a single address.
+    ``all`` restores the historical all-interfaces bind, and any other value is used as a
+    single address — plus loopback, which the app itself calls (the panel's own token
+    holder is fetched over 127.0.0.1, so dropping it would lock the app out of itself).
     """
     value = (host or "").strip().lower()
     if value in WILDCARD_HOSTS:
@@ -182,7 +183,7 @@ def bind_hosts(host: str, addresses: Optional[List[str]] = None) -> List[str]:
             if is_client_link_address(address) and address not in hosts:
                 hosts.append(address)
         return hosts
-    return [host]
+    return [LOOPBACK_HOST, host] if value != LOOPBACK_HOST else [LOOPBACK_HOST]
 
 
 def app_version() -> str:

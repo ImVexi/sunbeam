@@ -56,8 +56,10 @@ def test_all_is_the_explicit_all_interfaces_opt_in():
     assert bind_hosts("all", ["10.0.0.121"]) == ["0.0.0.0"]
 
 
-def test_explicit_address_is_used_verbatim():
-    assert bind_hosts("10.42.0.1", ["127.0.0.1"]) == ["10.42.0.1"]
+def test_explicit_address_keeps_loopback_for_the_app_itself():
+    """An address picked by hand must still answer the app's own 127.0.0.1 calls."""
+    assert bind_hosts("10.0.0.121", ["127.0.0.1"]) == ["127.0.0.1", "10.0.0.121"]
+    assert bind_hosts("127.0.0.1", ["10.0.0.121"]) == ["127.0.0.1"]
 
 
 def test_client_subnets_come_from_the_service():
